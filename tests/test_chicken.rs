@@ -1187,7 +1187,7 @@ async fn a_size_recorded_at_entry_repaints_the_menu() {
     };
     write_record(&root, &chicken);
 
-    let (mut client, server) = Pipe::new();
+    let (client, server) = Pipe::new();
     let mut term = Terminal::new(ByteIo::Pipe(server));
     let mut session = test_session(&root);
     let path = setuserfile(&session);
@@ -1237,7 +1237,7 @@ async fn a_window_change_at_the_question_repaints_and_asks_again() {
     };
     write_record(&root, &chicken);
 
-    let (mut client, server) = Pipe::new();
+    let (client, server) = Pipe::new();
     let mut term = Terminal::new(ByteIo::Pipe(server));
     let mut session = test_session(&root);
     let path = setuserfile(&session);
