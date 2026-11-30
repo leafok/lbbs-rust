@@ -60,7 +60,7 @@ fn root_with_conf(name: &str, body: &str) -> PathBuf {
     root
 }
 
-fn station(host: &str, port: u16, use_ssh: bool, charset: &str) -> Station {
+fn station(host: &str, port: u16, use_ssh: u8, charset: &str) -> Station {
     Station {
         org_name: "测试单位".into(),
         site_name: "回声站".into(),
@@ -111,6 +111,8 @@ fn conf_keeps_valid_stations_and_skips_broken_lines() {
 	水木社区   新水木 bbs.newsmth.net\t23\tN\tUTF-8
 
 LBBS MyBBS 127.0.0.1 0022 y GBK
+只收SSH 站甲 127.0.0.1 22 Y UTF-8
+别的标记 站乙 127.0.0.1 22 X UTF-8
 坏端口 站 127.0.0.1 22x Y UTF-8
 缺字段 站 127.0.0.1 23
 错标记 站 127.0.0.1 23 YY UTF-8
@@ -119,7 +121,7 @@ LBBS MyBBS 127.0.0.1 0022 y GBK
     );
 
     let stations = load_conf(&root).unwrap();
-    assert_eq!(stations.len(), 2);
+    assert_eq!(stations.len(), 4);
     // Tabs, runs of spaces and the trailing newline are all one delimiter to `strtok_r`.
     assert_eq!(
         stations[0],
@@ -128,11 +130,13 @@ LBBS MyBBS 127.0.0.1 0022 y GBK
             site_name: "新水木".into(),
             host_name: "bbs.newsmth.net".into(),
             port: "23".into(),
-            use_ssh: false,
+            use_ssh: 0,
             charset: "UTF-8".into(),
         }
     );
-    // `toupper(p[0]) == 'Y'`, and the port keeps the token rather than the number.
+    // The port keeps the token rather than the number, and the flag is case-sensitive: `y`
+    // lets a Telnet session use the tunnel, `Y` insists the session itself came in over SSH,
+    // and every other single letter is plain Telnet.
     assert_eq!(
         stations[1],
         Station {
@@ -140,10 +144,12 @@ LBBS MyBBS 127.0.0.1 0022 y GBK
             site_name: "MyBBS".into(),
             host_name: "127.0.0.1".into(),
             port: "0022".into(),
-            use_ssh: true,
+            use_ssh: USE_SSH_ANY_SESSION,
             charset: "GBK".into(),
         }
     );
+    assert_eq!(stations[2].use_ssh, USE_SSH_SESSION_ONLY);
+    assert_eq!(stations[3].use_ssh, 0);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -166,7 +172,7 @@ fn grid_walks_four_stations_to_a_row() {
         site_name: "站名".into(),
         host_name: "bbs.test".into(),
         port: "23".into(),
-        use_ssh: false,
+        use_ssh: 0,
         charset: "UTF-8".into(),
     };
 
@@ -230,7 +236,7 @@ async fn detail_rows_pad_by_display_cells() {
         site_name: "LBBS".into(),
         host_name: "bbs.test".into(),
         port: "2323".into(),
-        use_ssh: true,
+        use_ssh: USE_SSH_ANY_SESSION,
         charset: "GBK".into(),
     };
     selchange(&mut term, &station).await;
@@ -288,7 +294,7 @@ async fn an_ssh_station_needs_an_ssh_login() {
     let root = std::env::temp_dir().join(format!("lbbs-bbsnet-sshgate-{}", std::process::id()));
     let (mut term, mut client) = pair();
     let mut session = shuttle_session(&root, false);
-    let station = station("127.0.0.1", 2322, true, "UTF-8");
+    let station = station("127.0.0.1", 2322, USE_SSH_SESSION_ONLY, "UTF-8");
 
     // C returns 0 before it resolves anything, so this cannot reach the network.
     let (code, mut seen) = tokio::join! {
@@ -306,12 +312,42 @@ async fn an_ssh_station_needs_an_ssh_login() {
     assert!(!seen.contains("请输入用户名"), "{seen}");
 }
 
+/// `y` is the looser answer: a session that came in over Telnet still reaches the SSH tunnel,
+/// so the refusal belongs to the `Y` value alone.
+#[tokio::test]
+async fn a_lowercase_y_station_lets_a_telnet_session_tunnel() {
+    let root = std::env::temp_dir().join(format!("lbbs-bbsnet-sshany-{}", std::process::id()));
+    let (mut term, mut client) = pair();
+    let mut session = shuttle_session(&root, false);
+    // A name that will not resolve, so the test stops short of any real connection.
+    let station = station("no-such-station.invalid", 23, USE_SSH_ANY_SESSION, "UTF-8");
+
+    let (code, seen) = tokio::join! {
+        connect(&mut term, &mut session, &station),
+        async {
+            let mut seen = type_after(&mut client, "请输入用户名".as_bytes(), b"user\r").await;
+            seen.extend(type_after(&mut client, "请输入密码".as_bytes(), b"pass\r").await);
+            seen.extend(type_after(&mut client, "查找主机名失败".as_bytes(), b"\r").await);
+            seen
+        }
+    };
+    assert_eq!(code, -1);
+    let seen = String::from_utf8_lossy(&seen).into_owned();
+    assert!(!seen.contains("只有在以SSH方式登陆本站时"), "{seen}");
+    assert!(seen.contains("正在准备往 回声站"), "{seen}");
+    assert!(seen.contains("请输入用户名"), "{seen}");
+    assert!(
+        seen.contains("正在测试往 回声站 (no-such-station.invalid:23) 的SSH连接"),
+        "{seen}"
+    );
+}
+
 #[tokio::test]
 async fn a_name_that_will_not_resolve_is_reported() {
     let root = std::env::temp_dir().join(format!("lbbs-bbsnet-dns-{}", std::process::id()));
     let (mut term, mut client) = pair();
     let mut session = shuttle_session(&root, false);
-    let station = station("no-such-station.invalid", 23, false, "UTF-8");
+    let station = station("no-such-station.invalid", 23, 0, "UTF-8");
 
     let (code, mut seen) = tokio::join! {
         connect(&mut term, &mut session, &station),
@@ -352,7 +388,7 @@ async fn the_relay_carries_both_ways_in_the_station_charset() {
 
     let (mut term, mut client) = pair();
     let mut session = shuttle_session(&root, false);
-    let station = station("127.0.0.1", port, false, "GBK");
+    let station = station("127.0.0.1", port, 0, "GBK");
 
     let (code, seen) = tokio::join! {
         connect(&mut term, &mut session, &station),
@@ -387,7 +423,7 @@ async fn a_station_charset_the_converter_lacks_is_refused() {
     let (mut term, mut client) = pair();
     term.set_charset(Charset::Utf8);
     let mut session = shuttle_session(&root, false);
-    let station = station("127.0.0.1", port, false, "BIG5");
+    let station = station("127.0.0.1", port, 0, "BIG5");
 
     // The failure comes where C opens its descriptors, after the connect and its message, and
     // C's answer for it is `-1` with nothing more on screen.

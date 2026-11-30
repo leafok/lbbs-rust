@@ -117,14 +117,29 @@ pub fn utf8_seq_len(lead: u8) -> usize {
 pub enum Decoded {
     /// A key plus the number of bytes it consumed.
     Key(u32, usize),
-    /// The buffer ends inside an escape sequence, so the key still needs the bytes behind it.
-    /// [`crate::term::Terminal::read_key`] waits a moment for them; when nothing more arrives,
-    /// the escape answers as [`KEY_ESC`] while it is still alone and as a plain retry once a
-    /// second byte has joined it, which is what `igetch` hands back for a sequence that
-    /// matches no known key.
-    Partial,
+    /// The buffer ends inside a sequence that can still become a key: the number is the index
+    /// at which that sequence starts, so the caller can keep the tail for the next read.
+    /// `igetch` stashes it the same way and answers `KEY_TIMEOUT`.
+    Partial(usize),
     /// Every byte was spent on discarded sequences: `igetch` would return `KEY_RETRY`.
     Retry,
+}
+
+/// `KEY_SEQ_LEN_MAX` (`io.c:432`): the longest escape body C keeps for a continuation.
+const KEY_SEQ_LEN_MAX: usize = 8;
+
+/// `key_seq_viable` (`io.c:467`): whether the bytes after an escape can still become one of
+/// the keys [`esc_sequence`] knows. A byte outside the grammar makes the sequence dead, and
+/// both C and the port drop everything through it rather than wait for bytes that can only
+/// make it deader.
+fn key_seq_viable(seq: &[u8]) -> bool {
+    match seq.first() {
+        Some(b'O') => seq.len() == 1,
+        Some(b'[') => {
+            seq[1..].iter().all(|b| b.is_ascii_digit() || *b == b';') && seq.len() < KEY_SEQ_LEN_MAX
+        }
+        _ => false,
+    }
 }
 
 /// A CSI/SS3 body scanned so far: `Some` only when it is a complete, known sequence.
@@ -167,7 +182,7 @@ fn esc_sequence(seq: &[u8]) -> Option<u32> {
             b'B' => Some(KEY_DOWN),
             b'C' => Some(KEY_RIGHT),
             b'D' => Some(KEY_LEFT),
-            // `io.c:802-822` maps no `H`/`F` here, so a terminal in the xterm-style encoding
+            // `io.c:766-857` maps no `H`/`F` here, so a terminal in the xterm-style encoding
             // loses its Home and End; the port reads them as the two editing keys they are.
             b'H' => Some(KEY_HOME),
             b'F' => Some(KEY_END),
@@ -349,36 +364,50 @@ pub fn decode(buf: &[u8]) -> Decoded {
                 let wide = (rest[1] as u32) * 256 + rest[2] as u32;
                 return Decoded::Key(wide, base + 3);
             }
-            return Decoded::Key(KEY_CONTROL, base + 1);
+            // `in_control`: C keeps the lead back until the byte behind it arrives.
+            return Decoded::Partial(base);
         }
         if c != KEY_ESC as u8 {
             return Decoded::Key(c as u32, base + 1);
         }
 
+        // `out == 0 && in_esc` (`io.c:1162-1167`): an escape that ends the read is the Escape
+        // key itself, answered without waiting for a byte that may never come.
         if rest.len() == 1 {
-            return Decoded::Partial;
+            return Decoded::Key(KEY_ESC, base + 1);
         }
         if rest[1] == KEY_ESC as u8 {
             return Decoded::Key(KEY_CSI, base + 2);
         }
 
-        // Collect bytes after ESC, testing for a complete sequence after each one, and
-        // abandon the whole sequence at a CSI `m` terminator.
-        let mut discarded_through_m = None;
-        for take in 1..rest.len() {
-            let seq = &rest[1..1 + take];
-            if let Some(pos) = seq.iter().position(|&b| b == b'm') {
-                discarded_through_m = Some(1 + pos + 1);
+        // The body of the sequence. C appends one byte at a time and gives up at the first
+        // one that no known sequence can contain: the bytes through it are dropped and the
+        // scan resumes behind it. A second escape, or a 0xff lead, restarts the sequence at
+        // that byte instead of being dropped with the bytes before it.
+        let mut dropped = false;
+        for j in 1..rest.len() {
+            let byte = rest[j];
+            let body = &rest[1..=j];
+            if byte == b'm' {
+                // A colour or cursor sequence that completed no known key.
+                base += 1 + j;
+                dropped = true;
+            } else if byte == KEY_ESC as u8 || byte == 0xff {
+                base += j;
+                dropped = true;
+            } else if let Some(key) = esc_sequence(body) {
+                return Decoded::Key(key, base + 1 + j);
+            } else if !key_seq_viable(body) {
+                base += 1 + j;
+                dropped = true;
+            }
+            if dropped {
                 break;
             }
-            if let Some(key) = esc_sequence(seq) {
-                return Decoded::Key(key, base + 1 + take);
-            }
         }
-
-        match discarded_through_m {
-            Some(len) => base += len,
-            None => return Decoded::Partial,
+        if !dropped {
+            // Everything so far can still become a key; the tail waits for its continuation.
+            return Decoded::Partial(base);
         }
     }
 }

@@ -15,8 +15,8 @@ The sections build on each other, so reading top to bottom works.
 | Item | Value |
 | --- | --- |
 | Name | LBBS (Leaflet BBS Daemon) |
-| Version | 1.8.1 |
-| Language | C (40,013 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 27,622 of them the server, the rest its own test programs) |
+| Version | 1.8.2 |
+| Language | C (40,178 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 27,750 of them the server, the rest its own test programs) |
 | License | GPL-3.0-or-later |
 | Author | Leaflet &lt;leaflet@leafok.com&gt; |
 | Reference copy, alongside this repo | `../lbbs` — the C checkout every `file.c:NNN` citation points into; when a round has to change it, the change is committed there |
@@ -167,8 +167,8 @@ differently from C, read the deviations section first — the reason is written 
 | [src/config.rs](src/config.rs) | 321 | `src/init.c` | reads `conf/bbsd.conf` | done |
 | [src/log.rs](src/log.rs) | 404 | `src/log.c` | the two append-mode log files, `log_restart()` | done |
 | [src/text.rs](src/text.rs) | 252 | `src/str_process.c` | display width (wide chars = 2 columns) and line wrapping | done |
-| [src/term/mod.rs](src/term/mod.rs) | 642 | `src/io.c` | byte pipes, GBK transcoding, `prints`/`iflush`, `igetch` | done |
-| [src/term/key.rs](src/term/key.rs) | 388 | `src/io.c` | turns ESC sequences into key codes | done |
+| [src/term/mod.rs](src/term/mod.rs) | 648 | `src/io.c` | byte pipes, GBK transcoding, `prints`/`iflush`, `igetch` | done |
+| [src/term/key.rs](src/term/key.rs) | 417 | `src/io.c` | turns ESC sequences into key codes | done |
 | [src/screen.rs](src/screen.rs) | 799 | `src/screen.c` | clearing, the echo handoff `set_input_echo`, line input `str_input`, pager `display_data` | done |
 | [src/db.rs](src/db.rs) | 1397 | `src/database.c` etc. | MySQL queries through sqlx | done |
 | [src/board.rs](src/board.rs) | 1150 | `src/section_list_loader.c` | in-memory pools of sections, articles, users | done |
@@ -193,7 +193,7 @@ differently from C, read the deviations section first — the reason is written 
 | [src/privilege.rs](src/privilege.rs) | 334 | `src/user_priv.c` | privilege words and levels | done |
 | [src/session.rs](src/session.rs) | 497 | the `BBS_*` globals | one connection's state + online bookkeeping | done |
 | [src/login.rs](src/login.rs) | 475 | `src/login.c` | login, authentication, user-agreement (EULA) | done |
-| [src/bbsnet.rs](src/bbsnet.rs) | 1310 | `src/bbs_net.c`, `src/menu_proc.c` (the `@mod:` dispatcher) | the station table, the shuttle grid, the outbound connect and the two-way relay | done |
+| [src/bbsnet.rs](src/bbsnet.rs) | 1339 | `src/bbs_net.c`, `src/menu_proc.c` (the `@mod:` dispatcher) | the station table, the shuttle grid, the outbound connect and the two-way relay | done |
 | [src/chicken.rs](src/chicken.rs) | 1032 | `utils/game/chicken.c` | 电子小鸡: one line of fourteen numbers and a name, the naming prompt, the nine things you do with a chicken, and the death that hatches the next egg | done |
 | [src/money.rs](src/money.rs) | 188 | `utils/game/money.c` | 糖糖: the balance a session caches, the deposit that stops at the cap, and the withdrawal that is all or nothing | done |
 | [src/bbs.rs](src/bbs.rs) | 635 | `src/bbs_main.c`, `src/bbs_cmd.c` | the session's own order of events, echo handoff included, `bbs_center` | menu loop done, and every action `conf/menu.conf` binds has a handler (the favourites filter is a menu filter, not an action) |
@@ -207,10 +207,10 @@ differently from C, read the deviations section first — the reason is written 
 | [src/gen_ex_list.rs](src/gen_ex_list.rs) | 286 | `utils/bin/gen_ex_list.php` | one `var/gen_ex/<SID>` digest tree per board the daemon flagged | done |
 | [src/bin/gen_top.rs](src/bin/gen_top.rs), [gen_section_menu.rs](src/bin/gen_section_menu.rs), [gen_ex_list.rs](src/bin/gen_ex_list.rs) | 30 | the `php utils/bin/*.php` cron lines | three binaries that call the three generators and return the script's exit byte | done |
 
-24 784 lines of server code in `src/`, plus 16 126 lines of tests in `tests/test_<module>.rs` — one file per
-module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 40 910 in total. Each test
+24 848 lines of server code in `src/`, plus 16 217 lines of tests in `tests/test_<module>.rs` — one file per
+module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 41 065 in total. Each test
 file is pulled back into the module it tests by `#[cfg(test)] #[path = "../tests/test_<module>.rs"] mod tests;`,
-so it still sees that module's private items. There are 611 tests: 605 in the library and 6 in the binary. 597
+so it still sees that module's private items. There are 615 tests: 609 in the library and 6 in the binary. 601
 of them need nothing but the checked-out tree; the other 14 are ignored because they read the real database and
 files.
 
@@ -230,10 +230,11 @@ that does not run is described as if it did.
 2. **Display-width arithmetic** — wide CJK characters count as two columns, control sequences as zero, using
    the same rules as C's `str_process.c`.
 3. **Key decoding** — `ESC [ A` arrives as "up arrow" and `ESC [ H`/`ESC [ F` as Home and End. A sequence split
-   across packets is waited out for a tenth of a second and rejoined, so neither it nor the key typed behind it
-   is lost; a buffer holding nothing but `ESC` is still answered as `ESC`, the way `igetch` does it.
+   across packets is kept for up to a second and completed by the reads behind it, so neither it nor the key
+   typed behind it is lost; a byte no sequence can contain ends it there and reading resumes behind it; a
+   buffer holding nothing but `ESC` is answered as `ESC` at once.
 4. **Character sets** — UTF-8 and GBK both work; a GBK character split across packets is rejoined correctly,
-   and so is a `0xff` control escape. `io_buf_conv` (io.c:1142-1176) keeps such an escape and the byte behind
+   and so is a `0xff` control escape. `io_buf_conv` (io.c:1264-1298) keeps such an escape and the byte behind
    it away from the converter, which matters because that is exactly what a telnet client's `IAC` answer to
    the session's negotiation is: transcoded as text it reached the login line as junk and swallowed the keys
    typed after it, which is why output looked wrong after `(G)GBK`.
@@ -868,8 +869,9 @@ The cells that are still ⬜ are the screens behind those keys — see §6.3.
 | `SO_REUSEADDR` **and** `SO_REUSEPORT` on every listening socket (`net_server.c:634-645`) | `SO_REUSEADDR` only ([`net::bind`](src/net.rs)) | the second option exists so several processes can bind one port and have the kernel split the connections between them; with `fork()` gone there is exactly one listener, so setting it would only turn "another `bbsd` is still running" from a refused bind into two daemons quietly sharing the port. A restart fails loudly instead. |
 | A parent that counts its children in `SYS_child_process_count` and compares it to `BBS_max_client` on each accept (`net_server.c:961`) | [`net::Gateway::reserve_total`](src/net.rs) compares the live task count to the limit the reload published | the first port sized a semaphore once at startup, which is the number the C process could never be: raise or lower `bbs_max_client` and the gate now moves on the next accept, as C's does. |
 | `arg_usage()` prints the literal `bbsd` (`main.c:83`) | the same literal ([`daemon::PROG_NAME`](src/daemon.rs)) | `argv[0]` is what the shell typed, so a start through a path or a symlink would print a usage line the C server never prints; the server root still comes from `argv[0]`, as `main.c:217` has it. |
-| A key sequence split across two reads is thrown away and the read answers `ESC` (`io.c:430-487`), so the key and whatever was typed behind it both disappear | [`Terminal::read_key`](src/term/mod.rs#L336) waits a tenth of a second for the rest and retries; only a buffer that holds nothing but `ESC` is answered as `ESC` | a split is what TCP does to an arrow key on a real connection — the user saw Enter or Delete do nothing and pressed it again |
-| `ESC [ H` and `ESC [ F` are in neither of C's two-byte tables (`io.c:802-822`), so they reach the editor as text and paint a star | [`key::decode`](src/term/key.rs) reads them as Home and End | xterm-style clients send exactly these bytes for those two keys |
+| A pending partial sequence is answered `KEY_TIMEOUT` on every call, and each answer re-stashes it with a fresh deadline (`io.c:1168-1180`), so a client that has already hung up is never seen while it is there | [`Terminal::read_key`](src/term/mod.rs#L344) drops the kept bytes and answers `KEY_NULL` when the transport reports end of stream | C's sequence would never expire, because the re-stash refreshes it on every call |
+| `ssh_channel_poll` re-arms `sock_read_wait` before `epoll_wait` (`bbs_net.c:978-988`), because a libssh call such as `ssh_channel_write` may already have taken channel data out of the socket buffer | [`Outbound::read`](src/bbsnet.rs) awaits the channel's own message queue | russh's session task delivers inbound data to that queue itself, so there is no readiness flag to re-arm and no window in which data sits unread |
+| `ESC [ H` and `ESC [ F` are in neither of C's two-byte tables (`io.c:766-857`), so they reach the editor as text and paint a star | [`key::decode`](src/term/key.rs) reads them as Home and End | xterm-style clients send exactly these bytes for those two keys |
 | Keys that arrive in one batch share a paint pass and the last one's band wins: `Ctrl-Y` blanks the rows below it, the `Ctrl-K` behind it narrows the band to a single row (`editor.c:947`, the batched `continue` at `:1093-1105`), and `Ctrl-W`/`Ctrl-X` (`:1117-1120`) returns before the row just typed is drawn | [`View::cover_stale`](src/editor.rs) widens each band back over the rows the batch blanked, and an exit key waits for the paint pass it interrupted | the bytes were in the file all along; only the screen had lost them, and reopening the post brought them back |
 
 ### 10.2 C quirks we reproduced on purpose
