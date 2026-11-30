@@ -36,14 +36,18 @@ async fn pending_output_is_flushed_before_reading() {
     assert_eq!(&buf[..6], "菜单".as_bytes());
 }
 
-/// `igetch` decoded only the bytes its own read happened to return, so an arrow split
-/// across packets came back as a bare escape and lost the key typed behind it with it. The
-/// wait for the rest of the sequence keeps such a key one key.
+/// `igetch` used to decode only the bytes its own read happened to return, so an arrow split
+/// across reads came back as a bare escape and took the key typed behind it with it. The
+/// incomplete sequence is now kept for the next read (`io.c:517-531`, `:1168-1180`).
 #[tokio::test]
 async fn arrow_key_split_across_packets_is_rejoined() {
     let (mut term, client) = session();
     client.push(b"\x1b[");
-    let (key, ()) = tokio::join!(term.read_key(Duration::from_secs(1)), async {
+    // Half a sequence is no key yet: `igetch` keeps it and answers `KEY_TIMEOUT`.
+    assert_eq!(term.read_key(Duration::from_secs(1)).await, KEY_TIMEOUT);
+
+    // A menu loops through the timeout, so the lagging tail still ends the call with the key.
+    let (key, ()) = tokio::join!(term.read_key_wait(1), async {
         tokio::time::sleep(Duration::from_millis(30)).await;
         client.push(b"Ax");
     });
@@ -56,36 +60,36 @@ async fn arrow_key_split_across_packets_is_rejoined() {
 
     // The reported case: a `Del` whose tail lagged, with the `Enter` typed after it.
     client.push(b"\x1b[3");
-    let (del, ()) = tokio::join!(term.read_key(Duration::from_secs(1)), async {
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        client.push(b"~\r");
-    });
-    assert_eq!(del, key::KEY_DEL);
+    assert_eq!(term.read_key(Duration::from_secs(1)).await, KEY_TIMEOUT);
+    client.push(b"~\r");
+    assert_eq!(term.read_key(Duration::from_secs(1)).await, key::KEY_DEL);
     assert_eq!(term.read_key(Duration::from_millis(50)).await, key::CR);
 }
 
-/// A lone escape waits for a tail that never arrives and then answers as the escape key,
-/// which is `igetch`'s `out == 0 && in_esc` case (`io.c:1075-1078`).
+/// An escape that ends the read is the Escape key itself, answered at once: C only keeps a
+/// sequence whose second byte has arrived (`io.c:1162-1167`).
 #[tokio::test]
-async fn lone_escape_is_reported_once_the_grace_ends() {
+async fn a_lone_escape_is_the_escape_key() {
     let (mut term, client) = session();
     client.push(b"\x1b");
     let started = tokio::time::Instant::now();
     assert_eq!(term.read_key(Duration::from_secs(1)).await, key::KEY_ESC);
     assert!(
-        started.elapsed() >= ESC_GRACE,
-        "the escape waits for the byte that would tell it apart from a sequence"
+        started.elapsed() < Duration::from_millis(250),
+        "the escape is not held back for a tail"
     );
 }
 
-/// Once a second byte has joined a sequence that matches no known key, `igetch` returns 0
-/// rather than the escape (`in_esc` is cleared at `io.c:529`), so the editor inserts
-/// nothing and the keys that follow are read normally.
+/// A sequence that matches no known key is dead at the byte that cannot be part of one; C
+/// drops the bytes through it (`io.c:1149-1154`, `key_seq_viable` at `:467`) and reads on
+/// behind it, so the bytes after the dead one are ordinary keys again.
 #[tokio::test]
-async fn unknown_sequence_is_dropped_without_a_key() {
+async fn a_dead_sequence_is_dropped_and_reading_resumes_behind_it() {
     let (mut term, client) = session();
     client.push(b"\x1b[?25l");
-    assert_eq!(term.read_key(Duration::from_millis(400)).await, KEY_RETRY);
+    assert_eq!(term.read_key(Duration::from_millis(400)).await, b'2' as u32);
+    assert_eq!(term.read_key(Duration::from_millis(50)).await, b'5' as u32);
+    assert_eq!(term.read_key(Duration::from_millis(50)).await, b'l' as u32);
     client.push(b"y");
     assert_eq!(term.read_key(Duration::from_millis(50)).await, b'y' as u32);
 }
@@ -150,7 +154,7 @@ async fn reset_input_drains_pending_keys() {
 }
 
 /// The daemon's `kill(0, SIGTERM)` reached a C child in the middle of its `select()`, and
-/// `io.c:1104` answered that wait at once. Without the same cut-short, a session parked at
+/// `io.c:1220` answered that wait at once. Without the same cut-short, a session parked at
 /// "press any key" for its idle limit never reaches the exit test its caller is in, and the
 /// drain ends up reporting it as a straggler instead of closing it.
 #[tokio::test]
@@ -187,7 +191,7 @@ async fn a_key_landing_with_the_exit_is_still_the_key() {
     assert_eq!(term.read_key(Duration::from_secs(1)).await, KEY_TIMEOUT);
 }
 
-/// `io_buf_conv` (io.c:1142-1176) hands a `0xff` and the byte after it to `igetch`
+/// `io_buf_conv` (io.c:1264-1298) hands a `0xff` and the byte after it to `igetch`
 /// without converting them, so the `IAC` triple with which a telnet client answers the
 /// session's negotiation is one unreadable key in either charset - and not, under GBK,
 /// replacement characters whose bytes the line editor completes with real keystrokes.
@@ -215,7 +219,7 @@ async fn a_control_escape_is_not_converted_as_text() {
     }
 }
 
-/// C keeps an unconsumed byte in `stdin_buf` for the next read (`io.c:1185-1191`), so a
+/// C keeps an unconsumed byte in `stdin_buf` for the next read (`io.c:1307-1313`), so a
 /// control escape split across packets is still one escape and not a lone `KEY_CONTROL`
 /// followed by an option byte read as text.
 #[tokio::test]
@@ -232,8 +236,21 @@ async fn a_control_escape_split_across_packets_is_kept_whole() {
     assert_eq!(term.read_key(Duration::from_millis(200)).await, b'a' as u32);
 }
 
-/// `io_conv_init` opens the input descriptor with `//IGNORE` (io.c:1259-1261) and
-/// `io_buf_conv` then skips what iconv reports as a malformed sequence (io.c:1200-1217).
+/// In UTF-8 nothing holds the `0xff` lead back at the transcoder, so the key reader keeps it
+/// itself (`in_control`, `io.c:1170-1177`) until the bytes behind it arrive.
+#[tokio::test]
+async fn a_control_lead_split_in_utf8_is_kept_for_the_next_read() {
+    let (mut term, client) = session();
+    client.push(&[0xff]);
+    assert_eq!(term.read_key(Duration::from_millis(50)).await, KEY_TIMEOUT);
+    client.push(&[0xfb, 0x01, b'a']);
+    let first = term.read_key(Duration::from_secs(1)).await;
+    assert!(first > 255, "the triple is a wide code again: {first:#x}");
+    assert_eq!(term.read_key(Duration::from_millis(200)).await, b'a' as u32);
+}
+
+/// `io_conv_init` opens the input descriptor with `//IGNORE` (io.c:1381-1383) and
+/// `io_buf_conv` then skips what iconv reports as a malformed sequence (io.c:1322-1339).
 /// Dropping it is what leaves the keys typed after it intact: a replacement character
 /// would be three bytes and the line editor would treat them as a truncated character.
 #[tokio::test]

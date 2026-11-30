@@ -7,7 +7,7 @@ use encoding_rs::{Decoder, DecoderResult, GBK};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{Notify, mpsc};
@@ -17,11 +17,12 @@ use crate::text;
 
 pub use key::{Decoded, KEY_NULL, KEY_RETRY, KEY_TIMEOUT};
 
-/// How long an escape that ends the input buffer may wait for the bytes behind it, and how
-/// often that wait is retried while they trickle in. `io.c:1103` uses the same hundred
-/// milliseconds for the continuation bytes of a multi-byte character.
-const ESC_GRACE: Duration = Duration::from_millis(100);
-const ESC_GRACE_ROUNDS: usize = 3;
+/// `KEY_SEQ_WAIT_MS` (`io.c:433`): how long a sequence that ended a read without its tail is
+/// kept for the bytes behind it. C starts the clock when the incomplete bytes are stashed and
+/// gives up at the next `igetch` that finds it expired.
+const KEY_SEQ_WAIT: Duration = Duration::from_millis(1000);
+/// The hundred milliseconds `igetch_reset` and `igetch_t` poll with (`io.c:1219`).
+const POLL_MS: Duration = Duration::from_millis(100);
 
 /// Client character set, chosen by the `(U)UTF-8/(G)GBK` prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,7 +143,7 @@ impl Pipe {
 }
 
 /// `SYS_server_exit` as C's `io.c` reads it. A `select()` there was always cut short by the
-/// flag — `while (!SYS_server_exit && ch == KEY_TIMEOUT && …)` at `io.c:1104`, and the same test
+/// flag — `while (!SYS_server_exit && ch == KEY_TIMEOUT && …)` at `io.c:1220`, and the same test
 /// in the buffering loops at `:308`, `:456`, `:526` — because the parent's `kill(0, SIGTERM)`
 /// reached every child and the handler only raised the flag. A task cannot be interrupted from
 /// outside, so the port raises the flag *and* wakes a waiter: the wait then answers as its own
@@ -189,6 +190,10 @@ pub struct Terminal {
     fixed_width: bool,
     /// Client-charset bytes already transcoded to UTF-8, awaiting the key decoder.
     input: Vec<u8>,
+    /// `key_seq` (`io.c:439-447`): a trailing key sequence whose remaining bytes had not
+    /// arrived when the read that met it ended, and the moment it was stashed.
+    pending: Vec<u8>,
+    pending_since: Instant,
     /// A multi-byte lead whose tail has not arrived yet.
     pending_lead: Vec<u8>,
     /// GBK decodes with its own state, so a split character needs no lead buffer.
@@ -206,6 +211,8 @@ impl Terminal {
             charset: Charset::Utf8,
             fixed_width: true,
             input: Vec::new(),
+            pending: Vec::new(),
+            pending_since: Instant::now(),
             pending_lead: Vec::new(),
             gbk: None,
             output: Vec::new(),
@@ -220,6 +227,7 @@ impl Terminal {
     pub fn set_charset(&mut self, charset: Charset) {
         self.charset = charset;
         self.input.clear();
+        self.pending.clear();
         self.pending_lead.clear();
         self.gbk = None;
     }
@@ -339,7 +347,28 @@ impl Terminal {
             return KEY_NULL;
         }
 
-        if self.input.is_empty() {
+        // A sequence whose continuation has not arrived within C's second is given up on
+        // before the bytes behind it are read, so those bytes are decoded on their own.
+        if !self.pending.is_empty() && self.pending_since.elapsed() > KEY_SEQ_WAIT {
+            self.pending.clear();
+        }
+
+        if !self.pending.is_empty() {
+            // `igetch` seeds the kept bytes, then waits `timeout` for the rest of them; a
+            // timeout leaves the stash to expire rather than refreshing it.
+            match self.refill(timeout).await {
+                Refill::Data => {}
+                Refill::Timeout => return KEY_TIMEOUT,
+                Refill::Closed => {
+                    // C re-stashes the sequence and answers `KEY_TIMEOUT` again, which would
+                    // outlive a connection that is already gone; the disconnect wins here.
+                    self.closed = true;
+                    self.pending.clear();
+                    return KEY_NULL;
+                }
+            }
+            self.input.splice(..0, std::mem::take(&mut self.pending));
+        } else if self.input.is_empty() {
             match self.refill(timeout).await {
                 Refill::Data => {}
                 Refill::Timeout => return KEY_TIMEOUT,
@@ -357,49 +386,23 @@ impl Terminal {
         match key::decode(&self.input) {
             Decoded::Key(code, n) => {
                 self.input.drain(..n.min(self.input.len()));
+                self.pending.clear();
                 code
             }
-            // A sequence split across packets is still one sequence: the bytes in flight are
-            // awaited before anything is given up on. `igetch` decodes the bytes its drained
-            // read happened to have and returns 0, so a key whose tail lagged behind simply
-            // went missing and had to be pressed a second time.
-            Decoded::Partial => self.await_sequence().await,
+            // The tail of a sequence that can still become a key: it is kept for the next
+            // reads instead of being thrown away, and the caller is told no key yet.
+            Decoded::Partial(start) => {
+                self.pending = self.input.split_off(start.min(self.input.len()));
+                self.pending_since = Instant::now();
+                self.input.clear();
+                KEY_TIMEOUT
+            }
             Decoded::Retry => {
                 self.input.clear();
+                self.pending.clear();
                 KEY_RETRY
             }
         }
-    }
-
-    /// Settles a buffer that ends inside an escape sequence: `KEY_ESC` while the escape is
-    /// alone, since that is the key the user pressed, and `KEY_RETRY` once a second byte has
-    /// joined it and no known sequence follows.
-    async fn await_sequence(&mut self) -> u32 {
-        for _ in 0..ESC_GRACE_ROUNDS {
-            match self.refill(ESC_GRACE).await {
-                Refill::Data => match key::decode(&self.input) {
-                    Decoded::Key(code, n) => {
-                        self.input.drain(..n.min(self.input.len()));
-                        return code;
-                    }
-                    Decoded::Retry => {
-                        self.input.clear();
-                        return KEY_RETRY;
-                    }
-                    Decoded::Partial => continue,
-                },
-                Refill::Timeout => break,
-                Refill::Closed => {
-                    self.closed = true;
-                    return KEY_NULL;
-                }
-            }
-        }
-
-        let lone_escape =
-            self.input.first() == Some(&(key::KEY_ESC as u8)) && self.input.len() == 1;
-        self.input.clear();
-        if lone_escape { key::KEY_ESC } else { KEY_RETRY }
     }
 
     /// `igetch_t`: wait up to `seconds`, retrying through timeouts.
@@ -412,7 +415,7 @@ impl Terminal {
             }
             let ch = self.read_key(remaining).await;
             if ch != KEY_TIMEOUT || self.exit.is_exiting() {
-                // `io.c:1104`: `press_any_key` answers the moment the flag is up, which is how a
+                // `io.c:1220`: `press_any_key` answers the moment the flag is up, which is how a
                 // session parked here for its full idle limit still ends inside the drain.
                 return ch;
             }
@@ -458,14 +461,17 @@ impl Terminal {
         }
     }
 
-    /// `igetch_reset`: drop whatever the client already sent.
+    /// `igetch_reset`: drop whatever the client already sent, including a key sequence an
+    /// earlier read left half-received (`io.c:1225-1238` clears before and after the drain).
     pub async fn reset_input(&mut self) {
+        self.pending.clear();
         loop {
-            match self.read_key(Duration::from_millis(100)).await {
-                KEY_NULL | KEY_TIMEOUT => return,
+            match self.read_key(POLL_MS).await {
+                KEY_NULL | KEY_TIMEOUT => break,
                 _ => continue,
             }
         }
+        self.pending.clear();
     }
 
     async fn refill(&mut self, timeout: Duration) -> Refill {
@@ -477,7 +483,7 @@ impl Terminal {
                 tokio::pin!(read);
                 // `biased` so a key that lands together with the shutdown is still a key: C's
                 // `igetch` returned whatever the completed `select()` had read, and only tested
-                // `SYS_server_exit` around a wait that produced nothing (`io.c:1104`). Dropping a
+                // `SYS_server_exit` around a wait that produced nothing (`io.c:1220`). Dropping a
                 // completed read here would swallow that byte, and the client would have to type
                 // the same key twice against a server that is going down anyway.
                 tokio::select! {
@@ -514,7 +520,7 @@ impl Terminal {
                 }
             }
             Charset::Gbk => {
-                // `io_buf_conv` (io.c:1142-1176) keeps a `0xff` and the byte behind it away
+                // `io_buf_conv` (io.c:1264-1298) keeps a `0xff` and the byte behind it away
                 // from iconv, which is how the `IAC` triples with which a telnet client
                 // answers the session's negotiation reach `igetch` whole - as the wide code
                 // [`key::decode`] reads them. Converted as text they would come out as
@@ -550,7 +556,7 @@ impl Terminal {
                     while !rest.is_empty() {
                         let (result, read) =
                             decoder.decode_to_string_without_replacement(rest, &mut decoded, false);
-                        // The `//IGNORE` of io.c:1200-1217: the malformed sequence has been
+                        // The `//IGNORE` of io.c:1322-1339: the malformed sequence has been
                         // consumed by the call above and nothing was written for it, so the
                         // text the decoder mapped behind it is kept and the scan goes on.
                         rest = &rest[read..];

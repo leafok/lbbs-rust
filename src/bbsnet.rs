@@ -4,8 +4,8 @@
 //!
 //! Ported from `src/bbs_net.c` — the constants at `:49-62`, the station table and its reader at
 //! `:64-234`, `progress_bar` at `:254-295`, `connect_timeout` at `:297-330`, `bbsnet_connect` at
-//! `:332-1427`, `bbsnet_refresh` at `:1429-1450`, `bbsnet_selchange` at `:1454-1475`, and the
-//! key loop of `bbs_net` at `:1477-1574` — together with `exec_mbem`, the `@mod:` dispatcher
+//! `:332-1438`, `bbsnet_refresh` at `:1440-1463`, `bbsnet_selchange` at `:1465-1486`, and the
+//! key loop of `bbs_net` at `:1488-1585` — together with `exec_mbem`, the `@mod:` dispatcher
 //! `menu.c:1285` reaches with the item's name (`src/menu_proc.c:53-121`, item
 //! `conf/menu.conf:129`).
 //!
@@ -50,7 +50,7 @@
 //!   [`Terminal::print_bytes`] takes the station's output back in UTF-8 and lets [`Terminal`]
 //!   transcode it for the client. What C drops (`//IGNORE`), the station's encoder replaces, and
 //!   what C would copy through unchanged (`//TRANSLIT`, and any byte iconv rejects) becomes the
-//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:1141-1167`)
+//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:1264-1298`)
 //!   is not needed: ANSI sequences are ASCII, and both charsets carry those through untouched.
 //! * A station charset other than `UTF-8` or `GBK` takes C's `iconv_open() error` path.
 //! * `load_bbsnet_conf`'s `-1` (two `calloc` failures) and `-3` (an exhausted item pool, which
@@ -112,7 +112,7 @@ pub const PROGRESS_BAR_LEN: usize = 30;
 /// The name `load_bbsnet_conf` gives its one menu (`:114`), and the only way back out of it is
 /// the `Ctrl+C` the frame advertises.
 pub const MENU_NAME: &str = "BBSNET";
-/// What `user_online_update` is told while the shuttle is on screen (`:390` and `:1140`).
+/// What `user_online_update` is told while the shuttle is on screen (`:390` and `:1151`).
 pub const ACTION: &str = "BBS_NET";
 
 /// `MENU_CONF_DELIM` (`:74`): the delimiters `strtok_r` splits a station line on.
@@ -135,9 +135,17 @@ pub struct Station {
     pub site_name: String,
     pub host_name: String,
     pub port: String,
-    pub use_ssh: bool,
+    /// `use_ssh` from the config (`:189`): `Y` is 2, meaning only a session that itself came in
+    /// over SSH may use this station's tunnel; `y` is 1, which a Telnet session may use too;
+    /// anything else is 0, plain Telnet.
+    pub use_ssh: u8,
     pub charset: String,
 }
+
+/// The `Y` of a station's `use_ssh` field: only an SSH session may tunnel through it.
+pub const USE_SSH_SESSION_ONLY: u8 = 2;
+/// The `y` of a station's `use_ssh` field: a Telnet session may use the SSH tunnel as well.
+pub const USE_SSH_ANY_SESSION: u8 = 1;
 
 /// `MENU_ITEM *p_menu_item` as `load_bbsnet_conf` fills it (`:200-218`): the grid position, the
 /// one- or two-letter hot key, and the cyan initial in front of the station name.
@@ -228,9 +236,14 @@ pub fn load_conf(root: &Path) -> io::Result<Vec<Station>> {
             );
             continue;
         }
-        // `strlen(p) != 1` is its own error: the flag is a single letter.
+        // `strlen(p) != 1` is its own error: the flag is a single letter. It is matched with
+        // `strcmp`'s case, so `Y` and `y` mean different things and every other letter is 0.
         let use_ssh = match fields[4] {
-            Some(flag) if flag.len() == 1 => flag[0].to_ascii_uppercase() == b'Y',
+            Some(flag) if flag.len() == 1 => match flag[0] {
+                b'Y' => USE_SSH_SESSION_ONLY,
+                b'y' => USE_SSH_ANY_SESSION,
+                _ => 0,
+            },
             _ => {
                 tracing::error!("Error use_ssh in BBSNET config line {}", fin_line + 1);
                 continue;
@@ -256,7 +269,7 @@ pub fn load_conf(root: &Path) -> io::Result<Vec<Station>> {
     Ok(stations)
 }
 
-/// `bbsnet_refresh` (`:1429-1450`): the frame the stations are drawn inside. Column 80 is where
+/// `bbsnet_refresh` (`:1440-1463`): the frame the stations are drawn inside. Column 80 is where
 /// C puts the right-hand border, one cell past the last column of the screen.
 async fn refresh(term: &mut Terminal) {
     screen::clearscr(term);
@@ -279,7 +292,7 @@ async fn refresh(term: &mut Terminal) {
     let _ = term.flush().await;
 }
 
-/// `bbsnet_selchange` (`:1454-1475`): the two detail rows under the frame, which follow the
+/// `bbsnet_selchange` (`:1465-1486`): the two detail rows under the frame, which follow the
 /// cursor rather than the key that was pressed.
 async fn selchange(term: &mut Terminal, station: &Station) {
     // The two rows are laid out before anything is written: the padding needs the display
@@ -299,7 +312,11 @@ async fn selchange(term: &mut Terminal, station: &Station) {
         padded(&station.org_name, 20),
         station.site_name,
         padded(&station.site_name, 20),
-        if station.use_ssh { "SSH" } else { "Telnet" }
+        if station.use_ssh != 0 {
+            "SSH"
+        } else {
+            "Telnet"
+        }
     );
     let target = format!(
         "|\x1b[1m连往: \x1b[1;33m{}\x1b[m  端口: \x1b[1;33m{}\x1b[m                 编码: \x1b[1;33m{}\x1b[m",
@@ -591,6 +608,11 @@ enum Outbound {
 impl Outbound {
     /// `read(sock)` or `ssh_channel_read_nonblocking(outbound_channel, …, 0)`: an empty answer is
     /// end of stream, which is C's `0` and its `SSH_EOF`.
+    ///
+    /// C also polls `ssh_channel_poll` before each `epoll_wait` (`bbs_net.c:978-988`) because a
+    /// libssh call such as `ssh_channel_write` may already have taken channel data out of the
+    /// socket buffer. `read.wait()` is the channel's own queue, so there is no readiness flag to
+    /// re-arm and no window in which data sits there unread.
     async fn read(&mut self) -> io::Result<Vec<u8>> {
         match self {
             Outbound::Tcp(stream) => {
@@ -613,7 +635,7 @@ impl Outbound {
         }
     }
 
-    /// `write(sock, …)` or `ssh_channel_write(outbound_channel, …)` (`:1176-1226`).
+    /// `write(sock, …)` or `ssh_channel_write(outbound_channel, …)` (`:1187-1237`).
     async fn write(&mut self, data: &[u8]) -> io::Result<()> {
         match self {
             Outbound::Tcp(stream) => stream.write_all(data).await,
@@ -624,7 +646,7 @@ impl Outbound {
         }
     }
 
-    /// C's cleanup (`:1389-1403`): `ssh_channel_send_eof`, `ssh_channel_close` and then
+    /// C's cleanup (`:1402-1415`): `ssh_channel_send_eof`, `ssh_channel_close` and then
     /// `ssh_disconnect` on the session the channel belonged to.
     async fn shutdown(&mut self) {
         match self {
@@ -634,7 +656,7 @@ impl Outbound {
             Outbound::Ssh { handle, write, .. } => {
                 let _ = write.eof().await;
                 let _ = write.close().await;
-                // `ssh_disconnect(session)` (`:1401`) is libssh's own disconnect, whose reason
+                // `ssh_disconnect(session)` (`:1412`) is libssh's own disconnect, whose reason
                 // text this port does not reproduce: only the code is matched.
                 let _ = handle
                     .disconnect(russh::Disconnect::ByApplication, "", "")
@@ -691,7 +713,7 @@ impl Codec {
     }
 }
 
-/// `bbsnet_connect` (`:332-1427`). `1` is a relay that ended, `0` a connect the user cancelled or
+/// `bbsnet_connect` (`:332-1438`). `1` is a relay that ended, `0` a connect the user cancelled or
 /// the station refused, and `-1` an error: the three answers C leaves in `ret`.
 async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) -> i32 {
     if let Err(e) = session.online_update(Some(ACTION)).await {
@@ -702,9 +724,12 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
     // this scope lives.
     let mut remote_user = String::new();
     let mut remote_pass = String::new();
-    if station.use_ssh {
+    if station.use_ssh != 0 {
         screen::clearscr(term);
-        if !session.is_ssh {
+        // Only the `Y` form refuses a Telnet session: with `y`, the visitor may tunnel out over
+        // SSH from a Telnet login, so the check C made against "any SSH station" now names the
+        // one value that wants the stricter rule.
+        if !session.is_ssh && station.use_ssh == USE_SSH_SESSION_ONLY {
             term.moveto(1, 1);
             term.print("只有在以SSH方式登陆本站时，才能使用SSH站点穿梭。");
             screen::press_any_key(term).await;
@@ -757,7 +782,11 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
         station.site_name,
         station.host_name,
         station.port,
-        if station.use_ssh { "SSH" } else { "Telnet" }
+        if station.use_ssh != 0 {
+            "SSH"
+        } else {
+            "Telnet"
+        }
     ));
     term.print("\x1b[1;32m连接进行中，按\x1b[1;33mCtrl+C\x1b[1;32m中断。\x1b[m\r\n");
     progress_bar(term, 0, PROGRESS_BAR_LEN).await;
@@ -886,7 +915,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
         }
     };
 
-    let mut outbound = if station.use_ssh {
+    let mut outbound = if station.use_ssh != 0 {
         match ssh_setup(
             term,
             session,
@@ -906,7 +935,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
         Outbound::Tcp(stream)
     };
 
-    // C wipes the credential buffers at `cleanup` (`:1372-1373`); russh has its own copy of the
+    // C wipes the credential buffers at `cleanup` (`:1383-1384`); russh has its own copy of the
     // password by now, so nothing below reads these again.
     remote_user.clear();
     remote_pass.clear();
@@ -1091,7 +1120,7 @@ async fn ssh_setup(
     })
 }
 
-/// The `epoll`/`poll` round of `:960-1360`, reduced to the two reads it waits on. Everything
+/// The `epoll`/`poll` round of `:971-1371`, reduced to the two reads it waits on. Everything
 /// that ends the round early ends it the way C's `break` does: as a normal disconnect.
 async fn relay(
     term: &mut Terminal,
@@ -1175,7 +1204,7 @@ fn strtol_decimal(token: &[u8]) -> (i64, bool) {
     (value, used == digits.len())
 }
 
-/// `bbs_net` (`:1477-1574`): the station grid, and the keys that move through it.
+/// `bbs_net` (`:1488-1585`): the station grid, and the keys that move through it.
 pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
     let stations = match load_conf(&session.root) {
         Ok(stations) => stations,

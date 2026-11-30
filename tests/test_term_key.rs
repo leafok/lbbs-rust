@@ -49,8 +49,9 @@ fn home_and_end_in_the_two_byte_encodings() {
     assert_eq!(key(b"\x1b[F"), KEY_END);
     assert_eq!(key(b"\x1bOH"), KEY_HOME);
     assert_eq!(key(b"\x1bOF"), KEY_END);
-    // A cursor-position report is not a key, and stays unknown.
-    assert_eq!(decode(b"\x1b[10;20H"), Decoded::Partial);
+    // A cursor-position report is not a key: `H` cannot be part of a sequence, so the bytes
+    // through it are dropped rather than held for a continuation.
+    assert_eq!(decode(b"\x1b[10;20H"), Decoded::Retry);
 }
 
 #[test]
@@ -104,23 +105,59 @@ fn sequences_are_not_confused_with_following_input() {
 
 #[test]
 fn truncated_escape_is_partial() {
-    assert_eq!(decode(b"\x1b"), Decoded::Partial);
-    assert_eq!(decode(b"\x1b["), Decoded::Partial);
-    assert_eq!(decode(b"\x1b[1;"), Decoded::Partial);
-    assert_eq!(decode(b"\xff\x01"), Decoded::Key(KEY_CONTROL, 1));
+    // An escape that ends the read is the Escape key itself: there is no tail behind it to
+    // wait for (`out == 0 && in_esc`, `io.c:1162-1167`).
+    assert_eq!(decode(b"\x1b"), Decoded::Key(KEY_ESC, 1));
+    // Everything behind it can still become a sequence, so the whole tail is kept.
+    assert_eq!(decode(b"\x1b["), Decoded::Partial(0));
+    assert_eq!(decode(b"\x1b[1;"), Decoded::Partial(0));
+    assert_eq!(decode(b"\x1bO"), Decoded::Partial(0));
+    assert_eq!(decode(b"\x1b[2"), Decoded::Partial(0));
+    // A `0xff` control lead waits for the two bytes of its wide code (`in_control`).
+    assert_eq!(decode(b"\xff"), Decoded::Partial(0));
+    assert_eq!(decode(b"\xff\x01"), Decoded::Partial(0));
+}
+
+/// The bytes kept for the next read start where the trailing sequence starts, even when the
+/// dead bytes in front of it were dropped.
+#[test]
+fn the_partial_index_points_at_the_kept_sequence() {
+    assert_eq!(decode(b"\x1b[?\x1b["), Decoded::Partial(3));
+}
+
+/// `key_seq_viable` (`io.c:467`): a body byte outside digits and `;` (or a second byte after
+/// `O`, or an eighth body byte) makes the sequence dead, and C drops the bytes through it.
+#[test]
+fn a_dead_sequence_ends_at_its_offending_byte() {
+    assert_eq!(decode(b"\x1b[?"), Decoded::Retry);
+    assert_eq!(decode(b"\x1b[?q"), Decoded::Key(b'q' as u32, 4));
+    // The eighth body byte is one too many for C's `len < 8`, and the digit behind it is a
+    // plain key again.
+    assert_eq!(decode(b"\x1b[99999999"), Decoded::Key(b'9' as u32, 10));
+    assert_eq!(key(b"\x1b[1\x1b[A"), KEY_UP);
+    // A control lead inside a sequence restarts it, as C's `in_control` branch does.
+    assert_eq!(key(b"\x1b[\xff\x01\x01"), 0x0101);
+    // A sequence can still grow while every byte is one C would accept.
+    assert_eq!(decode(b"\x1b[1;5"), Decoded::Partial(0));
 }
 
 #[test]
 fn unknown_sequence_terminated_by_m_is_discarded() {
     assert_eq!(decode(b"\x1b[999mQ"), Decoded::Key(b'Q' as u32, 7));
     assert_eq!(decode(b"\x1b[999m"), Decoded::Retry);
-    // The colour codes written by the pager can be echoed back by a dumb client.
-    assert_eq!(decode(b"\x1b[1;44;33m\r"), Decoded::Key(CR, 11));
+    // A colour code echoed back by a dumb client ends at its `m` ...
+    assert_eq!(decode(b"\x1b[1;44m\r"), Decoded::Key(CR, 8));
+    // ... but this one is already eight body bytes before the `m`, so C's `len < 8` has
+    // ended it a byte early and the `m` behind it is a plain key.
+    assert_eq!(decode(b"\x1b[1;44;33m\r"), Decoded::Key(b'm' as u32, 10));
 }
 
 #[test]
 fn unknown_esc_sequence_keeps_scanning_then_is_partial() {
-    assert_eq!(decode(b"\x1b[?25l"), Decoded::Partial);
+    // `2` and `5` are bytes a sequence may contain, so they are held for a continuation.
+    assert_eq!(decode(b"\x1b[25"), Decoded::Partial(0));
+    // `?` is not, and the bytes behind it are read on their own.
+    assert_eq!(decode(b"\x1b[?25l"), Decoded::Key(b'2' as u32, 4));
 }
 
 #[test]

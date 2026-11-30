@@ -1760,7 +1760,7 @@ async fn the_exit_key_waits_for_the_row_just_typed() {
 
 /// Regression for the Enter or Delete that takes two presses: a sequence split across two
 /// reads used to answer an escape key and throw the rest of the buffer away, which ate both the
-/// key and the Enter typed behind it. `igetch` (`io.c:430-487`) consumes the buffer the same
+/// key and the Enter typed behind it. `igetch` (`io.c:495-570`) consumes the buffer the same
 /// way; the port waits briefly for the rest instead.
 #[tokio::test]
 async fn a_key_split_across_two_reads_still_edits() {
@@ -1783,7 +1783,7 @@ async fn a_key_split_across_two_reads_still_edits() {
 }
 
 /// `ESC[H` and `ESC[F`, the xterm-style Home and End, are editing keys: C's tables
-/// (`io.c:802-822`) leave them unmapped, so they fall through as text and the editor paints a
+/// (`io.c:766-857`) leave them unmapped, so they fall through as text and the editor paints a
 /// star. The port reads them as the keys every terminal client sends.
 #[tokio::test]
 async fn home_and_end_move_the_cursor_rather_than_insert_text() {
