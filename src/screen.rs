@@ -11,13 +11,12 @@ use chrono::{Datelike, Timelike};
 
 use crate::paths::{
     DATA_READ_HELP, LINE_BUFFER_LEN, MAX_SPLIT_FILE_LINES, MAX_USER_IDLE_TIME, SCREEN_COLS,
-    SCREEN_ROWS,
 };
 use crate::term::key::{
     self, BACKSPACE, CR, KEY_DEL, KEY_DOWN, KEY_END, KEY_ESC, KEY_HOME, KEY_LEFT, KEY_NULL,
     KEY_PGDN, KEY_PGUP, KEY_RIGHT, KEY_SPACE, KEY_TIMEOUT, KEY_UP,
 };
-use crate::term::{Terminal, truncate_cells};
+use crate::term::{KEY_RESIZE, Terminal, truncate_cells};
 use crate::text;
 
 pub const CTRL_SEQ_CLR_LINE: &str = "\x1b[K";
@@ -65,6 +64,30 @@ pub fn clearscr(term: &mut Terminal) {
     term.moveto(1, 1);
 }
 
+/// `screen_wait_min_size` (`screen.c:100-120`): park the reader on the "window too small" page
+/// until the client reports a usable size. `-1` is C's disconnect or daemon shutdown.
+pub async fn screen_wait_min_size(term: &mut Terminal) -> i32 {
+    loop {
+        if term.is_exiting() {
+            return -1;
+        }
+        if !term.too_small() {
+            return 0;
+        }
+
+        clearscr(term);
+        term.moveto(1, 0);
+        term.print("\x1b[1;33m终端窗口过小\x1b[m\r\n请调整到至少 80x24，调整后按任意键继续...");
+        let _ = term.flush().await;
+
+        // `igetch_t(60)`: a resize is taken at the top of the loop that follows, so the page is
+        // redrawn only while the reported size is still below the minimum.
+        if term.read_key_wait(60).await == KEY_NULL {
+            return -1;
+        }
+    }
+}
+
 /// `press_any_key`.
 pub async fn press_any_key(term: &mut Terminal) -> u32 {
     press_any_key_ex(
@@ -77,7 +100,7 @@ pub async fn press_any_key(term: &mut Terminal) -> u32 {
 
 /// `press_any_key_ex`.
 pub async fn press_any_key_ex(term: &mut Terminal, msg: &str, sec: u64) -> u32 {
-    term.moveto(SCREEN_ROWS, 0);
+    term.moveto(term.rows(), 0);
     term.clrtoeol();
     term.print(msg);
     press_any_key_no_prompt(term, sec).await
@@ -99,24 +122,30 @@ pub async fn press_any_key_no_prompt(term: &mut Terminal, sec: u64) -> u32 {
 /// `show_top`: the blue status row with left, middle and right fields.
 pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str) {
     let fixed = term.fixed_width();
+    let cols = term.cols() as i64;
 
     // The middle and right widths are measured on the whole string while the printed
     // copy is truncated, which is how the original can mis-pad an over-long title.
     let left_printed = truncate_cells(left, TOP_LEFT_CELLS, fixed);
-    let left_len = text::display_width(left_printed.as_bytes(), true, fixed);
+    let left_len = text::display_width(left_printed.as_bytes(), true, fixed) as i64;
     let middle_printed = truncate_cells(middle, TOP_MIDDLE_CELLS, fixed);
-    let middle_len = text::display_width(middle.as_bytes(), true, fixed);
+    let middle_len = text::display_width(middle.as_bytes(), true, fixed) as i64;
     let right_printed = truncate_cells(right, TOP_RIGHT_CELLS, fixed);
-    let right_len = text::display_width(right.as_bytes(), true, fixed);
+    let right_len = text::display_width(right.as_bytes(), true, fixed) as i64;
+
+    // At 80 columns the left half keeps its classic 44 columns and the right half the rest;
+    // wider terminals scale the split so the date on the right stays near the edge
+    // (`screen.c:1036-1043`).
+    let left_width = 44 * cols / 80;
 
     term.moveto(1, 0);
     term.clrtoeol();
     term.print(&format!(
         "\x1b[1;44;33m{left}\x1b[37m{gap1}{middle}\x1b[33m{gap2}{right}\x1b[m",
         left = left_printed,
-        gap1 = spaces(44 - left_len as i64 - middle_len as i64),
+        gap1 = spaces(left_width - left_len - middle_len),
         middle = middle_printed,
-        gap2 = spaces(36 - right_len as i64),
+        gap2 = spaces(cols - left_width - right_len),
         right = right_printed,
     ));
 }
@@ -124,12 +153,15 @@ pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str) {
 /// `show_bottom`: clock, message, user name and online time.
 pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64) {
     let fixed = term.fixed_width();
+    let cols = term.cols() as i64;
 
     let now = chrono::Local::now();
     let str_time = now.format("%m/%d %H:%M %Z").to_string();
     let len_str_time = text::display_width(str_time.as_bytes(), true, fixed);
 
-    let msg_printed = truncate_cells(msg, 23, fixed);
+    // The message window scales with the terminal; at 80 columns it is the classic 23.
+    let msg_cells = (23 * cols / 80).max(1) as usize;
+    let msg_printed = truncate_cells(msg, msg_cells, fixed);
     let len_msg = text::display_width(msg.as_bytes(), true, fixed);
 
     let len_username = text::display_width(username.as_bytes(), true, fixed);
@@ -153,14 +185,16 @@ pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64
     };
     let len_online = text::display_width(str_online.as_bytes(), true, fixed);
 
-    term.moveto(SCREEN_ROWS, 0);
+    // The fixed decorations take 15 display columns: 时间[ ] 用户[ ][ ].
+    term.moveto(term.rows(), 0);
     term.clrtoeol();
     term.print(&format!(
         "\x1b[1;44;33m时间[\x1b[36m{time}\x1b[33m]{msg}{gap} \x1b[33m用户[\x1b[36m{user}\x1b[33m][{online}\x1b[33m]\x1b[m",
         time = str_time,
         msg = msg_printed,
         gap = spaces(
-            65 - len_str_time as i64
+            (cols - 15)
+                - len_str_time as i64
                 - len_msg as i64
                 - len_username as i64
                 - len_online as i64
@@ -210,16 +244,54 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
     help_filename: &str,
     idle_limit: u64,
 ) -> u32 {
-    let screen_row_total = (SCREEN_ROWS as i32) - SCREEN_BEGIN_ROW;
+    display_data_ex(
+        term,
+        data,
+        lines,
+        eof_exit,
+        hooks,
+        help_filename,
+        idle_limit,
+        None,
+    )
+    .await
+}
+
+/// `display_data_ex` (`screen.c:684-928`): the pager with an optional resume line.
+///
+/// On entry `line_start` names the line to put on top — C's `*p_line_start` — and a
+/// [`KEY_RESIZE`] leaves the line that was on top there before returning, so the caller can
+/// redraw at the new grid without losing the reader's place.
+#[allow(clippy::too_many_arguments)]
+pub async fn display_data_ex<H: PagerHooks + ?Sized>(
+    term: &mut Terminal,
+    data: &[u8],
+    lines: &text::Wrapped,
+    eof_exit: i32,
+    hooks: &mut H,
+    help_filename: &str,
+    idle_limit: u64,
+    line_start: Option<&mut i64>,
+) -> u32 {
+    // A narrower client would wrap every pre-split line, the bottom bar included.
+    if screen_wait_min_size(term).await < 0 {
+        return KEY_NULL;
+    }
+
+    let screen_row_total = (term.rows() as i32) - SCREEN_BEGIN_ROW;
     let display_line_total = lines.count() as i64;
 
     let mut ctx = DisplayCtx::default();
     let mut ch: u32 = 0;
-    let mut line_current: i64 = 0;
+    let mut line_start = line_start;
+    let mut line_current: i64 = match line_start.as_deref() {
+        Some(start) if *start > 0 => (*start).min(display_line_total),
+        _ => 0,
+    };
     let mut output_current_row: i32 = SCREEN_BEGIN_ROW;
-    let mut output_end_row: i32 = SCREEN_ROWS as i32 - 1;
+    let mut output_end_row: i32 = term.rows() as i32 - 1;
 
-    clrline(term, SCREEN_BEGIN_ROW as usize, SCREEN_ROWS);
+    clrline(term, SCREEN_BEGIN_ROW as usize, term.rows());
 
     if hooks.key_handler(&mut ch, &mut ctx).await != 0 {
         return ch;
@@ -262,15 +334,15 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
             );
             let mut buffer: Vec<u8> = raw.as_bytes().to_vec();
             buffer.truncate(LINE_BUFFER_LEN - 1);
-            let sp = text::split_line(&buffer, SCREEN_COLS, true, term.fixed_width());
+            let sp = text::split_line(&buffer, term.cols(), true, term.fixed_width());
             let end = sp.bytes.min(buffer.len());
             let mut status = buffer[..end].to_vec();
-            for _ in sp.display_len..SCREEN_COLS {
+            for _ in sp.display_len..term.cols() {
                 status.push(b' ');
             }
             status.extend_from_slice(b"\x1b[m");
 
-            term.moveto(SCREEN_ROWS, 0);
+            term.moveto(term.rows(), 0);
             term.print_bytes(&status);
 
             let mut input_ok = false;
@@ -294,8 +366,8 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
                         }
                         line_current = 0;
                         output_current_row = SCREEN_BEGIN_ROW;
-                        output_end_row = SCREEN_ROWS as i32 - 1;
-                        clrline(term, SCREEN_BEGIN_ROW as usize, SCREEN_ROWS);
+                        output_end_row = term.rows() as i32 - 1;
+                        clrline(term, SCREEN_BEGIN_ROW as usize, term.rows());
                     }
                     KEY_END => {
                         if display_line_total < screen_row_total as i64 {
@@ -303,8 +375,8 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
                         }
                         line_current = display_line_total - screen_row_total as i64;
                         output_current_row = SCREEN_BEGIN_ROW;
-                        output_end_row = SCREEN_ROWS as i32 - 1;
-                        clrline(term, SCREEN_BEGIN_ROW as usize, SCREEN_ROWS);
+                        output_end_row = term.rows() as i32 - 1;
+                        clrline(term, SCREEN_BEGIN_ROW as usize, term.rows());
                     }
                     KEY_UP => {
                         if line_current - (output_current_row as i64) < 0 {
@@ -312,7 +384,7 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
                         }
                         line_current -= output_current_row as i64;
                         output_current_row = SCREEN_BEGIN_ROW;
-                        output_end_row = SCREEN_ROWS as i32 - 1;
+                        output_end_row = term.rows() as i32 - 1;
                     }
                     CR | KEY_DOWN => {
                         if line_current + (screen_row_total as i64 - offset_row)
@@ -322,8 +394,8 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
                         }
                         line_current += screen_row_total as i64 - offset_row;
                         output_current_row = screen_row_total;
-                        output_end_row = SCREEN_ROWS as i32 - 1;
-                        term.moveto(SCREEN_ROWS, 0);
+                        output_end_row = term.rows() as i32 - 1;
+                        term.moveto(term.rows(), 0);
                         term.clrtoeol();
                         // Legacy cterm only scrolls with a bare newline.
                         term.print("\n");
@@ -335,8 +407,8 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
                         line_current -= (screen_row_total as i64 - 1) + offset_row;
                         line_current = line_current.max(0);
                         output_current_row = SCREEN_BEGIN_ROW;
-                        output_end_row = SCREEN_ROWS as i32 - 1;
-                        clrline(term, SCREEN_BEGIN_ROW as usize, SCREEN_ROWS);
+                        output_end_row = term.rows() as i32 - 1;
+                        clrline(term, SCREEN_BEGIN_ROW as usize, term.rows());
                     }
                     KEY_SPACE | KEY_PGDN => {
                         if line_current + screen_row_total as i64 - offset_row >= display_line_total
@@ -348,10 +420,22 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
                             line_current = display_line_total - screen_row_total as i64;
                         }
                         output_current_row = SCREEN_BEGIN_ROW;
-                        output_end_row = SCREEN_ROWS as i32 - 1;
-                        clrline(term, SCREEN_BEGIN_ROW as usize, SCREEN_ROWS);
+                        output_end_row = term.rows() as i32 - 1;
+                        clrline(term, SCREEN_BEGIN_ROW as usize, term.rows());
                     }
                     KEY_ESC | KEY_LEFT => loop_on = false,
+                    KEY_RESIZE => {
+                        // A narrower client would wrap every pre-split line, the bottom bar
+                        // included.
+                        if screen_wait_min_size(term).await < 0 {
+                            return KEY_NULL;
+                        }
+
+                        if let Some(start) = line_start.as_deref_mut() {
+                            *start = (line_current - offset_row).max(0);
+                        }
+                        return KEY_RESIZE;
+                    }
                     KEY_HELP => {
                         if !hooks.help_enabled() {
                             break;
@@ -362,14 +446,14 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
                         // Falls through to the refresh, as the original's switch does.
                         line_current -= offset_row;
                         output_current_row = SCREEN_BEGIN_ROW;
-                        output_end_row = SCREEN_ROWS as i32 - 1;
-                        clrline(term, SCREEN_BEGIN_ROW as usize, SCREEN_ROWS);
+                        output_end_row = term.rows() as i32 - 1;
+                        clrline(term, SCREEN_BEGIN_ROW as usize, term.rows());
                     }
                     key::KEY_F5 => {
                         line_current -= offset_row;
                         output_current_row = SCREEN_BEGIN_ROW;
-                        output_end_row = SCREEN_ROWS as i32 - 1;
-                        clrline(term, SCREEN_BEGIN_ROW as usize, SCREEN_ROWS);
+                        output_end_row = term.rows() as i32 - 1;
+                        clrline(term, SCREEN_BEGIN_ROW as usize, term.rows());
                     }
                     key::KEY_RETRY => {}
                     _ => input_ok = false,
@@ -420,17 +504,26 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
     data: &[u8],
     eof_exit: i32,
 ) -> u32 {
+    // The text is split at the classic width, as the shared-memory files were; a resize only
+    // redraws the same lines from the one that was on top (`screen.c:994-1001`).
     let lines = term.wrap(data, SCREEN_COLS, true, MAX_SPLIT_FILE_LINES - 1);
-    display_data(
-        term,
-        data,
-        &lines,
-        eof_exit,
-        hooks,
-        DATA_READ_HELP,
-        MAX_USER_IDLE_TIME,
-    )
-    .await
+    let mut line_start: i64 = 0;
+    loop {
+        let ret = display_data_ex(
+            term,
+            data,
+            &lines,
+            eof_exit,
+            hooks,
+            DATA_READ_HELP,
+            MAX_USER_IDLE_TIME,
+            Some(&mut line_start),
+        )
+        .await;
+        if ret != KEY_RESIZE || term.is_exiting() {
+            return ret;
+        }
+    }
 }
 
 /// Echo mode of the line editor, from `enum io_echo_t`.
@@ -654,6 +747,20 @@ pub async fn get_data(
             KEY_ESC => {
                 bytes.clear();
                 break;
+            }
+            KEY_RESIZE => {
+                // A narrower client would wrap this input line at its old column.
+                if screen_wait_min_size(term).await < 0 {
+                    return None;
+                }
+
+                col_cur = col + prompt_cells + display_len;
+                term.moveto(row, col);
+                term.print(prompt);
+                term.print_bytes(&bytes);
+                term.print(&spaces(max_display_len as i64 - display_len as i64));
+                term.moveto(row, col_cur);
+                let _ = term.flush().await;
             }
             BACKSPACE if cursor > 0 => {
                 let mut str_len = 1usize;

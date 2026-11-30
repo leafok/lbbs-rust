@@ -1,5 +1,8 @@
 use super::*;
 
+/// BBS_user_limit_per_page, the grid the C screens used before the page became a window.
+const USER_LIMIT_PER_PAGE: i32 = 20;
+
 fn user_row(uid: i32, username: &str) -> UserRow {
     UserRow {
         uid,
@@ -62,10 +65,10 @@ fn the_load_reports_the_user_count_and_the_last_uid() {
 fn the_roster_is_ordered_by_username_and_indexed_by_uid() {
     let roster = roster();
     assert_eq!(roster.count(), 5);
-    assert_eq!(roster.page_count(), 1);
+    assert_eq!(roster.page_count(USER_LIMIT_PER_PAGE), 1);
     assert_eq!(
         roster
-            .page(0)
+            .page(0, USER_LIMIT_PER_PAGE)
             .unwrap()
             .iter()
             .map(|u| u.username.as_str())
@@ -107,11 +110,42 @@ fn paging_stops_past_the_last_page() {
         .map(|i| user_row(i, &format!("user{i:03}")))
         .collect();
     let roster = Roster::load(&rows);
-    assert_eq!(roster.page_count(), 2);
-    assert_eq!(roster.page(0).unwrap().len(), 20);
-    assert_eq!(roster.page(1).unwrap().len(), 1);
-    assert_eq!(roster.page(2), None);
-    assert_eq!(roster.page(-1), None);
+    assert_eq!(roster.page_count(USER_LIMIT_PER_PAGE), 2);
+    assert_eq!(roster.page(0, USER_LIMIT_PER_PAGE).unwrap().len(), 20);
+    assert_eq!(roster.page(1, USER_LIMIT_PER_PAGE).unwrap().len(), 1);
+    assert_eq!(roster.page(2, USER_LIMIT_PER_PAGE), None);
+    assert_eq!(roster.page(-1, USER_LIMIT_PER_PAGE), None);
+}
+
+/// `query_user_list` / `query_user_online_list` take the page size from the window:
+/// `MIN(page_size, count - page_id * page_size)` rows, out of a `(count + page_size - 1) /
+/// page_size` page count.
+#[test]
+fn a_page_is_as_tall_as_the_window_it_is_drawn_in() {
+    let rows: Vec<UserRow> = (0..45)
+        .map(|i| user_row(i, &format!("user{i:03}")))
+        .collect();
+    let roster = Roster::load(&rows);
+    // A 30-row window lists 26 users a page.
+    assert_eq!(roster.page_count(26), 2);
+    let first = roster.page(0, 26).expect("page 0");
+    assert_eq!(first.len(), 26);
+    assert_eq!(first[25].username, "user025");
+    let second = roster.page(1, 26).expect("page 1");
+    assert_eq!(second.len(), 19);
+    assert_eq!(second[0].username, "user026");
+    assert_eq!(roster.page(2, 26), None);
+    // A page size the C parameter test refuses is read as no rows at all.
+    assert_eq!(roster.page(0, 0), None);
+
+    let online_rows: Vec<OnlineRow> = (0..30)
+        .map(|i| online_row(&format!("s{i}"), i + 1, "MENU"))
+        .collect();
+    let online = OnlineList::load(&online_rows, &roster);
+    assert_eq!(online.page_count(26), 2);
+    assert_eq!(online.page(0, 26).expect("page 0").len(), 26);
+    assert_eq!(online.page(1, 26).expect("page 1").len(), 4);
+    assert_eq!(online.page(2, 26), None);
 }
 
 #[test]
@@ -164,8 +198,8 @@ fn online_sessions_of_a_user_are_paged_by_index() {
     assert_eq!(online.sessions_of(10, 0, 1).len(), 1);
     assert!(online.sessions_of(30, 0, 10).is_empty());
     assert!(online.sessions_of(10, 9, 10).is_empty());
-    assert_eq!(online.page_count(), 1);
-    assert_eq!(online.page(0).unwrap().len(), 3);
+    assert_eq!(online.page_count(USER_LIMIT_PER_PAGE), 1);
+    assert_eq!(online.page(0, USER_LIMIT_PER_PAGE).unwrap().len(), 3);
 }
 
 #[test]

@@ -276,9 +276,9 @@ struct ArticleRow {
     sub_dt: Option<NaiveDateTime>,
 }
 
-/// The board's own file, `:148-149`.
+/// The board's own file, `:148-149`, which `section_list_loader.c:166` spells `"%s/%d"`.
 fn output_path(sid: i16) -> String {
-    format!("{VAR_GEN_EX_MENU_DIR}{sid}")
+    format!("{VAR_GEN_EX_MENU_DIR}/{sid}")
 }
 
 #[cfg(test)]

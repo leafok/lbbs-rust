@@ -275,8 +275,15 @@ fn log_accept(admitted: &Admitted, kind: &str) {
 async fn serve_one(admitted: Admitted, stream: TcpStream) {
     let gateway = Arc::clone(&admitted.gateway);
     let addr = admitted.addr;
-    let mut terminal = Terminal::new(ByteIo::Tcp(stream));
+    let mut terminal = Terminal::with_size(ByteIo::Tcp(stream), crate::term::ScreenSize::new());
     terminal.set_exit_watch(gateway.state.exit_watch());
+
+    // `net_server.c:470-477`: ask the client to report its window size and every later change
+    // (RFC 1073), before `io_init()` and before any charset selection can transcode the bytes.
+    terminal.print_bytes(&[0xff, 0xfd, 0x1f]);
+    if let Err(err) = terminal.flush().await {
+        tracing::error!("write(telnet DO NAWS) error ({err})");
+    }
     let mut session = crate::session::Session::new(
         Arc::clone(&gateway.state),
         gateway.root.clone(),

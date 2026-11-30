@@ -174,6 +174,14 @@ fn main() -> ExitCode {
         tracing::error!("mkdir({VAR_ARTICLE_CACHE_DIR}) error: {err}");
         return code(EXIT_STARTUP);
     }
+    // main.c:286-295: one directory per cache width under the base one.
+    for cols in lbbs::cache::ARTICLE_CACHE_WIDTHS {
+        let dir = format!("{VAR_ARTICLE_CACHE_DIR}/{cols}");
+        if let Err(err) = create_dir(&root.join(&dir)) {
+            tracing::error!("mkdir({dir}) error: {err}");
+            return code(EXIT_STARTUP);
+        }
+    }
     if let Err(err) = create_dir(&root.join(VAR_SECTION_AID_LOC_DIR)) {
         tracing::error!("mkdir({VAR_SECTION_AID_LOC_DIR}) error: {err}");
         return code(EXIT_STARTUP);

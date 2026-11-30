@@ -22,17 +22,17 @@
 //!   `Forbid exec /bin/sh -c <command>)` and let the request succeed without running anything
 //!   (`net_server.c:207`, `219`).
 //!
-//! The two differences worth knowing about:
+//! The difference worth knowing about: there is no 60-second auth clock. russh's
+//! `inactivity_timeout` counts packets, so reusing C's `SSH_AUTH_MAX_DURATION` for it would drop
+//! an idle *session* after a minute; the port leaves it unset, keeps `max_auth_attempts` at C's
+//! retry count, and lets [`crate::bbs::bbs_center`] enforce `BBS_max_user_idle_time` on the key
+//! reads as it always did.
 //!
-//! * The window size is not honoured. `pty_request` stored rows and columns in `cdata->winsize`
-//!   only to pass them to `openpty()`/`TIOCSWINSZ` for a process that never called
-//!   `TIOCGWINSZ`, and the screen code here is built on [`crate::paths::SCREEN_ROWS`] — the
-//!   same 24×80 `igetch`-era constants the telnet path uses.
-//! * There is no 60-second auth clock. russh's `inactivity_timeout` counts packets, so reusing
-//!   C's `SSH_AUTH_MAX_DURATION` for it would drop an idle *session* after a minute; the port
-//!   leaves it unset, keeps `max_auth_attempts` at C's retry count, and lets
-//!   [`crate::bbs::bbs_center`] enforce `BBS_max_user_idle_time` on the key reads as it always
-//!   did.
+//! The window size *is* honoured, the way C's `pty_request`/`pty_resize` callbacks honoured it:
+//! both record the client's rows and columns in the connection's [`crate::term::ScreenSize`],
+//! which is `io_screen_set_size()`. The readers turn the recorded change into
+//! [`crate::term::KEY_RESIZE`] and redraw, and the shuttle relays the unclamped client size
+//! through `io_screen_get_client_size`'s counterpart.
 //!
 //! Between the two halves sits a [`crate::term::Pipe`], which is what `dup2(socket_client,
 //! STDIN_FILENO)` was for C. A pump task copies the channel's bytes into the pipe and the
@@ -129,6 +129,9 @@ pub fn config(keys: Vec<russh::keys::PrivateKey>) -> Arc<server::Config> {
 /// queue go to the pump, and the input sender is the only thing both sides touch.
 struct Connection {
     session: Mutex<Option<Session>>,
+    /// `io_screen_set_size`'s target: `pty_request`/`pty_resize` report into it, the session
+    /// task draws from it.
+    size: crate::term::ScreenSize,
     terminal: Mutex<Option<Terminal>>,
     /// The network half of [`Pipe::hang_up`]'s pair, taken by the pump.
     net: Mutex<Option<Pipe>>,
@@ -155,11 +158,13 @@ impl Connection {
             true,
         );
 
-        let mut terminal = Terminal::new(ByteIo::Pipe(session_pipe));
+        let size = crate::term::ScreenSize::new();
+        let mut terminal = Terminal::with_size(ByteIo::Pipe(session_pipe), size.clone());
         terminal.set_exit_watch(gateway.state.exit_watch());
 
         Arc::new(Connection {
             session: Mutex::new(Some(session)),
+            size,
             terminal: Mutex::new(Some(terminal)),
             net: Mutex::new(Some(net)),
             input_tx: Mutex::new(Some(input_tx)),
@@ -313,19 +318,35 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `pty_request` (`net_server.c:155-180`), acknowledged; the size is dropped for the reason
-    /// given in the module comment.
+    /// `pty_request` (`net_server.c:155-180`): note the terminal size, then acknowledge.
     async fn pty_request(
         &mut self,
         channel: ChannelId,
         _term: &str,
-        _cols: u32,
-        _rows: u32,
+        cols: u32,
+        rows: u32,
         _px: u32,
         _py: u32,
         _modes: &[(Pty, u32)],
         session: &mut SshSession,
     ) -> Result<(), Self::Error> {
+        self.conn.size.set(rows, cols);
+        let _ = session.channel_success(channel);
+        Ok(())
+    }
+
+    /// `pty_resize` (`net_server.c:182-210`), the window-change request: the size is recorded
+    /// and the reader is told through [`crate::term::KEY_RESIZE`].
+    async fn window_change_request(
+        &mut self,
+        channel: ChannelId,
+        col_width: u32,
+        row_height: u32,
+        _pix_width: u32,
+        _pix_height: u32,
+        session: &mut SshSession,
+    ) -> Result<(), Self::Error> {
+        self.conn.size.set(row_height, col_width);
         let _ = session.channel_success(channel);
         Ok(())
     }

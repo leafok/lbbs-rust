@@ -531,8 +531,8 @@ fn a_digest_menu_loads_when_its_stamp_moves_and_not_otherwise() {
 }
 
 /// The shape the daemon uses: `root.join(VAR_ARTICLE_CACHE_DIR)` as a string, whose trailing
-/// separator a Windows `PathBuf` does not keep. Appending one here made every `dir_entries`
-/// assertion below true whether or not the file landed inside the directory.
+/// separator a Windows `PathBuf` does not keep. The cache paths add their own separators, so the
+/// spelling here is the one a daemon on either platform passes down.
 fn temp_cache_dir(name: &str) -> String {
     let dir = std::env::temp_dir().join(format!("lbbs-loader-cache-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -573,7 +573,15 @@ fn the_rows_a_pass_appended_get_a_cache_file() {
         generate_caches_from_rows(&dir, SITE, SERVER, &board, &rows),
         2
     );
-    assert_eq!(dir_entries(&dir), ["31", "32"]);
+    // Each bucket is its own directory of files, all holding the same two posts.
+    assert_eq!(dir_entries(&dir), ["100", "120", "160", "200", "240", "80"]);
+    for cols in cache::ARTICLE_CACHE_WIDTHS {
+        assert_eq!(
+            dir_entries(&format!("{dir}/{cols}")),
+            ["31", "32"],
+            "the {cols} column bucket"
+        );
+    }
 
     let cached = cache::load(&dir, 31).unwrap().unwrap();
     let text = String::from_utf8_lossy(&cached.data).into_owned();
@@ -599,12 +607,19 @@ fn an_existing_cache_file_is_kept() {
 
     // C opens the file read-only and returns without writing; a second pass that found a
     // body already rendered must not touch it, only report nothing as new.
-    std::fs::write(cache::path(&dir, 33), b"sentinel").unwrap();
+    std::fs::write(
+        cache::path(&dir, cache::ARTICLE_CACHE_WIDTH_DEFAULT, 33),
+        b"sentinel",
+    )
+    .unwrap();
     assert_eq!(
         generate_caches_from_rows(&dir, SITE, SERVER, &board, &rows),
         0
     );
-    assert_eq!(std::fs::read(cache::path(&dir, 33)).unwrap(), b"sentinel");
+    assert_eq!(
+        std::fs::read(cache::path(&dir, cache::ARTICLE_CACHE_WIDTH_DEFAULT, 33)).unwrap(),
+        b"sentinel"
+    );
 }
 
 #[test]
@@ -659,7 +674,7 @@ fn a_replayed_modify_renders_the_new_cid() {
     let rendered =
         generate_caches_from_modifies(&dir, SITE, SERVER, &board, &ops, &extras, replay.applied);
     assert_eq!(rendered, 1);
-    assert_eq!(dir_entries(&dir), ["35", "700"]);
+    assert_eq!(dir_entries(&format!("{dir}/80")), ["35", "700"]);
 
     let cached = cache::load(&dir, 700).unwrap().unwrap();
     let text = String::from_utf8_lossy(&cached.data).into_owned();
@@ -673,7 +688,7 @@ fn a_replayed_modify_renders_the_new_cid() {
     let extras = [OpExtra::default(), extras[0].clone()];
     let replay = apply_ops(&mut board, &ops, &extras);
     assert_eq!(replay.applied, 2);
-    assert_eq!(dir_entries(&dir), ["35", "700"]);
+    assert_eq!(dir_entries(&format!("{dir}/80")), ["35", "700"]);
     assert_eq!(
         generate_caches_from_modifies(&dir, SITE, SERVER, &board, &ops, &extras, 1),
         0,

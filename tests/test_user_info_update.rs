@@ -12,7 +12,7 @@ async fn round(initial: &[u8], script: &[&[u8]]) -> (Outcome, String) {
     let (mut client, server) = Pipe::new();
     let mut term = Terminal::new(ByteIo::Pipe(server));
     let mut session = crate::session::offline_session();
-    let mut data = EditorData::load(initial, term.fixed_width());
+    let mut data = EditorData::load(initial, term.fixed_width(), term.cols());
 
     let outcome = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::join!(
@@ -159,7 +159,7 @@ async fn a_shutdown_between_rounds_hands_the_last_text_to_the_caller() {
     let mut term = Terminal::new(ByteIo::Pipe(server));
     let mut session = crate::session::offline_session();
     let state = session.state.clone();
-    let mut data = EditorData::load(ten.as_bytes(), term.fixed_width());
+    let mut data = EditorData::load(ten.as_bytes(), term.fixed_width(), term.cols());
 
     let outcome = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::join!(
@@ -197,7 +197,7 @@ async fn a_shutdown_before_the_first_round_saves_nothing() {
     let mut term = Terminal::new(ByteIo::Pipe(server));
     let mut session = crate::session::offline_session();
     session.state.exit();
-    let mut data = EditorData::load("欢迎回来\n".as_bytes(), term.fixed_width());
+    let mut data = EditorData::load("欢迎回来\n".as_bytes(), term.fixed_width(), term.cols());
 
     let outcome = edit_round(
         &mut term,
@@ -255,7 +255,7 @@ async fn the_saved_text_is_the_masked_one() {
     session
         .state
         .publish_badwords(Badwords::load(&dict).unwrap());
-    let mut data = EditorData::load("这里有敏感词\n".as_bytes(), term.fixed_width());
+    let mut data = EditorData::load("这里有敏感词\n".as_bytes(), term.fixed_width(), term.cols());
 
     let outcome = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::join!(

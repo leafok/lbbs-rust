@@ -33,10 +33,10 @@ pub const DATA_READ_HELP: &str = "data/read_help.txt";
 pub const DATA_EDITOR_HELP: &str = "data/editor_help.txt";
 pub const VAR_BBS_TOP: &str = "var/bbs_top.txt";
 
-pub const VAR_ARTICLE_CACHE_DIR: &str = "var/articles/";
-pub const VAR_GEN_EX_MENU_DIR: &str = "var/gen_ex/";
-pub const VAR_SECTION_AID_LOC_DIR: &str = "var/section_aid_loc/";
-pub const VAR_CHICKEN_DIR: &str = "var/chicken/";
+pub const VAR_ARTICLE_CACHE_DIR: &str = "var/articles";
+pub const VAR_GEN_EX_MENU_DIR: &str = "var/gen_ex";
+pub const VAR_SECTION_AID_LOC_DIR: &str = "var/section_aid_loc";
+pub const VAR_CHICKEN_DIR: &str = "var/chicken";
 
 /// Files preloaded into memory at startup, in the C order (`common.c:70-82`).
 pub const DATA_FILES_STARTUP: [&str; 12] = [
@@ -60,8 +60,9 @@ pub const FILE_PATH_LEN: usize = 4096;
 /// `CHARSET_MAX_LEN` (`include/io.h:99`), the width of a charset name such as `UTF-8` or `GBK`.
 pub const CHARSET_MAX_LEN: usize = 20;
 
-/// Screen geometry. The C server hard-codes this and never calls `TIOCGWINSZ`
-/// for the telnet path, so the port keeps it fixed as well.
+/// `SCREEN_ROWS`/`SCREEN_COLS` (`io.h:102-103`): the grid a session starts at before the client
+/// reports another. The effective size afterwards lives in [`crate::term::ScreenSize`]; these
+/// two remain the defaults and the width of the classic article cache bucket.
 pub const SCREEN_ROWS: usize = 24;
 pub const SCREEN_COLS: usize = 80;
 pub const LINE_BUFFER_LEN: usize = 1024;

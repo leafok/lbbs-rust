@@ -1,16 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! The two roster pages: who is on now, and who ever registered.
 //!
-//! Port of `src/user_list_display.c`, except for `user_list_search` (`:476-600`), which lives
-//! in [`crate::userinfo`]: the screen `user_list_draw_screen` (`:38-58`), the two row drawers
-//! `user_list_draw_items` (`:60-116`) and `user_online_list_draw_items` (`:118-199`), the key
-//! loop `user_list_select` (`:201-347`) and the driver `user_list_display` (`:349-474`). The
-//! same function serves both menu items, `LIST_ONLINE_USER` and `LIST_USER`
-//! (`menu_proc.c:382-400`).
+//! Port of `src/user_list_display.c`, except for `user_list_search` (`:524-648`), which lives
+//! in [`crate::userinfo`]: the screen `user_list_draw_screen` (`:39-58`), the two row drawers
+//! `user_list_draw_items` (`:61-116`) and `user_online_list_draw_items` (`:119-199`), the page
+//! query `user_list_query_page` (`:203`), the key loop `user_list_select` (`:211-357`) and the
+//! driver `user_list_display` (`:361-522`). The same function serves both menu items,
+//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:382-400`). A page is
+//! `screen_list_rows()` rows, and a `KEY_RESIZE` rebuilds the grid around the selected user.
 //!
 //! The queries are already ported: [`crate::roster::Roster::page`] and
-//! [`crate::roster::OnlineList::page`] are `query_user_list` and `query_user_online_list`, and
-//! their `page_count` accessors are `*p_page_count`.
+//! [`crate::roster::OnlineList::page`] are `query_user_list` (`user_list.c:1034`) and
+//! `query_user_online_list` (`:1090`), and their `page_count` accessors are `*p_page_count`.
 //!
 //! # Deviations from C
 //!
@@ -26,8 +27,8 @@
 //!   ([`crate::roster::Roster::page`] answering `None`), because the key loop keeps `page_id`
 //!   inside that range: the only values it assigns are `0`, `page_id - 1`, `page_id + 1` under
 //!   `page_id + 1 < total_page`, and `total_page - 1` guarded by `total_page > 0`.
-//! * C copies the page into two stack arrays of `BBS_user_limit_per_page` `USER_INFO` /
-//!   `USER_ONLINE_INFO` (`:352-353`) and rewrites them in place on every page change. The port
+//! * C copies the page into two stack arrays of `SCREEN_LIST_ROWS_MAX` `USER_INFO` /
+//!   `USER_ONLINE_INFO` (`:365-366`) and rewrites them in place on every page change. The port
 //!   clones the same rows into a [`Vec`] and replaces the whole `Vec`, which is the same
 //!   snapshot: a user who leaves while the page is shown keeps their row until the next
 //!   refresh.
@@ -46,23 +47,21 @@
 use chrono::{Datelike, Timelike};
 
 use crate::browse::{self, padding};
-use crate::paths::{
-    DATA_READ_HELP, MAX_USER_IDLE_TIME, NICKNAME_MAX_LEN, USER_LIMIT_PER_PAGE, USERNAME_MAX_LEN,
-};
+use crate::paths::{DATA_READ_HELP, MAX_USER_IDLE_TIME, NICKNAME_MAX_LEN, USERNAME_MAX_LEN};
 use crate::roster::{OnlineUser, UserInfo};
 use crate::screen;
 use crate::session::{self, Session};
 use crate::state::AppState;
+use crate::term::KEY_RESIZE;
 use crate::term::Terminal;
 use crate::term::key::{
     CR, KEY_DOWN, KEY_END, KEY_ESC, KEY_F5, KEY_HOME, KEY_LEFT, KEY_NULL, KEY_PGDN, KEY_PGUP,
     KEY_RIGHT, KEY_TIMEOUT, KEY_UP,
 };
 
-/// The rows the two drawers fill: `moveto(4 + i, 1)` for at most
-/// `BBS_user_limit_per_page` of them, inside `clrline(4, 23)` (`:68`, `:102`, `:128`, `:179`).
+/// The rows the two drawers fill: `moveto(4 + i, 1)` under `clrline(4, screen_rows - 1)`
+/// (`:69`, `:129`).
 const FIRST_ROW: usize = 4;
-const LAST_ROW: usize = 23;
 
 /// The letters of `user_list_select`'s switch, which C writes bare.
 const KEY_LOWER_K: u32 = b'k' as u32;
@@ -87,18 +86,20 @@ const KEY_HELP_LINE: &str = "返回[\x1b[1;32m←\x1b[0;37m,\x1b[1;32mESC\x1b[0;
 const ONLINE_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 在线时长 空闲   最后活动            \x1b[m";
 const REGISTERED_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 上次登陆距今                        \x1b[m";
 
-/// `select_cmd_t` (`:28-36`).
+/// `select_cmd_t` (`:28-37`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ListCmd {
     Exit,
     ViewUser,
     ChangePage,
+    /// `REDRAW_SCREEN` (`:329`), the `KEY_RESIZE` answer.
+    RedrawScreen,
     RefreshList,
     ShowHelp,
     SearchUser,
 }
 
-/// The page in hand, which is `user_list_display`'s four frame locals that outlive one round.
+/// The page in hand, which is `user_list_display`'s frame locals that outlive one round.
 struct View {
     rows: Rows,
     /// `page_count`.
@@ -107,6 +108,8 @@ struct View {
     page_id: i32,
     /// `selected_index`.
     selected: i32,
+    /// `page_size`: the `screen_list_rows()` the page in hand was built for.
+    page_size: i32,
 }
 
 /// `USER_INFO users[]` and `USER_ONLINE_INFO online_users[]` (`:352-353`): a page of rows, of
@@ -116,20 +119,19 @@ enum Rows {
     Online(Vec<OnlineUser>),
 }
 
-/// `query_user_online_list` and `query_user_list` (`:362-379`), which read the published
-/// tables rather than a per-child copy of shared memory.
-fn query(state: &AppState, online_user: bool, page_id: i32) -> (Rows, i32) {
+/// `user_list_query_page` (`:203`): one window-sized page of the published tables.
+fn query(state: &AppState, online_user: bool, page_id: i32, page_size: i32) -> (Rows, i32) {
     if online_user {
         let list = state.online();
         (
-            Rows::Online(list.page(page_id).unwrap_or_default().to_vec()),
-            list.page_count(),
+            Rows::Online(list.page(page_id, page_size).unwrap_or_default().to_vec()),
+            list.page_count(page_size),
         )
     } else {
         let roster = state.roster();
         (
-            Rows::Registered(roster.page(page_id).unwrap_or_default().to_vec()),
-            roster.page_count(),
+            Rows::Registered(roster.page(page_id, page_size).unwrap_or_default().to_vec()),
+            roster.page_count(page_size),
         )
     }
 }
@@ -187,9 +189,10 @@ impl Rows {
 }
 
 impl View {
-    /// `query_*` plus the two adjustments of `user_list_display` (`:381-384`, `:446-453`).
+    /// `user_list_query_page` plus the two adjustments of `user_list_display` (`:394-397`,
+    /// `:467-475`).
     fn query(&mut self, state: &AppState, online_user: bool) {
-        let (rows, total_page) = query(state, online_user, self.page_id);
+        let (rows, total_page) = query(state, online_user, self.page_id, self.page_size);
         self.rows = rows;
         self.total_page = total_page;
         if self.rows.count() == 0 {
@@ -199,10 +202,21 @@ impl View {
         }
     }
 
-    /// `user_list_draw_items` and `user_online_list_draw_items` (`:60`, `:118`), each of which
+    /// The window changed; re-derive the page grid around the selected user, which is the
+    /// `pos = page_id * page_size + selected_index` block C runs at the top of the loop and
+    /// again in the `REDRAW_SCREEN` arm.
+    fn regrid(&mut self, state: &AppState, online_user: bool, rows: i32) {
+        let pos = self.page_id * self.page_size + self.selected;
+        self.page_id = pos / rows;
+        self.selected = pos % rows;
+        self.page_size = rows;
+        self.query(state, online_user);
+    }
+
+    /// `user_list_draw_items` and `user_online_list_draw_items` (`:61`, `:119`), each of which
     /// starts by wiping the rows it is about to write.
     fn draw_items(&self, term: &mut Terminal) {
-        screen::clrline(term, FIRST_ROW, LAST_ROW);
+        screen::clrline(term, FIRST_ROW, term.rows() - 1);
         let fixed = term.fixed_width();
         let now = session::now();
         match &self.rows {
@@ -231,7 +245,7 @@ impl View {
         screen::show_bottom(term, &info, &session.username, session.login_tm);
     }
 
-    /// `user_list_select` (`:201`).
+    /// `user_list_select` (`:211`).
     async fn select(&mut self, term: &mut Terminal, session: &mut Session) -> ListCmd {
         let old_page_id = self.page_id;
         let mut old_selected = self.selected;
@@ -279,7 +293,8 @@ impl View {
                     if self.selected <= 0 {
                         if self.page_id > 0 {
                             self.page_id -= 1;
-                            self.selected = USER_LIMIT_PER_PAGE - 1;
+                            // `user_list_display.c:272`: the last row of the page above, one screen tall.
+                            self.selected = term.list_rows() as i32 - 1;
                         } else if matches!(ch, KEY_UP | KEY_LOWER_K) {
                             // Rotate to the tail of the list.
                             if total_page > 0 {
@@ -317,6 +332,7 @@ impl View {
                 KEY_LOWER_S => return ListCmd::SearchUser,
                 KEY_F5 => return ListCmd::RefreshList,
                 KEY_LOWER_H => return ListCmd::ShowHelp,
+                KEY_RESIZE => return ListCmd::RedrawScreen,
                 _ => {}
             }
 
@@ -343,7 +359,7 @@ impl View {
     }
 }
 
-/// `user_list_display` (`:349`), reached as `list_online_user` and `list_user`
+/// `user_list_display` (`:361`), reached as `list_online_user` and `list_user`
 /// (`menu_proc.c:382-400`), which is the same call with the other flag. The `param` the menu
 /// hands both items is discarded by C and so by the port.
 pub async fn user_list_display(term: &mut Terminal, session: &mut Session, online_user: bool) {
@@ -358,12 +374,22 @@ pub async fn user_list_display(term: &mut Terminal, session: &mut Session, onlin
         total_page: 0,
         page_id: 0,
         selected: 0,
+        page_size: term.list_rows() as i32,
     };
 
     draw_screen(term, session, online_user);
     view.query(&session.state, online_user);
 
     while !session.state.is_exiting() {
+        // The window may have changed while a sub-screen (user info, help, search) owned the
+        // display; re-derive the page grid around the selected user.
+        if term.list_rows() as i32 != view.page_size {
+            if screen::screen_wait_min_size(term).await < 0 {
+                return;
+            }
+            view.regrid(&session.state, online_user, term.list_rows() as i32);
+        }
+
         view.draw_items(term);
         view.show_page_info(term, session);
         let _ = term.flush().await;
@@ -375,6 +401,15 @@ pub async fn user_list_display(term: &mut Terminal, session: &mut Session, onlin
         match view.select(term, session).await {
             ListCmd::Exit => return,
             ListCmd::ChangePage | ListCmd::RefreshList => view.query(&session.state, online_user),
+            ListCmd::RedrawScreen => {
+                // `user_list_display.c:476-501`: wait for a usable window, draw the frame,
+                // then rebuild the page grid around the selected user.
+                if screen::screen_wait_min_size(term).await < 0 {
+                    return;
+                }
+                draw_screen(term, session, online_user);
+                view.regrid(&session.state, online_user, term.list_rows() as i32);
+            }
             ListCmd::ViewUser => {
                 // C ignores the profile screen's return code (`:456`), and the rows it shows
                 // are the snapshot the page query took.

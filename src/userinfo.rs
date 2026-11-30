@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! One user's profile screen, and the search that reaches it.
 //!
-//! Port of `src/user_info_display.c` (189 lines) and of `user_list_search`
-//! (`src/user_list_display.c:476-600`), plus the attribute tables of `src/bbs.c` that the
+//! Port of `src/user_info_display.c` (192 lines) and of `user_list_search`
+//! (`src/user_list_display.c:524-648`), plus the attribute tables of `src/bbs.c` that the
 //! profile is the only reader of: `astro_dates` `:61-63` and `astro_names` `:64-66`,
 //! `BBS_user_level_points` `:67-84` and `BBS_user_level_names` `:86-103`, with the lookups
 //! `get_astro_name` `:107-119`, `get_user_level` `:121-154` and `get_user_level_name`
 //! `:156-159`.
 //!
 //! Both screens are reached from the board list: `Ctrl-A` shows the author of the row under
-//! the cursor (`section_list_display.c:1058-1080`) and `u` opens the search
-//! (`section_list_display.c:1336-1343`), which ends in the same profile screen. Both are
+//! the cursor (`section_list_display.c:1192-1214`) and `u` opens the search
+//! (`section_list_display.c:1470-1477`), which ends in the same profile screen. Both are
 //! reached from the two roster pages too, where the keys are `Enter` and `s`
 //! ([`crate::userlist`]).
 //!
@@ -21,24 +21,24 @@
 //!
 //! * C hands its callers a return code per failure (`-1` for a `NULL` row, `-2` for a lost
 //!   user, `-3` for a failed profile screen) and both callers drop it: `user_list_search`'s
-//!   value is discarded at `section_list_display.c:1337` and `user_info_display`'s at
-//!   `:1070`, where only the `log_error` survives. The port returns nothing and logs in
+//!   value is discarded at `section_list_display.c:1471` and `user_info_display`'s at
+//!   `:1204`, where only the `log_error` survives. The port returns nothing and logs in
 //!   place. The `NULL` row is a `&UserInfo` here, so that branch has no input.
 //! * `query_user_info_by_uid` copies the introduction into the caller's
 //!   `char user_intro[BBS_user_intro_max_len + 1]` and points `USER_INFO::intro` at it, so
 //!   `user_list_search` runs a second query after the prefix search to get one
-//!   (`user_list_display.c:585`). [`crate::roster::UserInfo`] carries `intro` with the row,
+//!   (`user_list_display.c:633`). [`crate::roster::UserInfo`] carries `intro` with the row,
 //!   so the second query — and the `-2` for a user who vanished between the two — has no
 //!   counterpart. Likewise `query_user_online_info_by_uid`'s `-2`/`-1`, which are the shared
 //!   memory lock: [`crate::state::AppState::online`] is an `Arc` a reader cannot fail to take.
 //! * `user_list_search` ignores `get_data`'s `-1`, which is what a 60-second pause and a lost
 //!   client both return with the prefix left in the buffer
-//!   (`user_list_display.c:499-504`, `screen.c:319-345`), so C searches the stale prefix once
+//!   (`user_list_display.c:547-552`, `screen.c:368-376`), so C searches the stale prefix once
 //!   more before the next read reports the loss again. The port leaves the screen on either,
 //!   which is what an empty first buffer already does.
 //! * `user_info_display.c:33` names the offset count after the array that holds it —
 //!   `USER_INFO_MAX_LINE = BBS_user_intro_max_line + 9`, the nineteen slots of `:62` and the
-//!   `MIN(SCREEN_ROWS - 1, USER_INFO_MAX_LINE)` of `:183` are one constant since `9e1eff6`.
+//!   `MIN(screen_rows - 1, USER_INFO_MAX_LINE)` of `:185` are one constant since `9e1eff6`.
 //!   [`crate::text::Wrapped`] grows, so the port keeps only the eighteen display lines that
 //!   count asks for.
 //! * `get_user_level`'s binary search and backward scan together give the largest index
@@ -62,8 +62,8 @@ use crate::browse;
 use crate::ipmask;
 use crate::lml;
 use crate::paths::{
-    DATA_READ_HELP, LINE_BUFFER_LEN, MAX_USER_IDLE_TIME, SCREEN_COLS, SCREEN_ROWS,
-    USER_INTRO_MAX_LEN, USER_INTRO_MAX_LINE, USERNAME_MAX_LEN,
+    DATA_READ_HELP, LINE_BUFFER_LEN, MAX_USER_IDLE_TIME, USER_INTRO_MAX_LEN, USER_INTRO_MAX_LINE,
+    USERNAME_MAX_LEN,
 };
 use crate::privilege::{P_ADMIN_M, P_ADMIN_S};
 use crate::roster::UserInfo;
@@ -79,10 +79,10 @@ const MAX_SESSIONS_PER_USER: usize = 10;
 const USER_INFO_MAX_LEN: usize = 8192;
 
 /// `USER_INFO_MAX_LINE` (`:33`): the introduction plus the nine header lines above it, which since
-/// `9e1eff6` is both the size of the C offset array (`:62`) and the count it asks for (`:183`).
+/// `9e1eff6` is both the size of the C offset array (`:62`) and the count it asks for (`:185`).
 const USER_INFO_MAX_LINE: usize = USER_INTRO_MAX_LINE + 9;
 
-/// `user_list_search`'s grid (`user_list_display.c:478-480`), including the one extra slot
+/// `user_list_search`'s grid (`user_list_display.c:526-528`), including the one extra slot
 /// that is how a search of more than a hundred matches says so.
 const USERS_PER_LINE: usize = 5;
 const MAX_USER_LINES: usize = 20;
@@ -178,32 +178,41 @@ fn clock_minute(ts: i64) -> String {
 
 /// `user_info_display` (`:41`): the whole profile of one roster row, ending the way C's
 /// `display_data(…, 1, …)` does — with a press-any-key.
+///
+/// `user_info_display.c:168-189`: the profile is re-rendered and re-split at the grid in effect
+/// every time the pager answers [`KEY_RESIZE`](crate::term::KEY_RESIZE).
 pub async fn user_info_display(term: &mut Terminal, session: &mut Session, user: &UserInfo) {
-    let profile = profile_screen(term, session, user);
+    loop {
+        let profile = profile_screen(term, session, user);
 
-    // `split_data_lines(user_info_f, SCREEN_COLS + 1, …, MIN(SCREEN_ROWS - 1,
-    // USER_INFO_MAX_LINE), 1, NULL)` (`:183`): the `+1` is C's wrap budget, and the
-    // nineteen offset slots it asks for are eighteen display lines.
-    let max_lines = (SCREEN_ROWS - 1).min(USER_INFO_MAX_LINE) - 1;
-    let lines = term.wrap(&profile, SCREEN_COLS + 1, true, max_lines);
+        // `split_data_lines(user_info_f, screen_cols + 1, …, MIN(screen_rows - 1,
+        // USER_INFO_MAX_LINE), 1, NULL)` (`:185`): the `+1` is C's wrap budget, and the
+        // nineteen offset slots it asks for are eighteen display lines.
+        let max_lines = (term.rows() - 1).min(USER_INFO_MAX_LINE) - 1;
+        let lines = term.wrap(&profile, term.cols() + 1, true, max_lines);
 
-    screen::clearscr(term);
-    let mut hooks = ProfileHooks { session };
-    screen::display_data(
-        term,
-        &profile,
-        &lines,
-        1,
-        &mut hooks,
-        DATA_READ_HELP,
-        MAX_USER_IDLE_TIME,
-    )
-    .await;
+        screen::clearscr(term);
+        let mut hooks = ProfileHooks { session };
+        let ret = screen::display_data(
+            term,
+            &profile,
+            &lines,
+            1,
+            &mut hooks,
+            DATA_READ_HELP,
+            MAX_USER_IDLE_TIME,
+        )
+        .await;
+
+        if ret != crate::term::KEY_RESIZE || term.is_exiting() {
+            break;
+        }
+    }
 }
 
 /// The buffer C formats into `user_info_f` (`:170-181`), assembled in the same order.
 fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8> {
-    // `get_user_article_cnt` (`user_list.c:1632`), whose `-1` for a uid the stat table does
+    // `get_user_article_cnt` (`user_list.c:1633`), whose `-1` for a uid the stat table does
     // not have is `unwrap_or(-1)` here.
     let article_cnt = session
         .state
@@ -278,11 +287,11 @@ fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8
     let level = user_level(user.exp);
     let level_name = user_level_name(level);
 
-    // `lml_render(intro, intro_f, sizeof(intro_f), SCREEN_COLS, 0)` (`:168`).
+    // `lml_render(intro, intro_f, sizeof(intro_f), screen_cols, 0)` (`:170`).
     let intro = lml::render(
         user.intro.as_bytes(),
         USER_INTRO_MAX_LEN + 1,
-        SCREEN_COLS as i64,
+        term.cols() as i64,
         false,
         term.fixed_width(),
     );
@@ -370,17 +379,17 @@ impl PagerHooks for ProfileHooks<'_> {
     }
 }
 
-/// `user_list_search` (`user_list_display.c:476`): type a prefix, get the grid of names that
+/// `user_list_search` (`user_list_display.c:524`): type a prefix, get the grid of names that
 /// start with it, and either keep typing, press Enter for the exact one, or leave.
 pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
     // C's `char username[BBS_username_max_len + 1]`, which is both the buffer and the prefix
-    // the next `get_data` starts from (`:482`, `:492`).
+    // the next `get_data` starts from (`:530`, `:540`).
     let mut username: Vec<u8> = Vec::new();
 
     screen::clearscr(term);
 
     while !session.state.is_exiting() {
-        screen::clrline(term, 3, SCREEN_ROWS);
+        screen::clrline(term, 3, term.rows());
         let Some(typed) = screen::get_data(
             term,
             2,
@@ -397,14 +406,14 @@ pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
         };
         username = typed;
         if username.is_empty() {
-            // C's `username[0] == '\0'`, which is also what an `ESC` leaves behind (`:501`).
+            // C's `username[0] == '\0'`, which is also what an `ESC` leaves behind (`:549`).
             return;
         }
 
         let prefix = String::from_utf8_lossy(&username).into_owned();
         if !browse::valid_username(&prefix) {
-            // The same rule the `/`-style author search runs (`section_list_display.c:1215`),
-            // and the same refusal: a row of text and a key (`:518-525`).
+            // The same rule the `/`-style author search runs (`section_list_display.c:1349`),
+            // and the same refusal: a row of text and a key (`:566-573`).
             term.moveto(3, 1);
             term.clrtoeol();
             term.print("用户名格式非法");
@@ -412,12 +421,12 @@ pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
             continue;
         }
 
-        screen::clrline(term, 3, SCREEN_ROWS);
+        screen::clrline(term, 3, term.rows());
 
         let roster = session.state.roster();
         let matches = roster.by_username_prefix(&prefix, MAX_USER_CNT);
 
-        // `ret`, which in C is the count the query wrote (`:529`), the `> 1` grid below
+        // `ret`, which in C is the count the query wrote (`:577`), the `> 1` grid below
         // narrowing it to an exact-match test.
         let found = if matches.len() > 1 {
             for (i, row) in matches
@@ -431,7 +440,7 @@ pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
                 );
                 term.print(&row.username);
             }
-            term.moveto(SCREEN_ROWS, 1);
+            term.moveto(term.rows(), 1);
             if matches.len() > USERS_PER_LINE * MAX_USER_LINES {
                 term.print("还有更多...");
             }
@@ -445,7 +454,7 @@ pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
                 CR => matches[0].username.eq_ignore_ascii_case(&prefix),
                 ch => {
                     // One more character appended to the prefix, and the search starts over
-                    // (`:564-571`). C assigns the key code to a `char`, which only ever holds
+                    // (`:612-619`). C assigns the key code to a `char`, which only ever holds
                     // a byte the `isalnum` test already accepted.
                     if username.len() + 1 <= USERNAME_MAX_LEN
                         && (key::is_alnum(ch) || ch == b'_' as u32)
@@ -459,7 +468,7 @@ pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
             !matches.is_empty()
         };
 
-        screen::clrline(term, 3, SCREEN_ROWS);
+        screen::clrline(term, 3, term.rows());
         if !found {
             term.moveto(3, 1);
             term.print("没有找到符合条件的用户");

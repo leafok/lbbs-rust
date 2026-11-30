@@ -1,4 +1,5 @@
 use super::*;
+use crate::paths::SCREEN_COLS;
 
 fn article(cid: i32, aid: i32) -> Article {
     Article {
@@ -20,7 +21,7 @@ fn section() -> Section {
     Section::new(3, "Test", "测试版", "")
 }
 
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/articles/");
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/articles");
 const CONTENTS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/article_contents/"
@@ -38,7 +39,9 @@ fn temp_dir(name: &str) -> String {
 
 #[test]
 fn paths_match_the_c_naming() {
-    assert_eq!(path("var/articles/", 1234), "var/articles/1234");
+    // `"%s/%d/%d"` (`article_cache.c:96-106`): the width is a directory of its own.
+    assert_eq!(path("var/articles", 80, 1234), "var/articles/80/1234");
+    assert_eq!(path("var/articles", 240, 1234), "var/articles/240/1234");
 }
 
 /// The failure [`path`] guards: a directory with no trailing separator still has to hold the
@@ -66,21 +69,30 @@ fn a_generated_cache_lands_inside_the_directory() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
+    assert_eq!(
+        names,
+        ["80"],
+        "the cache lives in the bucket named after its width"
+    );
+
+    let mut names: Vec<String> = std::fs::read_dir(format!("{dir}/80"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
     assert_eq!(names, ["9001"]);
 }
 
 #[test]
-fn the_cache_file_is_inside_the_directory_however_the_directory_is_spelled() {
-    for dir in ["var/articles/", "var/articles"] {
-        let joined = path(dir, 9001);
-        let file = Path::new(&joined);
-        assert_eq!(file.file_name().and_then(|n| n.to_str()), Some("9001"));
-        assert_eq!(
-            file.parent(),
-            Some(Path::new("var/articles")),
-            "{dir} put the file elsewhere"
-        );
-    }
+fn the_cache_file_is_inside_the_bucket_of_its_width() {
+    let joined = path("var/articles", 80, 9001);
+    let file = Path::new(&joined);
+    assert_eq!(file.file_name().and_then(|n| n.to_str()), Some("9001"));
+    assert_eq!(
+        file.parent(),
+        Some(Path::new("var/articles/80")),
+        "the file belongs to the directory of its width"
+    );
 }
 
 /// The four `tests/fixtures/articles` files were written by `article_cache_generate` in the
@@ -150,14 +162,19 @@ fn the_page_index_of_a_c_file_slices_its_data() {
 #[test]
 fn a_rejected_file_is_reported_instead_of_panicking() {
     let dir = temp_dir("reject");
-    std::fs::write(path(&dir, 7), b"not a cache file at all, but long enough").unwrap();
+    std::fs::create_dir_all(format!("{dir}/80")).unwrap();
+    std::fs::write(
+        path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 7),
+        b"not a cache file at all, but long enough",
+    )
+    .unwrap();
     assert_eq!(
         load(&dir, 7).unwrap_err().kind(),
         io::ErrorKind::InvalidData,
         "mmap_len does not match the size"
     );
 
-    std::fs::write(path(&dir, 8), b"short").unwrap();
+    std::fs::write(path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 8), b"short").unwrap();
     assert_eq!(
         load(&dir, 8).unwrap_err().kind(),
         io::ErrorKind::InvalidData
@@ -198,8 +215,8 @@ fn generates_the_same_bytes_the_c_generator_does() {
             "cid {cid} was not written"
         );
 
-        let mine = std::fs::read(path(&dir, cid)).unwrap();
-        let theirs = std::fs::read(format!("{FIXTURES}{cid}")).unwrap();
+        let mine = std::fs::read(path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, cid)).unwrap();
+        let theirs = std::fs::read(format!("{FIXTURES}/80/{cid}")).unwrap();
         assert_eq!(mine.len(), theirs.len(), "cid {cid} length differs");
         if mine != theirs {
             let at = mine
@@ -234,7 +251,7 @@ fn an_existing_cache_is_kept_unless_overwritten() {
         true,
     )
     .unwrap();
-    let file = path(&dir, 4242);
+    let file = path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 4242);
     let before = std::fs::read(&file).unwrap();
     assert!(
         !generate(
@@ -272,8 +289,7 @@ fn an_existing_cache_is_kept_unless_overwritten() {
     assert!(body.contains("second"));
     assert!(!body.contains("first"));
 
-    remove(&dir, 4242).unwrap();
-    remove(&dir, 4242).unwrap();
+    std::fs::remove_file(path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 4242)).unwrap();
     assert!(load(&dir, 4242).unwrap().is_none());
 }
 
@@ -332,7 +348,9 @@ fn a_body_beyond_the_line_limit_is_cut_not_corrupted() {
     );
     assert_eq!(
         cache.mmap_len,
-        std::fs::metadata(path(&dir, 6000)).unwrap().len() as usize
+        std::fs::metadata(path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 6000))
+            .unwrap()
+            .len() as usize
     );
 }
 
@@ -557,7 +575,7 @@ struct Raw {
 }
 
 fn read_raw(cache_dir: &str, cid: i32) -> Option<Raw> {
-    let bytes = std::fs::read(path(cache_dir, cid)).ok()?;
+    let bytes = std::fs::read(path(cache_dir, ARTICLE_CACHE_WIDTH_DEFAULT, cid)).ok()?;
     let size = bytes.len() as i64;
     let index_at = PREFIX_WORDS * WORD;
     if size < index_at as usize as i64 || bytes.len() > REF_FILE_BUF_LEN {
@@ -873,7 +891,7 @@ fn a_refused_call_leaves_no_cache_file() {
     .expect_err("article_cache_generate() into a directory that is not there");
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
     assert_eq!(
-        file_size(&path(&dir, 100)),
+        file_size(&path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 100)),
         -1,
         "a refused call leaves no cache file"
     );
@@ -1106,11 +1124,11 @@ fn a_cache_is_named_by_its_content_id_and_rewritten_only_on_request() {
         None,
     );
     assert!(
-        file_size(&path(&dir, 5001)) > 0,
+        file_size(&path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 5001)) > 0,
         "the cache of an article is named by its content id"
     );
     assert_eq!(
-        file_size(&path(&dir, 77)),
+        file_size(&path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 77)),
         -1,
         "no cache is named by the article number"
     );
@@ -1125,11 +1143,11 @@ fn a_cache_is_named_by_its_content_id_and_rewritten_only_on_request() {
         None,
     );
     assert!(
-        file_size(&path(&dir, 5002)) > 0,
+        file_size(&path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 5002)) > 0,
         "another content id is another file"
     );
 
-    let file = path(&dir, 5002);
+    let file = path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 5002);
     let before = file_size(&file);
     let longer = "a longer body, with more lines than the one before it held\n";
     assert!(
@@ -1293,13 +1311,18 @@ fn the_loader_agrees_with_the_bytes_on_disk() {
 #[test]
 fn a_file_that_is_not_a_cache_is_refused() {
     let dir = temp_dir("ref-broken");
+    std::fs::create_dir_all(format!("{dir}/80")).unwrap();
     let article = posted(8001, 6, "Broken");
 
     // A file the size of nothing cannot be mapped at all (`test_article_cache.c:1182-1183`).
-    std::fs::write(path(&dir, 8002), b"").unwrap();
+    std::fs::write(path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 8002), b"").unwrap();
     // Shorter than its own header: the length it claims is the nothing that follows it.
-    std::fs::write(path(&dir, 8003), b"0123456789").unwrap();
-    std::fs::write(path(&dir, 8004), b"This is not an article cache.").unwrap();
+    std::fs::write(path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 8003), b"0123456789").unwrap();
+    std::fs::write(
+        path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 8004),
+        b"This is not an article cache.",
+    )
+    .unwrap();
 
     for cid in [8002, 8003, 8004] {
         let error =
@@ -1324,7 +1347,7 @@ fn a_file_that_is_not_a_cache_is_refused() {
         SUB_IP,
         None,
     );
-    let file = path(&dir, 8001);
+    let file = path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 8001);
     let whole = std::fs::read(&file).unwrap();
     std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
     assert_eq!(
@@ -1382,7 +1405,7 @@ fn a_document_past_the_index_ends_on_its_body() {
         "the data of a document past the index"
     );
     assert_eq!(
-        file_size(&path(&dir, 9001)) as usize,
+        file_size(&path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 9001)) as usize,
         (PREFIX_WORDS + raw.line_total as usize + 1) * WORD + data_len,
         "the file of a document past the index"
     );
@@ -1431,4 +1454,153 @@ fn a_document_past_the_index_ends_on_its_body() {
         cached.data_len,
         "the data of a document past the index"
     );
+}
+
+/// #12 of the reference (`test_article_cache.c:1357-1476`): the width buckets. Each bucket is a
+/// document of its own, generated and loaded at its width, and a missing wider bucket is
+/// answered from the classic one.
+#[test]
+fn every_width_bucket_holds_its_own_cache() {
+    // The bucket of a terminal width: the largest one that fits, never below the classic 80.
+    for (cols, bucket) in [
+        (0usize, 80usize),
+        (79, 80),
+        (80, 80),
+        (99, 80),
+        (100, 100),
+        (119, 100),
+        (120, 120),
+        (159, 120),
+        (160, 160),
+        (199, 160),
+        (200, 200),
+        (239, 200),
+        (240, 240),
+        (400, 240),
+    ] {
+        assert_eq!(width_select(cols), bucket, "the bucket of {cols} columns");
+    }
+
+    let dir = temp_dir("buckets");
+    let article = posted(11001, 21, "Buckets");
+
+    // A width that is no bucket has no cache of its own.
+    let error = generate_width(
+        &dir,
+        SITE,
+        SERVER,
+        &article,
+        &section(),
+        b"body\n",
+        SUB_IP,
+        true,
+        false,
+        90,
+    )
+    .expect_err("generate_width() at a width that is no bucket");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(
+        file_size(&path(&dir, 90, 11001)),
+        -1,
+        "a refused width leaves no cache file"
+    );
+
+    // The first file that cannot be written stops the run and is reported.
+    let missing = std::env::temp_dir().join("lbbs-cache-nowhere");
+    let _ = std::fs::remove_dir_all(&missing);
+    let error = generate_all(
+        &missing.to_string_lossy(),
+        SITE,
+        SERVER,
+        &article,
+        &section(),
+        b"body\n",
+        SUB_IP,
+        true,
+        false,
+    )
+    .expect_err("generate_all() into a directory that is not there");
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+
+    // A text long enough that every bucket wraps it at a width of its own.
+    let content = format!("{}\n", "0123456789".repeat(30));
+    assert!(
+        generate_all(
+            &dir,
+            SITE,
+            SERVER,
+            &article,
+            &section(),
+            content.as_bytes(),
+            SUB_IP,
+            true,
+            false,
+        )
+        .unwrap(),
+        "generate_all()"
+    );
+    assert!(
+        file_size(&path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, article.cid)) > 0,
+        "the classic bucket lives in the directory of its width"
+    );
+    for cols in &ARTICLE_CACHE_WIDTHS[1..] {
+        assert!(
+            file_size(&path(&dir, *cols, article.cid)) > 0,
+            "the cache of the {cols} column bucket"
+        );
+    }
+    assert_eq!(
+        file_size(&format!("{dir}/{}", article.cid)),
+        -1,
+        "no cache file is left directly in the cache directory"
+    );
+
+    // Every bucket is a document of its own: rendered and split at its width.
+    let mut line_total = [0i64; ARTICLE_CACHE_WIDTH_COUNT];
+    for (i, cols) in ARTICLE_CACHE_WIDTHS.iter().enumerate() {
+        let cache = load_width(&dir, article.cid, *cols)
+            .unwrap_or_else(|err| panic!("load_width({cols}): {err}"))
+            .unwrap_or_else(|| panic!("the cache of the {cols} column bucket"));
+        assert_eq!(
+            cache.line_offsets.len(),
+            cache.line_total + 1,
+            "the index of the {cols} column bucket"
+        );
+        assert!(
+            cache.line_offsets.windows(2).all(|w| w[0] <= w[1]),
+            "the index of the {cols} column bucket runs forward"
+        );
+        assert!(cache.data.len() > 0, "the {cols} column bucket");
+        line_total[i] = cache.line_total as i64;
+    }
+    for i in 1..ARTICLE_CACHE_WIDTH_COUNT {
+        assert!(
+            line_total[i] <= line_total[i - 1],
+            "a wider bucket does not split the text into more lines"
+        );
+    }
+    assert!(
+        line_total[ARTICLE_CACHE_WIDTH_COUNT - 1] < line_total[0],
+        "the widest bucket splits the text into fewer lines than the classic one"
+    );
+
+    // A wider bucket that is not there yet falls back to the classic file.
+    let widest = ARTICLE_CACHE_WIDTHS[ARTICLE_CACHE_WIDTH_COUNT - 1];
+    std::fs::remove_file(path(&dir, widest, article.cid)).unwrap();
+    assert_eq!(
+        file_size(&path(&dir, widest, article.cid)),
+        -1,
+        "the removed file of the widest bucket"
+    );
+    let fallback = load_width(&dir, article.cid, widest)
+        .unwrap()
+        .expect("the fallback loads the classic bucket");
+    assert_eq!(
+        fallback.line_total as i64, line_total[0],
+        "the fallback loads the classic bucket"
+    );
+
+    let error =
+        load_width(&dir, article.cid, 90).expect_err("load_width() at a width that is no bucket");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 }

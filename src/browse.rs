@@ -1,12 +1,14 @@
 //! The board article list, and the reader it opens.
 //!
 //! Port of `src/section_list_display.c` plus the six list queries of
-//! `src/section_list_loader.c` (`query_section_articles` `:868`, `locate_article_in_section`
-//! `:954`, `last_article_in_section` `:1068`, `scan_unread_article_in_section` `:1110`,
-//! `scan_article_in_section_by_{uid,username,title}` `:1155-1333`). The screen is the 20-row
-//! list under two header lines, the cursor a `>` in column 1; every key either moves that
-//! cursor, replaces the rows, or opens the article — which is the only place browsing marks a
-//! post read and the only place a thread gets starred.
+//! `src/section_list_loader.c` (`query_section_articles` `:876`, `locate_article_in_section`
+//! `:979`, `last_article_in_section` `:1093`, `scan_unread_article_in_section` `:1135`,
+//! `scan_article_in_section_by_{uid,username,title}` `:1180`, `:1240`, `:1300`). The screen is
+//! the list of `screen_list_rows()` rows under two header lines, the cursor a `>` in column 1;
+//! every key either moves that cursor, replaces the rows, or opens the article — which is the
+//! only place browsing marks a post read and the only place a thread gets starred. The page
+//! size is the window's height, so a `KEY_RESIZE` rebuilds the page grid around the selected
+//! article (`section_list_query_view` `:77`, `section_list_locate` `:101`).
 //!
 //! # Deviations from C
 //!
@@ -20,12 +22,9 @@
 //!   shared-memory pool. The port keys it by `sid` ([`Session::aid_locations`]), which
 //!   survives a pool rebuild. The file format is unchanged: pairs of native `int32_t`, `sid`
 //!   then `aid`, one pair per board.
-//! * `p_articles[BBS_article_limit_per_page]` is a fixed C array whose index can be reached
-//!   one past the end by `query_section_articles`' `<= BBS_article_limit_per_page` loop
-//!   condition (`section_list_loader.c:924`) — the same condition that lets it log
-//!   `Inconsistent visible article count %d detected in section %d page %d`. The row list here
-//!   has no capacity, so the loop condition is kept and the extra row exists instead of
-//!   overwriting the stack.
+//! * `p_articles[SCREEN_LIST_ROWS_MAX]` and `ontop_flags[SCREEN_LIST_ROWS_MAX]` are fixed C
+//!   arrays; the port's page is a [`Vec`] of the same rows with the same `page_size` bound,
+//!   and the sticky tail is [`Page::ontop_start_offset`] instead of a parallel flag array.
 //! * `locate_article_in_section` returns "found" (`1`) on its dead-loop break without having
 //!   written the page or the offset, so C's caller re-queries the page it was already showing.
 //!   The port reports `None`, which the callers treat as "stay put": the same rows, one query
@@ -54,12 +53,13 @@ use crate::favorlog::FavorLog;
 use crate::menu::{Draw, MenuFlow, MenuNav, MenuReturn};
 use crate::paths::{
     ARTICLE_LIMIT_PER_PAGE, ARTICLE_LIMIT_PER_SECTION, ARTICLE_TITLE_MAX_LEN, DATA_READ_HELP,
-    MAX_USER_IDLE_TIME, NICKNAME_MAX_LEN, SCREEN_ROWS, USERNAME_MAX_LEN, VAR_ARTICLE_CACHE_DIR,
+    MAX_USER_IDLE_TIME, NICKNAME_MAX_LEN, USERNAME_MAX_LEN, VAR_ARTICLE_CACHE_DIR,
 };
 use crate::post;
 use crate::privilege::{S_LIST, S_MAN_S, S_POST};
 use crate::screen::{self, DisplayCtx, PagerHooks};
 use crate::session::{self, Session};
+use crate::term::KEY_RESIZE;
 use crate::term::Terminal;
 use crate::term::key::{
     CR, KEY_DOWN, KEY_END, KEY_ESC, KEY_HOME, KEY_LEFT, KEY_NULL, KEY_PGDN, KEY_PGUP, KEY_RIGHT,
@@ -71,15 +71,13 @@ use crate::viewlog::ViewLog;
 /// `TITLE_SEARCH_MAX_LEN` (`section_list_display.c:40`).
 pub const TITLE_SEARCH_MAX_LEN: usize = 60;
 
-/// `BBS_article_limit_per_page` (`section_list.h:27`), the rows between `moveto(4, 1)` and
-/// `moveto(23, 1)`.
+/// `BBS_article_limit_per_page` (`section_list.h:27`): the width of the loader's page groups
+/// (`p_page_first_article[]`), which a 20-per-page location still counts in. The rows a
+/// screen shows are the window's own `screen_list_rows()`.
 pub const ROWS: usize = ARTICLE_LIMIT_PER_PAGE as usize;
 
 /// The first list row, `moveto(4 + i, 1)`.
 pub const FIRST_ROW: usize = 4;
-
-/// `section_list_draw_items` clears `clrline(4, 23)` before it writes its rows.
-pub const LAST_ROW: usize = 23;
 
 /// `BBS_section_list_load_interval` (`bbs.c:38`): how long a keyless listing may go before the
 /// screen re-queries itself.
@@ -111,6 +109,8 @@ pub enum SelectCmd {
     ExitSection,
     ViewArticle,
     ChangePage,
+    /// `REDRAW_SCREEN` (`section_list_display.c:52`, returned for `KEY_RESIZE` at `:517-518`).
+    RedrawScreen,
     ShowHelp,
     ChangeNameDisplay,
     PostArticle,
@@ -142,7 +142,7 @@ pub enum BrowseError {
     SectionNotFound,
     /// `log_error("Forbid access to unauthorized section, sid=%d, uid=%d", …)` (`:631`).
     Forbidden { sid: i16, uid: i32 },
-    /// `log_debug("Invalid page_id=%d, not in range [0, %d)")` (`section_list_loader.c:903`).
+    /// `log_debug("Invalid page_id=%d, not in range [0, %d)")` (`section_list_loader.c:919`).
     OutOfRange { sid: i16, page_id: i32 },
     /// `log_error("article_cache_load(aid=%d, cid=%d) error", …)` (`:776`).
     CacheLoad { aid: i32, cid: i32 },
@@ -202,7 +202,7 @@ const KEY_UPPER_H: u32 = b'H' as u32;
 pub struct Page {
     /// `p_articles[]`: arena indices of the rows, in the order the screen writes them.
     pub rows: Vec<Artp>,
-    /// `*p_page_count`, which is [`Section::page_count_with_ontop`].
+    /// `*p_page_count`: the window-sized page grid's page count.
     pub page_count: i32,
     /// `*p_ontop_start_offset`: the first row that is a sticky post.
     pub ontop_start_offset: i32,
@@ -215,22 +215,30 @@ impl Page {
     }
 }
 
-/// `query_section_articles` (`section_list_loader.c:872`): the visible articles of one page of
-/// the list index, then the sticky posts once the last indexed page is reached.
+/// `query_section_articles` (`section_list_loader.c:876`): the page layout is `page_size`
+/// articles of the index followed by the sticky copies — the rows a window of
+/// `screen_list_rows()` can show.
 ///
-/// `Err` is C's `-3`, an out-of-range page. An empty board and a page beyond the index both
-/// answer with no rows.
-pub fn query_section(board: &Board, section: &Section, page_id: i32) -> Result<Page, BrowseError> {
+/// `Err` is C's `-3`, an out-of-range page. An empty board answers with no rows.
+pub fn query_section(
+    board: &Board,
+    section: &Section,
+    page_id: i32,
+    page_size: i32,
+) -> Result<Page, BrowseError> {
     let sid = section.sid;
+    let visible_count = section.visible_article_count;
+    let total_count = visible_count + section.ontop_article_count();
     let mut page = Page {
         rows: Vec::new(),
-        page_count: section.page_count_with_ontop(),
-        // C's `*p_ontop_start_offset = BBS_article_limit_per_page;`, the "no room left" value
-        // an empty board keeps.
-        ontop_start_offset: ROWS as i32,
+        page_count: (total_count + page_size - 1) / page_size,
+        // C's `*p_ontop_start_offset = page_size`, the "no room left" value an empty board
+        // keeps.
+        ontop_start_offset: page_size,
     };
 
-    if section.visible_article_count == 0 {
+    if total_count == 0 {
+        // empty section
         return Ok(page);
     }
     if page_id < 0 || page_id >= page.page_count {
@@ -242,75 +250,72 @@ pub fn query_section(board: &Board, section: &Section, page_id: i32) -> Result<P
     }
 
     let articles = board.articles();
+    let start_index = page_id * page_size;
+    let page_item_count = page_size.min(total_count - start_index);
+    let normal_count = page_item_count.min((visible_count - start_index).max(0));
 
-    if page_id <= section.page_count() - 1 {
-        if let Some(first) = section.page_first.get(page_id as usize).copied() {
-            // `p_next_page_first_article`: the next page's first article, and for the last
-            // indexed page the head of the section, which the circular list reaches from its
-            // tail.
-            let last_indexed = page_id == section.page_count() - 1;
-            let stop = if last_indexed {
-                section.head
-            } else {
-                section.page_first.get(page_id as usize + 1).copied()
-            };
-
+    if normal_count > 0 {
+        // The loader's page groups are still 20 wide, so the walk starts at the group holding
+        // the page's first article and skips the rest of it.
+        let bucket = (start_index / ARTICLE_LIMIT_PER_PAGE) as usize;
+        if let Some(&first) = section.page_first.get(bucket) {
             let mut art = first;
-            loop {
+            let mut skip = start_index % ARTICLE_LIMIT_PER_PAGE;
+            let mut steps = section.article_count;
+            while skip > 0 && steps > 0 {
+                if articles[art].visible {
+                    skip -= 1;
+                }
+                art = articles[art].next;
+                steps -= 1;
+            }
+            while page.count() < normal_count && steps > 0 {
                 if articles[art].visible {
                     page.rows.push(art);
                 }
                 art = articles[art].next;
-                // The C condition is `(*p_article_count) <= BBS_article_limit_per_page` after
-                // the push, which is the one past the end described in the module header.
-                if Some(art) == stop || page.count() > ARTICLE_LIMIT_PER_PAGE {
-                    break;
-                }
+                steps -= 1;
             }
-
-            let expected = if page_id < section.page_count() - 1 {
-                ARTICLE_LIMIT_PER_PAGE
-            } else {
-                section.last_page_visible_article_count
-            };
-            if page.count() != expected {
-                tracing::error!(
-                    "Inconsistent visible article count {} detected in section {sid} page {page_id}",
-                    page.count()
-                );
-            }
+        }
+        if page.count() != normal_count {
+            tracing::error!(
+                "Inconsistent visible article count {} detected in section {sid} page {page_id}",
+                page.count()
+            );
         }
     }
 
     page.ontop_start_offset = page.count();
 
-    if page_id >= section.page_count() - 1 {
-        // The stickies of this page: from the top for the last indexed page, and further down
-        // the list for the pages past it.
-        let mut i = if page_id == section.page_count() - 1 {
-            0
-        } else {
-            (page_id - section.page_count() + 1) * ARTICLE_LIMIT_PER_PAGE
-                - section.last_page_visible_article_count
-        };
-        while page.rows.len() < ROWS && i < section.ontop_article_count() {
-            if let Some(&art) = section.ontop.get(i as usize) {
-                page.rows.push(art);
-            }
-            i += 1;
+    // The stickies of this page: from the top once the visible articles have run out.
+    let mut i = (start_index - visible_count).max(0);
+    while page.count() < page_item_count && i < section.ontop_article_count() {
+        if let Some(&art) = section.ontop.get(i as usize) {
+            page.rows.push(art);
         }
+        i += 1;
     }
 
     Ok(page)
 }
 
-/// The out-parameters of `locate_article_in_section` (`section_list_loader.c:958`).
+/// `section_list_locate` (`section_list_display.c:101`): a 20-per-page location read back as
+/// the window-sized page grid — `page20 * 20 + offset20` is the article's absolute position in
+/// the visible list, and the grid is `page_size` rows per page.
+pub fn view_position(page20: i32, offset20: i32, page_size: i32) -> (i32, i32) {
+    let pos = page20 * ARTICLE_LIMIT_PER_PAGE + offset20;
+    (pos / page_size, pos % page_size)
+}
+
+/// The out-parameters of `locate_article_in_section` (`section_list_loader.c:979`), still on
+/// the 20-per-page index the loader builds; [`view_position`] reads them back on the screen's
+/// grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Located {
     pub page_id: i32,
     /// `*p_visible_offset`: the row of the found article, counting visible posts only.
     pub offset: i32,
-    /// `*p_article_count` when the function returns: the page's rows with the stickies.
+    /// `*p_article_count` when the function returns: the 20-per-page count with the stickies.
     pub count: i32,
 }
 
@@ -736,13 +741,15 @@ pub struct Listing {
     pub rows: Vec<Artp>,
     /// `article_count`.
     pub count: i32,
-    /// `page_count`: the with-sticky count the footer prints.
+    /// `page_count`: the window-sized page grid's page count the footer prints.
     pub page_count: i32,
     /// `ontop_start_offset`.
     pub ontop_start_offset: i32,
     pub page_id: i32,
     /// `selected_index`.
     pub selected: i32,
+    /// `page_size`: the `screen_list_rows()` the page in hand was built for.
+    pub page_size: i32,
     /// `section_topic_view_mode`.
     pub topic_mode: bool,
     /// `section_topic_view_tid`.
@@ -754,8 +761,14 @@ pub struct Listing {
 
 impl Listing {
     /// `section_list_display(sname, aid)` up to its first screen: the board lookup, the
-    /// permission test, the board's own strings and the position the list starts at.
-    pub fn open(session: &mut Session, sname: &str, aid: i32) -> Result<Self, BrowseError> {
+    /// permission test, the board's own strings and the position the list starts at. The
+    /// position is read on the `page_size` grid the window shows at the moment of the call.
+    pub fn open(
+        session: &mut Session,
+        sname: &str,
+        aid: i32,
+        page_size: i32,
+    ) -> Result<Self, BrowseError> {
         let board = session.state.board();
         let Some(section) = board.section_by_name(sname) else {
             tracing::error!("Section {sname} not found");
@@ -778,9 +791,10 @@ impl Listing {
             rows: Vec::new(),
             count: 0,
             page_count: 1,
-            ontop_start_offset: ROWS as i32,
+            ontop_start_offset: page_size,
             page_id: 0,
             selected: 0,
+            page_size,
             topic_mode: false,
             topic_tid: -1,
             title_search: String::new(),
@@ -801,8 +815,8 @@ impl Listing {
                 return Err(BrowseError::SectionNotFound);
             };
             if let Some(located) = locate_article(&board, section, at, 0, 0) {
-                listing.page_id = located.page_id;
-                listing.selected = located.offset;
+                (listing.page_id, listing.selected) =
+                    view_position(located.page_id, located.offset, page_size);
             }
         }
 
@@ -816,7 +830,7 @@ impl Listing {
         let Some(section) = board.section(self.sid) else {
             return Err(BrowseError::SectionNotFound);
         };
-        let page = query_section(&board, section, self.page_id)?;
+        let page = query_section(&board, section, self.page_id, self.page_size)?;
 
         self.count = page.rows.len() as i32;
         self.rows = page.rows;
@@ -832,6 +846,17 @@ impl Listing {
         Ok(())
     }
 
+    /// The window changed; re-derive the page grid around the selected article, which is the
+    /// `pos = page_id * page_size + selected_index` block C runs at the top of the loop and
+    /// again in the `REDRAW_SCREEN` arm.
+    fn regrid(&mut self, session: &Session, rows: i32) -> Result<(), BrowseError> {
+        let pos = self.page_id * self.page_size + self.selected;
+        self.page_id = pos / rows;
+        self.selected = pos % rows;
+        self.page_size = rows;
+        self.query(session)
+    }
+
     /// The row the cursor is on, `p_articles[selected_index]`.
     fn current(&self) -> Option<Artp> {
         if self.selected < 0 || self.selected >= self.count {
@@ -840,7 +865,7 @@ impl Listing {
         self.rows.get(self.selected as usize).copied()
     }
 
-    /// `section_list_draw_screen` (`:222`).
+    /// `section_list_draw_screen` (`:271`).
     fn draw_screen(&self, term: &mut Terminal, session: &Session) {
         let master = if self.master_list.is_empty() {
             "诚征版主中".to_string()
@@ -875,10 +900,10 @@ impl Listing {
         });
     }
 
-    /// `section_list_draw_items` (`:75`). The rows are composed under the board lock and
+    /// `section_list_draw_items` (`:123`). The rows are composed under the board lock and
     /// written after it is released, because nothing here may hold a lock across a key.
     fn draw_items(&self, term: &mut Terminal, session: &Session) {
-        screen::clrline(term, FIRST_ROW, LAST_ROW);
+        screen::clrline(term, FIRST_ROW, term.rows() - 1);
 
         let env = RowEnv {
             uid: session.privs.uid,
@@ -919,7 +944,7 @@ impl Listing {
         screen::show_bottom(term, &info, &session.username, session.login_tm);
     }
 
-    /// `section_list_select` (`:253`): the cursor, the key, and the movement rules with their
+    /// `section_list_select` (`:302`): the cursor, the key, and the movement rules with their
     /// documented fall-throughs — `HOME` sets the page and then behaves like `PgUp`, which
     /// behaves like `k`.
     async fn select(&mut self, term: &mut Terminal, session: &mut Session) -> SelectCmd {
@@ -1009,7 +1034,8 @@ impl Listing {
                     if self.selected <= 0 {
                         if self.page_id > 0 {
                             self.page_id -= 1;
-                            self.selected = ARTICLE_LIMIT_PER_PAGE - 1;
+                            // `section_list_display.c:412`: the last row of the page above, one screen tall.
+                            self.selected = term.list_rows() as i32 - 1;
                         } else if matches!(ch, KEY_UP | KEY_LOWER_K) {
                             // Rotate to the tail of the section list.
                             if self.page_count > 0 {
@@ -1090,6 +1116,7 @@ impl Listing {
                 KEY_H => return SelectCmd::ShowHelp,
                 KEY_X => return SelectCmd::ViewExDir,
                 KEY_UPPER_H => return SelectCmd::ShowTop10,
+                KEY_RESIZE => return SelectCmd::RedrawScreen,
                 _ => {}
             }
 
@@ -1117,7 +1144,7 @@ impl Listing {
         }
     }
 
-    /// `section_list_display` (`:590`) from its first screen on. `Ok(())` is C's `return 0`,
+    /// `section_list_display` (`:641`) from its first screen on. `Ok(())` is C's `return 0`,
     /// reached both by the exit key and by the daemon shutting down; `Err` is one of the
     /// negative returns, whose message is already in the log.
     pub async fn run(
@@ -1126,7 +1153,7 @@ impl Listing {
         sname: &str,
         aid: i32,
     ) -> Result<(), BrowseError> {
-        let mut listing = Listing::open(session, sname, aid)?;
+        let mut listing = Listing::open(session, sname, aid, term.list_rows() as i32)?;
 
         listing.draw_screen(term, session);
         listing.query(session)?;
@@ -1147,6 +1174,15 @@ impl Listing {
         }
 
         while !session.state.is_exiting() {
+            // The window may have changed while a sub-screen (pager, editor, user info) owned
+            // the display; re-derive the page grid around the selected article.
+            if term.list_rows() as i32 != listing.page_size {
+                if screen::screen_wait_min_size(term).await < 0 {
+                    return Ok(());
+                }
+                listing.regrid(session, term.list_rows() as i32)?;
+            }
+
             listing.draw_items(term, session);
             listing.show_page_info(term, session);
             let _ = term.flush().await;
@@ -1183,6 +1219,16 @@ impl Listing {
             }
             SelectCmd::ChangePage => {
                 self.query(session)?;
+                Ok(Flow::Stay)
+            }
+            SelectCmd::RedrawScreen => {
+                // `section_list_display.c:854-883`: wait for a usable window, draw the frame,
+                // then rebuild the page grid around the selected article.
+                if screen::screen_wait_min_size(term).await < 0 {
+                    return Ok(Flow::Out);
+                }
+                self.draw_screen(term, session);
+                self.regrid(session, term.list_rows() as i32)?;
                 Ok(Flow::Stay)
             }
             SelectCmd::ViewArticle => {
@@ -1346,7 +1392,7 @@ impl Listing {
                 Ok(Flow::Redraw)
             }
             SelectCmd::SetExcerptionArticle => {
-                // `section_list_display.c:1103-1113`: the gate is `S_POST | S_MAN_S`, and a user
+                // `section_list_display.c:1237-1247`: the gate is `S_POST | S_MAN_S`, and a user
                 // who fails it is refused in silence — no message, no beep, the list as it was.
                 if !session.privs.checkpriv(self.sid, S_POST | S_MAN_S) {
                     return Ok(Flow::Stay);
@@ -1428,8 +1474,8 @@ impl Listing {
         self.current().ok_or(BrowseError::SectionNotFound)
     }
 
-    /// [`locate_article`] for the row under the cursor, which is the shape every movement key
-    /// of the list has.
+    /// [`locate_article`] for the row under the cursor, re-read on the screen's page grid —
+    /// `section_list_locate`, which is the shape every movement key of the list has.
     fn step(
         &self,
         session: &Session,
@@ -1441,7 +1487,7 @@ impl Listing {
             .section(self.sid)
             .ok_or(BrowseError::SectionNotFound)?;
         let cur = self.row_under_cursor()?;
-        Ok(locate_article(&board, section, cur, direction, step))
+        Ok(locate_article(&board, section, cur, direction, step).map(|at| self.on_grid(at)))
     }
 
     /// [`locate_article`] for an article the scan handed back.
@@ -1456,7 +1502,17 @@ impl Listing {
         let section = board
             .section(self.sid)
             .ok_or(BrowseError::SectionNotFound)?;
-        Ok(locate_article(&board, section, art, direction, step))
+        Ok(locate_article(&board, section, art, direction, step).map(|at| self.on_grid(at)))
+    }
+
+    /// A 20-per-page location written on the screen's grid (`section_list_locate`).
+    fn on_grid(&self, located: Located) -> Located {
+        let (page_id, offset) = view_position(located.page_id, located.offset, self.page_size);
+        Located {
+            page_id,
+            offset,
+            count: located.count,
+        }
     }
 
     /// `page_id_cur = page_id`, `locate`, then re-query only when the page moved — the sequence
@@ -1532,7 +1588,7 @@ impl Listing {
                 .unwrap_or_default()
         };
 
-        term.moveto(SCREEN_ROWS, 1);
+        term.moveto(term.rows(), 1);
         term.clrtoeol();
 
         let prompt = if direction == 1 {
@@ -1542,7 +1598,7 @@ impl Listing {
         };
         let typed = screen::get_data(
             term,
-            SCREEN_ROWS,
+            term.rows(),
             1,
             prompt,
             initial.as_bytes(),
@@ -1593,7 +1649,7 @@ impl Listing {
         session: &mut Session,
         direction: i32,
     ) -> Result<Option<Located>, BrowseError> {
-        term.moveto(SCREEN_ROWS, 1);
+        term.moveto(term.rows(), 1);
         term.clrtoeol();
 
         let prompt = if direction == 1 {
@@ -1603,7 +1659,7 @@ impl Listing {
         };
         let typed = screen::get_data(
             term,
-            SCREEN_ROWS,
+            term.rows(),
             1,
             prompt,
             self.title_search.as_bytes(),
@@ -1634,7 +1690,7 @@ impl Listing {
         })
     }
 
-    /// The `VIEW_EX_DIR` arm (`section_list_display.c:1353-1363`): the board's digest menu, and
+    /// The `VIEW_EX_DIR` arm (`section_list_display.c:1487-1496`): the board's digest menu, and
     /// C's `log_error` of a negative return — the list redraws either way, which the caller's
     /// [`Flow::Redraw`] is.
     async fn view_ex_dir(&self, term: &mut Terminal, session: &mut Session) {
@@ -1643,7 +1699,7 @@ impl Listing {
         }
     }
 
-    /// The `VIEW_ARTICLE` arm (`:769`): the reader, the keys its pager hands back, and the row
+    /// The `VIEW_ARTICLE` arm (`:884`): the reader, the keys its pager hands back, and the row
     /// the cursor ends on. `loop` is C's `do … while (loop)`, which keeps the reader open after
     /// a move that landed on another post.
     async fn read_article(
@@ -1651,6 +1707,11 @@ impl Listing {
         term: &mut Terminal,
         session: &mut Session,
     ) -> Result<(), BrowseError> {
+        // C's `line_top` / `line_top_total`, kept across a resize so the reader reopens the
+        // wider bucket at the same relative position (`section_list_display.c:885-886`).
+        let mut line_top: i64 = 0;
+        let mut line_top_total: i64 = 1;
+
         loop {
             let mut again = false;
 
@@ -1662,14 +1723,17 @@ impl Listing {
             };
 
             let dir = session.root.join(VAR_ARTICLE_CACHE_DIR);
-            let cache = match cache::load(&dir.to_string_lossy(), cid) {
+            let width = cache::width_select(term.cols());
+            let cache = match cache::load_width(&dir.to_string_lossy(), cid, width) {
                 Ok(Some(cached)) => cached,
                 Ok(None) => {
-                    tracing::error!("article_cache_load(aid={aid}, cid={cid}) error");
+                    tracing::error!("article_cache_load(aid={aid}, cid={cid}, cols={width}) error");
                     break;
                 }
                 Err(error) => {
-                    tracing::error!("article_cache_load(aid={aid}, cid={cid}) error: {error}");
+                    tracing::error!(
+                        "article_cache_load(aid={aid}, cid={cid}, cols={width}) error: {error}"
+                    );
                     break;
                 }
             };
@@ -1678,25 +1742,43 @@ impl Listing {
                 tracing::error!("user_online_update(VIEW_ARTICLE) error: {e}");
             }
 
-            let ret = self.display_cache(term, session, &cache).await;
+            // The buckets are rendered apart, so the line count differs; the top line keeps its
+            // relative position rather than its index.
+            let mut line_start: i64 = 0;
+            if line_top > 0 {
+                line_start = line_top * cache.line_total as i64 / line_top_total;
+                line_start = line_start.min((cache.line_total as i64 - 1).max(0));
+            }
+
+            let ret = self
+                .display_cache(term, session, &cache, &mut line_start)
+                .await;
+            if ret == KEY_RESIZE {
+                line_top = line_start;
+                line_top_total = (cache.line_total as i64).max(1);
+            } else {
+                line_top = 0;
+            }
 
             if let Err(e) = session.view_log.mark_viewed(&session.state.db, aid).await {
                 tracing::error!("article_view_log_set_viewed(aid={aid}) error: {e}");
             }
 
             match ret {
+                KEY_RESIZE => {
+                    // The pager asked for the terminal's new width; reread the cache file of
+                    // that bucket and reopen the reader where it was.
+                    again = true;
+                }
                 KEY_UP => {
                     if self.selected <= 0 {
                         if self.page_id > 0 {
                             self.page_id -= 1;
-                            self.selected = ARTICLE_LIMIT_PER_PAGE - 1;
                             self.query(session)?;
-                            if self.count == ARTICLE_LIMIT_PER_PAGE {
-                                again = true;
-                            } else {
-                                // The page is not full: land on its last row and read it there.
-                                self.selected = (self.count - 1).max(0);
-                            }
+                            // C lands on the page's last row and only reopens the reader when
+                            // the page has one.
+                            self.selected = (self.count - 1).max(0);
+                            again = self.count > 0;
                         }
                     } else {
                         self.selected -= 1;
@@ -1792,20 +1874,21 @@ impl Listing {
         Ok(())
     }
 
-    /// The pager itself: `display_data(cache.p_data, …, display_article_key_handler,
-    /// DATA_READ_HELP)` with `eof_exit == 0`, which is C's "the keys, forever".
+    /// The pager itself: `display_data_ex(cache.p_data, …, display_article_key_handler,
+    /// DATA_READ_HELP, &line_start)` with `eof_exit == 0`, which is C's "the keys, forever".
     async fn display_cache(
         &mut self,
         term: &mut Terminal,
         session: &mut Session,
         cache: &Cached,
+        line_start: &mut i64,
     ) -> u32 {
         let lines = cache.wrapped(term.fixed_width());
         let mut hooks = ReaderHooks {
             session,
             topic_mode: &mut self.topic_mode,
         };
-        screen::display_data(
+        screen::display_data_ex(
             term,
             &cache.data,
             &lines,
@@ -1813,12 +1896,13 @@ impl Listing {
             &mut hooks,
             DATA_READ_HELP,
             MAX_USER_IDLE_TIME,
+            Some(line_start),
         )
         .await
     }
 }
 
-/// The username format `section_list_display.c:1216-1230` accepts: a letter first, then
+/// The username format `section_list_display.c:1349-1360` accepts: a letter first, then
 /// letters, digits and underscores, at most `BBS_username_max_len` of them.
 pub fn valid_username(username: &str) -> bool {
     let bytes = username.as_bytes();
@@ -1920,7 +2004,7 @@ pub async fn list_section(term: &mut Terminal, session: &mut Session, sname: &st
     }
 }
 
-/// `section_list_ex_dir_display` (`section_list_display.c:1380-1471`): the digest tree of one
+/// `section_list_ex_dir_display` (`section_list_display.c:1514-1605`): the digest tree of one
 /// board, walked by this session until it leaves it. `false` is one of the C negative returns —
 /// the board gone from the pool, or a menu the loader could not read — which every caller logs
 /// before going on as if the visit had succeeded.
@@ -1952,7 +2036,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
     };
 
     let mut nav = MenuNav::new(&menus);
-    // `section_list_loader.c:175` sets `allow_exit` on the menu set as it loads it; the port sets
+    // `section_list_loader.c:176` sets `allow_exit` on the menu set as it loads it; the port sets
     // it on the walker, which is where the flag lives.
     nav.set_allow_exit(true);
 
@@ -2056,35 +2140,61 @@ pub async fn view_ex_article(term: &mut Terminal, session: &mut Session, param: 
         }
     };
 
-    let dir = session.root.join(VAR_ARTICLE_CACHE_DIR);
-    let cache = match cache::load(&dir.to_string_lossy(), cid) {
-        Ok(Some(cached)) => cached,
-        Ok(None) => {
-            tracing::error!("article_cache_load(aid={aid}, cid={cid}) error");
-            return false;
-        }
-        Err(error) => {
-            tracing::error!("article_cache_load(aid={aid}, cid={cid}) error: {error}");
-            return false;
-        }
-    };
-
     if let Err(e) = session.online_update(Some("VIEW_ARTICLE")).await {
         tracing::error!("user_online_update(VIEW_ARTICLE) error: {e}");
     }
 
-    let lines = cache.wrapped(term.fixed_width());
-    let mut hooks = ExArticleHooks { session };
-    screen::display_data(
-        term,
-        &cache.data,
-        &lines,
-        0,
-        &mut hooks,
-        DATA_READ_HELP,
-        MAX_USER_IDLE_TIME,
-    )
-    .await;
+    let dir = session.root.join(VAR_ARTICLE_CACHE_DIR);
+    // `line_top` / `line_top_total` of `menu_proc.c:224-225`, kept across a resize.
+    let mut line_top: i64 = 0;
+    let mut line_top_total: i64 = 1;
+
+    loop {
+        let width = cache::width_select(term.cols());
+        let cache = match cache::load_width(&dir.to_string_lossy(), cid, width) {
+            Ok(Some(cached)) => cached,
+            Ok(None) => {
+                tracing::error!("article_cache_load(aid={aid}, cid={cid}, cols={width}) error");
+                return false;
+            }
+            Err(error) => {
+                tracing::error!(
+                    "article_cache_load(aid={aid}, cid={cid}, cols={width}) error: {error}"
+                );
+                return false;
+            }
+        };
+
+        // The width buckets are rendered apart, so keep the relative position of the top line.
+        let mut line_start: i64 = 0;
+        if line_top > 0 {
+            line_start = line_top * cache.line_total as i64 / line_top_total;
+            line_start = line_start.min((cache.line_total as i64 - 1).max(0));
+        }
+
+        let lines = cache.wrapped(term.fixed_width());
+        let mut hooks = ExArticleHooks { session };
+        let ret = screen::display_data_ex(
+            term,
+            &cache.data,
+            &lines,
+            0,
+            &mut hooks,
+            DATA_READ_HELP,
+            MAX_USER_IDLE_TIME,
+            Some(&mut line_start),
+        )
+        .await;
+
+        if ret == KEY_RESIZE {
+            line_top = line_start;
+            line_top_total = (cache.line_total as i64).max(1);
+        }
+
+        if ret != KEY_RESIZE || term.is_exiting() {
+            break;
+        }
+    }
 
     if let Err(e) = session.view_log.mark_viewed(&session.state.db, aid).await {
         tracing::error!("article_view_log_set_viewed(aid={aid}) error: {e}");

@@ -2,10 +2,10 @@
 //! The site shuttle: the station list behind `@RunMBEM` and the relay that carries a session
 //! through to the station picked from it.
 //!
-//! Ported from `src/bbs_net.c` — the constants at `:49-62`, the station table and its reader at
-//! `:64-234`, `progress_bar` at `:254-295`, `connect_timeout` at `:297-330`, `bbsnet_connect` at
-//! `:332-1438`, `bbsnet_refresh` at `:1440-1463`, `bbsnet_selchange` at `:1465-1486`, and the
-//! key loop of `bbs_net` at `:1488-1585` — together with `exec_mbem`, the `@mod:` dispatcher
+//! Ported from `src/bbs_net.c` — the constants at `:49-81`, the station table and its reader at
+//! `:83-253`, `progress_bar` at `:273-314`, `connect_timeout` at `:316-349`, `bbsnet_connect` at
+//! `:454-1650`, `bbsnet_refresh` at `:1652-1675`, `bbsnet_selchange` at `:1677-1698`, and the
+//! key loop of `bbs_net` at `:1700-1806` — together with `exec_mbem`, the `@mod:` dispatcher
 //! `menu.c:1285` reaches with the item's name (`src/menu_proc.c:53-121`, item
 //! `conf/menu.conf:129`).
 //!
@@ -25,9 +25,10 @@
 //!   never found to `strcasecmp`; the port reports the empty entry name instead of crashing.
 //! * The relay is one `tokio::select!` over the two reads instead of an `epoll`/`poll` round over
 //!   three descriptors, so `stdout_write_wait` and the `O_NONBLOCK` toggling of `STDIN`/`STDOUT`
-//!   (`:506-525`) have no counterpart: output goes through [`Terminal`], which owns the buffer
-//!   and the socket. A key typed during the connect wait is also looked at once per 100 ms round
-//!   rather than the instant `poll` reports it.
+//!   (`:638-657`) have no counterpart: output goes through [`Terminal`], which owns the buffer
+//!   and the socket. A `sleep` arm stands in for `epoll_wait`'s 100 ms deadline (`:1385`), so the
+//!   500 ms resize debounce still elapses on a quiet link; a key typed during the connect wait is
+//!   also looked at once per 100 ms round rather than the instant `poll` reports it.
 //! * `igetch(0)` answering `0` is C's "nothing to decode", which the port reports as
 //!   [`key::KEY_RETRY`]; when it answers `0` because the client went away C spins in that
 //!   `do … while`, and the port ends the connect instead.
@@ -78,8 +79,7 @@ use tokio::net::TcpStream;
 use crate::browse;
 use crate::menu::{MenuItem, MenuNav, MenuSet};
 use crate::paths::{
-    CHARSET_MAX_LEN, CONF_BBSNET, LINE_BUFFER_LEN, MAX_USER_IDLE_TIME, SCREEN_COLS, SCREEN_ROWS,
-    SSH_KNOWN_HOSTS,
+    CHARSET_MAX_LEN, CONF_BBSNET, LINE_BUFFER_LEN, MAX_USER_IDLE_TIME, SCREEN_COLS, SSH_KNOWN_HOSTS,
 };
 use crate::screen::{self, Echo};
 use crate::session::{self, Session};
@@ -87,7 +87,7 @@ use crate::term::key::{
     self, CR, KEY_DOWN, KEY_END, KEY_ESC, KEY_HOME, KEY_LEFT, KEY_NULL, KEY_PGDN, KEY_PGUP,
     KEY_RETRY, KEY_RIGHT, KEY_TIMEOUT, KEY_UP,
 };
-use crate::term::{Charset, RawRead, Terminal};
+use crate::term::{Charset, KEY_RESIZE, RawRead, Terminal, telnet};
 
 /// `MAXSTATION` (`:51`): the number of stations the table, and so the menu, can hold.
 pub const MAX_STATION: usize = 26 * 2;
@@ -109,24 +109,25 @@ pub const REMOTE_CONNECT_TIMEOUT: u64 = 10;
 /// `PROGRESS_BAR_LEN` (`:61`): the width of the bar between the rules.
 pub const PROGRESS_BAR_LEN: usize = 30;
 
-/// The name `load_bbsnet_conf` gives its one menu (`:114`), and the only way back out of it is
+/// The name `load_bbsnet_conf` gives its one menu (`:133`), and the only way back out of it is
 /// the `Ctrl+C` the frame advertises.
 pub const MENU_NAME: &str = "BBSNET";
-/// What `user_online_update` is told while the shuttle is on screen (`:390` and `:1151`).
+/// What `user_online_update` is told while the shuttle is on screen (`:522` and `:1356`).
 pub const ACTION: &str = "BBS_NET";
 
-/// `MENU_CONF_DELIM` (`:74`): the delimiters `strtok_r` splits a station line on.
+/// `MENU_CONF_DELIM` (`:93`): the delimiters `strtok_r` splits a station line on.
 const CONFIG_DELIM: [u8; 4] = [b' ', b'\t', b'\r', b'\n'];
 /// `igetch(100)` in the key loop, and the `poll` timeout in the relay.
 const POLL: Duration = Duration::from_millis(100);
 /// `REMOTE_CONNECT_TIMEOUT * 1000`, the unit `connect_timeout` works in.
 const CONNECT_BUDGET_MS: i64 = REMOTE_CONNECT_TIMEOUT as i64 * 1000;
-/// What libssh's `ssh_channel_request_pty` (`:863`) really asks for: it is a wrapper for
-/// `ssh_channel_request_pty_size(channel, "xterm", 80, 24)`, so the station gets the site's own
-/// screen size rather than the one the visitor is using.
+/// `ssh_channel_request_pty_size`'s terminal name at `:995`; the size beside it is the visitor's
+/// own window, read at `:520`, not the site's 80×24 grid.
 const PTY_TERM: &str = "xterm";
+/// `RESIZE_DEBOUNCE_MS` (`:81`): a burst of client window changes forwards only its final size.
+const RESIZE_DEBOUNCE: Duration = Duration::from_millis(500);
 
-/// `struct _bbsnet_conf` (`:64-73`), one line of `conf/bbsnet.conf`. The port keeps the port
+/// `struct _bbsnet_conf` (`:83-92`), one line of `conf/bbsnet.conf`. The port keeps the port
 /// number as the token C stored in it, because both the display and the lookup print or resolve
 /// that string.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -135,7 +136,7 @@ pub struct Station {
     pub site_name: String,
     pub host_name: String,
     pub port: String,
-    /// `use_ssh` from the config (`:189`): `Y` is 2, meaning only a session that itself came in
+    /// `use_ssh` from the config (`:208`): `Y` is 2, meaning only a session that itself came in
     /// over SSH may use this station's tunnel; `y` is 1, which a Telnet session may use too;
     /// anything else is 0, plain Telnet.
     pub use_ssh: u8,
@@ -147,7 +148,7 @@ pub const USE_SSH_SESSION_ONLY: u8 = 2;
 /// The `y` of a station's `use_ssh` field: a Telnet session may use the SSH tunnel as well.
 pub const USE_SSH_ANY_SESSION: u8 = 1;
 
-/// `MENU_ITEM *p_menu_item` as `load_bbsnet_conf` fills it (`:200-218`): the grid position, the
+/// `MENU_ITEM *p_menu_item` as `load_bbsnet_conf` fills it (`:219-237`): the grid position, the
 /// one- or two-letter hot key, and the cyan initial in front of the station name.
 fn station_item(id: usize, station: &Station) -> MenuItem {
     let hotkey = hotkey_name(id);
@@ -165,7 +166,7 @@ fn station_item(id: usize, station: &Station) -> MenuItem {
     }
 }
 
-/// `p_menu_item->name[0] = menu_item_id < MAXSTATION / 2 ? 'A' + … : 'a' + …` (`:215-216`).
+/// `p_menu_item->name[0] = menu_item_id < MAXSTATION / 2 ? 'A' + … : 'a' + …` (`:234-235`).
 fn hotkey_name(id: usize) -> char {
     if id < MAX_STATION / 2 {
         (b'A' + id as u8) as char
@@ -174,7 +175,7 @@ fn hotkey_name(id: usize) -> char {
     }
 }
 
-/// `load_bbsnet_conf` (`:80-234`): the stations to show, in file order. The `Err` is C's `-2`;
+/// `load_bbsnet_conf` (`:99-253`): the stations to show, in file order. The `Err` is C's `-2`;
 /// a line with anything wrong in it is skipped after its own message, exactly as C `continue`s
 /// past it without spending a `menu_item_id`.
 pub fn load_conf(root: &Path) -> io::Result<Vec<Station>> {
@@ -225,7 +226,7 @@ pub fn load_conf(root: &Path) -> io::Result<Vec<Station>> {
         let Some(port) = text(fields[3], PORT_STR_MAX_LEN, "port") else {
             continue;
         };
-        // `strtol` with the whole token consumed, then the range check (`:174-179`): the message
+        // `strtol` with the whole token consumed, then the range check (`:193-198`): the message
         // quotes the number either way, so `22x` is reported as `22` and `007` is kept as written
         // while resolving as seven.
         let (parsed, complete) = strtol_decimal(port.as_bytes());
@@ -269,7 +270,7 @@ pub fn load_conf(root: &Path) -> io::Result<Vec<Station>> {
     Ok(stations)
 }
 
-/// `bbsnet_refresh` (`:1440-1463`): the frame the stations are drawn inside. Column 80 is where
+/// `bbsnet_refresh` (`:1652-1675`): the frame the stations are drawn inside. Column 80 is where
 /// C puts the right-hand border, one cell past the last column of the screen.
 async fn refresh(term: &mut Terminal) {
     screen::clearscr(term);
@@ -292,7 +293,7 @@ async fn refresh(term: &mut Terminal) {
     let _ = term.flush().await;
 }
 
-/// `bbsnet_selchange` (`:1465-1486`): the two detail rows under the frame, which follow the
+/// `bbsnet_selchange` (`:1677-1698`): the two detail rows under the frame, which follow the
 /// cursor rather than the key that was pressed.
 async fn selchange(term: &mut Terminal, station: &Station) {
     // The two rows are laid out before anything is written: the padding needs the display
@@ -339,7 +340,7 @@ async fn selchange(term: &mut Terminal, station: &Station) {
     let _ = term.flush().await;
 }
 
-/// `progress_bar` (`:254-295`): the percentage of the connect budget that has gone, between two
+/// `progress_bar` (`:273-314`): the percentage of the connect budget that has gone, between two
 /// rules and centred inside them.
 async fn progress_bar(term: &mut Terminal, percent: i64, len: usize) {
     let len = len.clamp(4, LINE_BUFFER_LEN - 3);
@@ -365,7 +366,7 @@ async fn progress_bar(term: &mut Terminal, percent: i64, len: usize) {
     let _ = term.flush().await;
 }
 
-/// The clock `connect_timeout` (`:297-330`) reads, with the percentage it last painted.
+/// The clock `connect_timeout` (`:316-349`) reads, with the percentage it last painted.
 struct Clock {
     begin: Instant,
     progress_last: i64,
@@ -408,7 +409,7 @@ enum Stage<T> {
 }
 
 /// C retries a non-blocking libssh call until it stops answering `SSH_AGAIN`, checking the bar
-/// between tries (`:737-918`); the port awaits the stage once and keeps the bar moving beside it.
+/// between tries (`:869-1050`); the port awaits the stage once and keeps the bar moving beside it.
 async fn stage<F: Future>(term: &mut Terminal, clock: &mut Clock, fut: F) -> Stage<F::Output> {
     tokio::pin!(fut);
     loop {
@@ -423,7 +424,7 @@ async fn stage<F: Future>(term: &mut Terminal, clock: &mut Clock, fut: F) -> Sta
     }
 }
 
-/// `getaddrinfo(host, service, AF_INET)` (`:452-457`, `:490-501`): C's hints ask for IPv4 only,
+/// `getaddrinfo(host, service, AF_INET)` (`:584-589`, `:622-633`): C's hints ask for IPv4 only,
 /// so the first v4 answer is the address used.
 async fn resolve_v4(host: &str, port: u16) -> io::Result<SocketAddr> {
     let mut addrs = tokio::net::lookup_host((host, port)).await?;
@@ -442,7 +443,7 @@ fn v4_only(addr: SocketAddr) -> io::Result<SockAddr> {
     }
 }
 
-/// Why the socket could not be prepared (`:472-506`): the two `log_error` calls C makes for them
+/// Why the socket could not be prepared (`:604-638`): the two `log_error` calls C makes for them
 /// name the stage, so the port keeps them apart.
 enum SocketError {
     Socket(io::Error),
@@ -450,7 +451,7 @@ enum SocketError {
     NonBlocking(io::Error),
 }
 
-/// `socket`/`bind`/`fcntl(O_NONBLOCK)` (`:472-506`), the socket left bound to the site's own
+/// `socket`/`bind`/`fcntl(O_NONBLOCK)` (`:604-638`), the socket left bound to the site's own
 /// address so that the station sees the connection coming from where the session came in.
 ///
 /// The handle is still unregistered when this returns: C's first loop retries `connect()` on it
@@ -471,13 +472,13 @@ fn bound_socket(local: SocketAddr) -> Result<Socket, SocketError> {
     Ok(sock)
 }
 
-/// The `poll(POLLOUT)` of C's second loop (`:601-678`) waits through the runtime, which needs to
+/// The `poll(POLLOUT)` of C's second loop (`:733-810`) waits through the runtime, which needs to
 /// own the registration; `set_nonblocking` above is what lets it take the socket.
 fn registered(sock: Socket) -> io::Result<TcpStream> {
     TcpStream::from_std(std::net::TcpStream::from(sock))
 }
 
-/// `connect()` in C's first loop (`:581-598`): `Ok` is the connection completing at once, and
+/// `connect()` in C's first loop (`:713-730`): `Ok` is the connection completing at once, and
 /// [`connect_pending`] decides whether a failure still means the loop should watch the socket.
 fn connect_now(sock: &Socket, remote: SocketAddr) -> io::Result<()> {
     sock.connect(&v4_only(remote)?)
@@ -512,7 +513,7 @@ fn connect_pending(err: &io::Error) -> bool {
 /// as the `IPPROTO_IP`/`IP_TOS` pair C uses.
 const IPTOS_LOWDELAY: u32 = 0x10;
 
-/// `setsockopt(IP_TOS, IPTOS_LOWDELAY)` (`:690-694`): a failure is only worth the log line C
+/// `setsockopt(IP_TOS, IPTOS_LOWDELAY)` (`:822-826`): a failure is only worth the log line C
 /// writes for it.
 ///
 /// C sets it after the connect is confirmed. The option is per-socket and no traffic has been
@@ -523,7 +524,7 @@ fn set_lowdelay(sock: &Socket) {
     }
 }
 
-/// C's `do { ch = igetch(0); } while (ch == 0)` (`:671-674`): look at the terminal without
+/// C's `do { ch = igetch(0); } while (ch == 0)` (`:803-806`): look at the terminal without
 /// waiting, and take again when the bytes read did not make a key.
 async fn peek_key(term: &mut Terminal) -> u32 {
     loop {
@@ -534,7 +535,7 @@ async fn peek_key(term: &mut Terminal) -> u32 {
     }
 }
 
-/// `ssh_session_is_known_server`'s four answers (`:764-787`), of which two refuse the station.
+/// `ssh_session_is_known_server`'s four answers (`:896-919`), of which two refuse the station.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyVerdict {
     Accepted,
@@ -562,7 +563,7 @@ fn decide_key(path: &Path, host: &str, port: u16, key: &PublicKey) -> KeyVerdict
     KeyVerdict::Changed
 }
 
-/// `ssh_options_set` plus the one question libssh is asked during the handshake (`:722-732`):
+/// `ssh_options_set` plus the one question libssh is asked during the handshake (`:854-864`):
 /// the verdict travels out through the handler, because the key arrives mid-handshake and a
 /// refusal ends it.
 #[derive(Clone)]
@@ -635,7 +636,7 @@ impl Outbound {
         }
     }
 
-    /// `write(sock, …)` or `ssh_channel_write(outbound_channel, …)` (`:1187-1237`).
+    /// `write(sock, …)` or `ssh_channel_write(outbound_channel, …)` (`:1392-1442`).
     async fn write(&mut self, data: &[u8]) -> io::Result<()> {
         match self {
             Outbound::Tcp(stream) => stream.write_all(data).await,
@@ -646,7 +647,7 @@ impl Outbound {
         }
     }
 
-    /// C's cleanup (`:1402-1415`): `ssh_channel_send_eof`, `ssh_channel_close` and then
+    /// C's cleanup (`:1614-1627`): `ssh_channel_send_eof`, `ssh_channel_close` and then
     /// `ssh_disconnect` on the session the channel belonged to.
     async fn shutdown(&mut self) {
         match self {
@@ -656,7 +657,7 @@ impl Outbound {
             Outbound::Ssh { handle, write, .. } => {
                 let _ = write.eof().await;
                 let _ = write.close().await;
-                // `ssh_disconnect(session)` (`:1412`) is libssh's own disconnect, whose reason
+                // `ssh_disconnect(session)` (`:1624`) is libssh's own disconnect, whose reason
                 // text this port does not reproduce: only the code is matched.
                 let _ = handle
                     .disconnect(russh::Disconnect::ByApplication, "", "")
@@ -666,7 +667,7 @@ impl Outbound {
     }
 }
 
-/// The station half of the two `iconv_open` calls (`:919-937`). C names the descriptor by the
+/// The station half of the two `iconv_open` calls (`:1051-1069`). C names the descriptor by the
 /// session charset and the station's own spelling, with `//IGNORE` on the way out and
 /// `//TRANSLIT` on the way in unless the two names match; the port has one implementation of each
 /// direction, so only the two charsets it can actually convert are accepted.
@@ -713,14 +714,14 @@ impl Codec {
     }
 }
 
-/// `bbsnet_connect` (`:332-1438`). `1` is a relay that ended, `0` a connect the user cancelled or
+/// `bbsnet_connect` (`:454-1650`). `1` is a relay that ended, `0` a connect the user cancelled or
 /// the station refused, and `-1` an error: the three answers C leaves in `ret`.
 async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) -> i32 {
     if let Err(e) = session.online_update(Some(ACTION)).await {
         tracing::error!("user_online_update({ACTION}) error: {e}");
     }
 
-    // `remote_user`/`remote_pass` (`:383-384`): only an SSH station asks for them, and only while
+    // `remote_user`/`remote_pass` (`:505-506`): only an SSH station asks for them, and only while
     // this scope lives.
     let mut remote_user = String::new();
     let mut remote_pass = String::new();
@@ -872,13 +873,13 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
         }
     };
 
-    // C's second loop (`:601-678`): the socket becomes writable when the answer arrives, and a
+    // C's second loop (`:733-810`): the socket becomes writable when the answer arrives, and a
     // bad answer leaves it writable but unconnected, which is why a refused station is only
     // reported when the budget runs out.
     while !connected && !session.state.is_exiting() && !clock.tick(term).await {
         let ready = tokio::time::timeout(POLL, stream.writable()).await;
         match ready {
-            // `getsockopt(SO_ERROR)` (`:647-654`): what a non-blocking connect answered.
+            // `getsockopt(SO_ERROR)` (`:779-786`): what a non-blocking connect answered.
             Ok(Ok(())) => match stream.take_error() {
                 Ok(None) => connected = true,
                 Ok(Some(_)) => {}
@@ -906,7 +907,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
         return -1;
     }
 
-    // `getsockname` (`:696-704`): the port the kernel chose for the bound socket.
+    // `getsockname` (`:828-836`): the port the kernel chose for the bound socket.
     let bound = match stream.local_addr() {
         Ok(addr) => addr,
         Err(e) => {
@@ -935,7 +936,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
         Outbound::Tcp(stream)
     };
 
-    // C wipes the credential buffers at `cleanup` (`:1383-1384`); russh has its own copy of the
+    // C wipes the credential buffers at `cleanup` (`:1595-1596`); russh has its own copy of the
     // password by now, so nothing below reads these again.
     remote_user.clear();
     remote_pass.clear();
@@ -993,7 +994,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
     1
 }
 
-/// `ssh_connect` through `ssh_channel_request_shell` (`:713-918`), each stage inside the same
+/// `ssh_connect` through `ssh_channel_request_shell` (`:845-1050`), each stage inside the same
 /// budget as the TCP connect. The `Err` is the code `bbsnet_connect` answers with.
 async fn ssh_setup(
     term: &mut Terminal,
@@ -1089,14 +1090,17 @@ async fn ssh_setup(
             Stage::TimedOut => return Err(-1),
         };
 
+    // `:993-1004` asks for a pty the size of the visitor's own window, which `:520` read
+    // before the connect began; a client that never reported one keeps the 24×80 default.
+    let (client_rows, client_cols) = term.screen().client_size();
     if let Stage::Done(Err(e)) = stage(
         term,
         clock,
         channel.request_pty(
             false,
             PTY_TERM,
-            SCREEN_COLS as u32,
-            SCREEN_ROWS as u32,
+            client_cols as u32,
+            client_rows as u32,
             0,
             0,
             &[],
@@ -1120,8 +1124,124 @@ async fn ssh_setup(
     })
 }
 
-/// The `epoll`/`poll` round of `:971-1371`, reduced to the two reads it waits on. Everything
-/// that ends the round early ends it the way C's `break` does: as a normal disconnect.
+/// `bbsnet_naws_payload` (`:414-420`): width then height, both 16-bit big-endian.
+fn naws_payload(rows: usize, cols: usize) -> [u8; 4] {
+    let cols = cols as u16;
+    let rows = rows as u16;
+    [(cols >> 8) as u8, cols as u8, (rows >> 8) as u8, rows as u8]
+}
+
+/// `bbsnet_answer_naws` (`:423-430`): `WILL NAWS` together with the window size, in one write.
+fn naws_answer(rows: usize, cols: usize) -> [u8; 12] {
+    let p = naws_payload(rows, cols);
+    [
+        telnet::IAC,
+        telnet::WILL,
+        telnet::OPT_NAWS,
+        telnet::IAC,
+        telnet::SB,
+        telnet::OPT_NAWS,
+        p[0],
+        p[1],
+        p[2],
+        p[3],
+        telnet::IAC,
+        telnet::SE,
+    ]
+}
+
+/// `bbsnet_report_naws` (`:433-440`): the subnegotiation alone, once NAWS is in effect.
+fn naws_report(rows: usize, cols: usize) -> [u8; 9] {
+    let p = naws_payload(rows, cols);
+    [
+        telnet::IAC,
+        telnet::SB,
+        telnet::OPT_NAWS,
+        p[0],
+        p[1],
+        p[2],
+        p[3],
+        telnet::IAC,
+        telnet::SE,
+    ]
+}
+
+/// `enum _bbsnet_telnet_state_t` (`:73-81`), for the station's own command stream.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RemoteState {
+    #[default]
+    Data,
+    Iac,
+    Option,
+    Sb,
+    SbIac,
+}
+
+/// `bbsnet_remote_filter` (`:353-412`): drop the telnet command stream the station sends so the
+/// charset conversion only sees text, and note the server's `DO NAWS` (`:390-394`).
+///
+/// Unlike the client side's filter of `io_telnet_input_filter`, an escaped `0xff` is dropped like
+/// any other two-byte command, because here everything that is not text is noise.
+#[derive(Default)]
+struct RemoteFilter {
+    state: RemoteState,
+    option_cmd: u8,
+    /// `remote_naws_req` (`:513`): the server asked for the window size. C never clears it, so
+    /// neither does this.
+    naws_requested: bool,
+}
+
+impl RemoteFilter {
+    /// Filter `input` in place, returning the new length — C's `out_len`.
+    fn filter(&mut self, input: &mut [u8]) -> usize {
+        let mut out_len = 0;
+        for i in 0..input.len() {
+            let ch = input[i];
+            match self.state {
+                RemoteState::Data => {
+                    if ch == telnet::IAC {
+                        self.state = RemoteState::Iac;
+                    } else {
+                        input[out_len] = ch;
+                        out_len += 1;
+                    }
+                }
+                RemoteState::Iac => match ch {
+                    telnet::WILL | telnet::WONT | telnet::DO | telnet::DONT => {
+                        self.option_cmd = ch;
+                        self.state = RemoteState::Option;
+                    }
+                    telnet::SB => self.state = RemoteState::Sb,
+                    // Escaped 0xff or another two-byte command, neither is text.
+                    _ => self.state = RemoteState::Data,
+                },
+                RemoteState::Option => {
+                    if self.option_cmd == telnet::DO && ch == telnet::OPT_NAWS {
+                        self.naws_requested = true;
+                    }
+                    self.state = RemoteState::Data;
+                }
+                RemoteState::Sb => {
+                    if ch == telnet::IAC {
+                        self.state = RemoteState::SbIac;
+                    }
+                }
+                RemoteState::SbIac => {
+                    self.state = if ch == telnet::SE {
+                        RemoteState::Data
+                    } else {
+                        RemoteState::Sb
+                    };
+                }
+            }
+        }
+        out_len
+    }
+}
+
+/// The `epoll`/`poll` round of `:1103-1583`, reduced to the two reads it waits on plus a 100 ms
+/// tick standing in for `epoll_wait`'s timeout. Everything that ends the round early ends it the
+/// way C's `break` does: as a normal disconnect.
 async fn relay(
     term: &mut Terminal,
     session: &mut Session,
@@ -1132,10 +1252,56 @@ async fn relay(
         remote: remote_charset,
         gbk: None,
     };
+    // `:511-519`: the station's telnet state and the resize forwarding state.
+    let mut filter = RemoteFilter::default();
+    let ssh_station = matches!(outbound, Outbound::Ssh { .. });
+    let mut remote_naws = false;
+    let mut size_changed = false;
+    let mut resize_tm = Instant::now();
 
     loop {
         if session.state.is_exiting() {
             break;
+        }
+
+        // `:1135-1143`: what the local telnet filter made of the client's NAWS becomes the new
+        // client size, and every change refreshes the debounce timer.
+        if term.screen().take() {
+            size_changed = true;
+            resize_tm = Instant::now();
+        }
+        let (client_rows, client_cols) = term.screen().client_size();
+
+        if !ssh_station {
+            if filter.naws_requested && !remote_naws {
+                // `:1147-1154`: the answer to `DO NAWS` carries the size itself.
+                if outbound
+                    .write(&naws_answer(client_rows, client_cols))
+                    .await
+                    .is_ok()
+                {
+                    remote_naws = true;
+                    size_changed = false;
+                }
+            } else if remote_naws && size_changed && resize_tm.elapsed() >= RESIZE_DEBOUNCE {
+                if outbound
+                    .write(&naws_report(client_rows, client_cols))
+                    .await
+                    .is_ok()
+                {
+                    size_changed = false;
+                }
+            }
+        } else if size_changed
+            && resize_tm.elapsed() >= RESIZE_DEBOUNCE
+            && let Outbound::Ssh { write, .. } = outbound
+            && write
+                .window_change(client_cols as u32, client_rows as u32, 0, 0)
+                .await
+                .is_ok()
+        {
+            // `:1164-1176`: a window-change request for the station's pty.
+            size_changed = false;
         }
 
         let local = term.read_raw(POLL);
@@ -1163,7 +1329,14 @@ async fn relay(
             },
             bytes = remote => match bytes {
                 Ok(bytes) if !bytes.is_empty() => {
-                    term.print_bytes(&codec.to_local(&bytes));
+                    let mut text = bytes;
+                    if !ssh_station {
+                        // `:1478-1484`: the station's telnet commands stay out of the charset
+                        // conversion.
+                        let kept = filter.filter(&mut text);
+                        text.truncate(kept);
+                    }
+                    term.print_bytes(&codec.to_local(&text));
                     if term.flush().await.is_err() {
                         break;
                     }
@@ -1171,6 +1344,9 @@ async fn relay(
                 // `read(sock)` answering `0`, or `SSH_EOF`: the station hung up.
                 _ => break,
             },
+            // C's `epoll_wait(epollfd, events, MAX_EVENTS, 100)` (`:1385`): the round has a
+            // deadline even with no traffic, which is what lets the resize debounce elapse.
+            _ = tokio::time::sleep(POLL) => {}
         }
     }
 }
@@ -1178,7 +1354,7 @@ async fn relay(
 /// `Ctrl('C')`, the other key C cancels the menu with.
 const CTRL_C: u32 = key::ctrl(b'C');
 
-/// `strtol(p, &endptr, 10)` (`:174`): the sign and the run of digits are the value, and the
+/// `strtol(p, &endptr, 10)` (`:193`): the sign and the run of digits are the value, and the
 /// answer says whether anything else was left behind. glibc saturates a token too big for a
 /// `long`, which the range check then rejects.
 fn strtol_decimal(token: &[u8]) -> (i64, bool) {
@@ -1204,7 +1380,7 @@ fn strtol_decimal(token: &[u8]) -> (i64, bool) {
     (value, used == digits.len())
 }
 
-/// `bbs_net` (`:1488-1585`): the station grid, and the keys that move through it.
+/// `bbs_net` (`:1700-1806`): the station grid, and the keys that move through it.
 pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
     let stations = match load_conf(&session.root) {
         Ok(stations) => stations,
@@ -1252,6 +1428,15 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
                     break;
                 }
                 continue;
+            }
+            // `:1738-1746`: a window change repaints the fixed 80-column frame at the new grid.
+            KEY_RESIZE => {
+                if screen::screen_wait_min_size(term).await < 0 {
+                    break;
+                }
+                refresh(term).await;
+                nav.draw(term, session).await;
+                selchange(term, &chosen(nav.cursor())).await;
             }
             KEY_ESC | CTRL_C => break,
             CR => {
@@ -1306,8 +1491,8 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
 }
 
 /// `exec_mbem`'s entry table (`menu_proc.c:53-121`), matched statically where C asks `dlsym`: the
-/// parameter is the menu item's name, `N@mod:lib/libbbs.so#bbs_net` for the shuttle (`:129`) and
-/// `C@mod:game/so/libgame.so#chicken_main` for the chicken (`:238`), and only the part after the
+/// parameter is the menu item's name, `N@mod:lib/libbbs.so#bbs_net` for the shuttle (`:148`) and
+/// `C@mod:game/so/libgame.so#chicken_main` for the chicken (`:257`), and only the part after the
 /// first `#` is looked at.
 pub async fn exec_mbem(term: &mut Terminal, session: &mut Session, param: &str) {
     let Some((_, rest)) = param.split_once("@mod:") else {

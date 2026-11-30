@@ -5,17 +5,169 @@ pub mod key;
 
 use encoding_rs::{Decoder, DecoderResult, GBK};
 use std::io;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{Notify, mpsc};
 
-use crate::paths::LINE_BUFFER_LEN;
+use crate::paths::{LINE_BUFFER_LEN, SCREEN_COLS, SCREEN_ROWS};
 use crate::text;
 
 pub use key::{Decoded, KEY_NULL, KEY_RETRY, KEY_TIMEOUT};
+
+/// `KEY_RESIZE` (`io.h:28`): the client changed its window size. Readers that lay out a grid
+/// answer it by redrawing at the size [`ScreenSize::take`] has already applied.
+pub const KEY_RESIZE: u32 = 0xfffd;
+
+/// `SCREEN_ROWS_MIN`/`SCREEN_COLS_MAX` (`io.h:105-108`): the effective grid is clamped to this
+/// range; a client below the minimum gets [`ScreenSize::too_small`] and `screen_wait_min_size`.
+pub const SCREEN_ROWS_MIN: usize = 24;
+pub const SCREEN_COLS_MIN: usize = 80;
+pub const SCREEN_ROWS_MAX: usize = 200;
+pub const SCREEN_COLS_MAX: usize = 240;
+
+/// The screen geometry `src/io.c:65-150` keeps in process globals, shared by the transport
+/// (which learns the size from the client) and the session task (which draws for it).
+///
+/// A window change can be dispatched while a reader still holds page positions computed for the
+/// old grid, so [`ScreenSize::set`] only records it; [`ScreenSize::take`] applies it, and the
+/// key reader calls `take` right before it reports [`KEY_RESIZE`], so the grid never changes
+/// behind a reader's back.
+#[derive(Clone)]
+pub struct ScreenSize {
+    inner: Arc<ScreenSizeInner>,
+}
+
+struct ScreenSizeInner {
+    /// `screen_client_rows`/`_cols`: what the client last reported, unclamped, for the relay.
+    client_rows: AtomicI32,
+    client_cols: AtomicI32,
+    effective: Mutex<Effective>,
+}
+
+struct Effective {
+    /// `screen_rows`/`screen_cols`, the clamped size everything is drawn for.
+    rows: usize,
+    cols: usize,
+    /// `screen_size_too_small`: the *client's* size is under the minimum.
+    too_small: bool,
+    /// `screen_pending_*`: the last differing size reported, applied by `take`.
+    pending: (usize, usize, bool),
+    /// `screen_resize_pending`.
+    resize_pending: bool,
+}
+
+impl Default for ScreenSize {
+    fn default() -> Self {
+        ScreenSize::new()
+    }
+}
+
+impl ScreenSize {
+    /// The 24×80 an unnamed client starts at, as `io.c:65-71` did.
+    pub fn new() -> ScreenSize {
+        ScreenSize {
+            inner: Arc::new(ScreenSizeInner {
+                client_rows: AtomicI32::new(SCREEN_ROWS as i32),
+                client_cols: AtomicI32::new(SCREEN_COLS as i32),
+                effective: Mutex::new(Effective {
+                    rows: SCREEN_ROWS,
+                    cols: SCREEN_COLS,
+                    too_small: false,
+                    pending: (SCREEN_ROWS, SCREEN_COLS, false),
+                    resize_pending: false,
+                }),
+            }),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Effective> {
+        self.inner
+            .effective
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// `io_screen_set_size` (`io.c:86-122`). Returns whether the effective grid or the
+    /// too-small flag will change — C's `changed`.
+    ///
+    /// A zero dimension is a size the client has not reported yet and is ignored. A report that
+    /// lands back on the size in effect clears a pending one instead of queueing a no-op.
+    pub fn set(&self, rows: u32, cols: u32) -> bool {
+        if rows == 0 || cols == 0 {
+            return false;
+        }
+        let rows_i32 = rows.min(i32::MAX as u32) as i32;
+        let cols_i32 = cols.min(i32::MAX as u32) as i32;
+        self.inner.client_rows.store(rows_i32, Ordering::Relaxed);
+        self.inner.client_cols.store(cols_i32, Ordering::Relaxed);
+
+        let rows = rows as usize;
+        let cols = cols as usize;
+        let too_small = rows < SCREEN_ROWS_MIN || cols < SCREEN_COLS_MIN;
+        let new_rows = rows.clamp(SCREEN_ROWS_MIN, SCREEN_ROWS_MAX);
+        let new_cols = cols.clamp(SCREEN_COLS_MIN, SCREEN_COLS_MAX);
+
+        let mut state = self.lock();
+        if new_rows != state.rows || new_cols != state.cols || too_small != state.too_small {
+            state.pending = (new_rows, new_cols, too_small);
+            state.resize_pending = true;
+            true
+        } else {
+            state.resize_pending = false;
+            false
+        }
+    }
+
+    /// `io_screen_take_resize` (`io.c:124-146`): apply the pending size, if it differs from the
+    /// one in effect, and say whether anything changed.
+    pub fn take(&self) -> bool {
+        let mut state = self.lock();
+        if !state.resize_pending {
+            return false;
+        }
+        state.resize_pending = false;
+
+        let (rows, cols, too_small) = state.pending;
+        if rows != state.rows || cols != state.cols || too_small != state.too_small {
+            state.rows = rows;
+            state.cols = cols;
+            state.too_small = too_small;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The `resize_seen` re-arm of `igetch_reset` (`io.c:1486-1492`): a resize taken while the
+    /// flush discarded input must still reach the next reader.
+    pub fn rearm(&self) {
+        self.lock().resize_pending = true;
+    }
+
+    pub fn rows(&self) -> usize {
+        self.lock().rows
+    }
+
+    pub fn cols(&self) -> usize {
+        self.lock().cols
+    }
+
+    /// `io_screen_too_small`.
+    pub fn too_small(&self) -> bool {
+        self.lock().too_small
+    }
+
+    /// `io_screen_get_client_size`: the unclamped size, which the shuttle relays.
+    pub fn client_size(&self) -> (usize, usize) {
+        (
+            self.inner.client_rows.load(Ordering::Relaxed).max(0) as usize,
+            self.inner.client_cols.load(Ordering::Relaxed).max(0) as usize,
+        )
+    }
+}
 
 /// `KEY_SEQ_WAIT_MS` (`io.c:433`): how long a sequence that ended a read without its tail is
 /// kept for the bytes behind it. C starts the clock when the incomplete bytes are stashed and
@@ -120,6 +272,139 @@ async fn write_bytes(io: &mut ByteIo, buf: &[u8]) -> io::Result<()> {
     }
 }
 
+/// `telnet_*` of `io.c:41-55`.
+pub(crate) mod telnet {
+    pub const IAC: u8 = 255;
+    pub const DONT: u8 = 254;
+    pub const DO: u8 = 253;
+    pub const WONT: u8 = 252;
+    pub const WILL: u8 = 251;
+    pub const SB: u8 = 250;
+    pub const SE: u8 = 240;
+    pub const OPT_NAWS: u8 = 31;
+
+    pub const SB_DATA_MAX: usize = 32;
+}
+
+/// `enum _telnet_state_t` (`io.c:57-65`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TelnetState {
+    Data,
+    Iac,
+    Option,
+    SbOption,
+    SbData,
+    SbIac,
+}
+
+/// `io_telnet_input_filter` (`io.c:159-245`): pull the telnet command stream out of what the
+/// client sent and turn an SB NAWS subnegotiation into a [`ScreenSize::set`] call.
+///
+/// Only the telnet socket is filtered — C ran this on the child's stdin, while the SSH child's
+/// channel bytes went straight to `io_buf_conv`. The state is per session, which is what the
+/// file-scope statics were in a forked child.
+#[derive(Default)]
+struct TelnetFilter {
+    state: Option<TelnetState>,
+    option_cmd: u8,
+    sb_option: u8,
+    sb_data: [u8; telnet::SB_DATA_MAX],
+    sb_len: usize,
+}
+
+impl TelnetFilter {
+    fn state(&mut self) -> TelnetState {
+        *self.state.get_or_insert(TelnetState::Data)
+    }
+
+    /// Filter `input` in place, returning the new length.
+    fn filter(&mut self, input: &mut [u8], size: &ScreenSize) -> usize {
+        let mut out_len = 0;
+        for i in 0..input.len() {
+            let ch = input[i];
+            match self.state() {
+                TelnetState::Data => {
+                    if ch == telnet::IAC {
+                        self.state = Some(TelnetState::Iac);
+                    } else {
+                        input[out_len] = ch;
+                        out_len += 1;
+                    }
+                }
+                TelnetState::Iac => match ch {
+                    // Escaped 0xff is a literal data byte.
+                    telnet::IAC => {
+                        input[out_len] = ch;
+                        out_len += 1;
+                        self.state = Some(TelnetState::Data);
+                    }
+                    telnet::WILL | telnet::WONT | telnet::DO | telnet::DONT => {
+                        self.option_cmd = ch;
+                        self.state = Some(TelnetState::Option);
+                    }
+                    telnet::SB => {
+                        self.sb_len = 0;
+                        self.state = Some(TelnetState::SbOption);
+                    }
+                    // Any other two-byte command.
+                    _ => self.state = Some(TelnetState::Data),
+                },
+                TelnetState::Option => {
+                    if ch == telnet::OPT_NAWS
+                        && (self.option_cmd == telnet::WILL || self.option_cmd == telnet::WONT)
+                    {
+                        tracing::debug!(
+                            "Telnet client {} NAWS",
+                            if self.option_cmd == telnet::WILL {
+                                "accepted"
+                            } else {
+                                "refused"
+                            }
+                        );
+                    }
+                    self.state = Some(TelnetState::Data);
+                }
+                TelnetState::SbOption => {
+                    self.sb_option = ch;
+                    self.sb_len = 0;
+                    self.state = Some(TelnetState::SbData);
+                }
+                TelnetState::SbData => {
+                    if ch == telnet::IAC {
+                        self.state = Some(TelnetState::SbIac);
+                    } else if self.sb_len < telnet::SB_DATA_MAX {
+                        self.sb_data[self.sb_len] = ch;
+                        self.sb_len += 1;
+                    }
+                }
+                TelnetState::SbIac => {
+                    if ch == telnet::SE {
+                        if self.sb_option == telnet::OPT_NAWS && self.sb_len >= 4 {
+                            // Width first, both 16-bit big-endian (RFC 1073).
+                            size.set(
+                                u16::from_be_bytes([self.sb_data[2], self.sb_data[3]]) as u32,
+                                u16::from_be_bytes([self.sb_data[0], self.sb_data[1]]) as u32,
+                            );
+                        }
+                        self.state = Some(TelnetState::Data);
+                    } else if ch == telnet::IAC {
+                        // Escaped 0xff inside the subnegotiation.
+                        if self.sb_len < telnet::SB_DATA_MAX {
+                            self.sb_data[self.sb_len] = ch;
+                            self.sb_len += 1;
+                        }
+                        self.state = Some(TelnetState::SbData);
+                    } else {
+                        // Malformed payload, skip until IAC SE.
+                        self.state = Some(TelnetState::SbData);
+                    }
+                }
+            }
+        }
+        out_len
+    }
+}
+
 impl Pipe {
     /// The far end's bytes, waiting for them if there are none. `Ok(0)` is end of stream,
     /// which is also what the SSH transport reports when the client's channel closes.
@@ -183,6 +468,10 @@ impl ExitWatch {
 /// One client session's terminal.
 pub struct Terminal {
     io: ByteIo,
+    /// The geometry the client reported, shared with the transport that learns it.
+    size: ScreenSize,
+    /// `io_telnet_input_filter`'s state: present only when the transport is a telnet socket.
+    telnet: Option<TelnetFilter>,
     /// The daemon's shutdown flag, so a wait ends with it rather than with its own deadline.
     exit: ExitWatch,
     charset: Charset,
@@ -205,8 +494,17 @@ pub struct Terminal {
 
 impl Terminal {
     pub fn new(io: ByteIo) -> Terminal {
+        Terminal::with_size(io, ScreenSize::new())
+    }
+
+    /// A terminal that shares its geometry with the transport that reports it — the telnet
+    /// accept loop and the SSH connection.
+    pub fn with_size(io: ByteIo, size: ScreenSize) -> Terminal {
+        let telnet = matches!(io, ByteIo::Tcp(_)).then(TelnetFilter::default);
         Terminal {
             io,
+            size,
+            telnet,
             exit: ExitWatch::default(),
             charset: Charset::Utf8,
             fixed_width: true,
@@ -218,6 +516,31 @@ impl Terminal {
             output: Vec::new(),
             closed: false,
         }
+    }
+
+    /// The size handle the transport reports into.
+    pub fn screen(&self) -> ScreenSize {
+        self.size.clone()
+    }
+
+    /// `screen_rows`.
+    pub fn rows(&self) -> usize {
+        self.size.rows()
+    }
+
+    /// `screen_cols`.
+    pub fn cols(&self) -> usize {
+        self.size.cols()
+    }
+
+    /// `screen_list_rows`: the rows below the three header lines and above the bottom bar.
+    pub fn list_rows(&self) -> usize {
+        self.rows().saturating_sub(4)
+    }
+
+    /// `io_screen_too_small`.
+    pub fn too_small(&self) -> bool {
+        self.size.too_small()
     }
 
     pub fn charset(&self) -> Charset {
@@ -247,6 +570,11 @@ impl Terminal {
 
     pub fn is_closed(&self) -> bool {
         self.closed
+    }
+
+    /// `SYS_server_exit`, which the drawing loops poll beside the key reads.
+    pub fn is_exiting(&self) -> bool {
+        self.exit.is_exiting()
     }
 
     /// Display width in terminal cells, using this session's width mode.
@@ -353,12 +681,19 @@ impl Terminal {
             self.pending.clear();
         }
 
+        // `igetch` (`io.c:748`) applies a size the transport recorded since the last key and
+        // reports it before reading anything: the grid behind the caller is already the new
+        // one, so it redraws instead of decoding bytes for a screen that no longer exists.
+        if self.size.take() {
+            return KEY_RESIZE;
+        }
+
         if !self.pending.is_empty() {
             // `igetch` seeds the kept bytes, then waits `timeout` for the rest of them; a
             // timeout leaves the stash to expire rather than refreshing it.
             match self.refill(timeout).await {
                 Refill::Data => {}
-                Refill::Timeout => return KEY_TIMEOUT,
+                Refill::Timeout => return self.timeout_or_resize(),
                 Refill::Closed => {
                     // C re-stashes the sequence and answers `KEY_TIMEOUT` again, which would
                     // outlive a connection that is already gone; the disconnect wins here.
@@ -371,19 +706,24 @@ impl Terminal {
         } else if self.input.is_empty() {
             match self.refill(timeout).await {
                 Refill::Data => {}
-                Refill::Timeout => return KEY_TIMEOUT,
+                Refill::Timeout => return self.timeout_or_resize(),
                 Refill::Closed => {
                     self.closed = true;
                     return KEY_NULL;
                 }
             }
             if self.input.is_empty() {
-                // A partial multi-byte sequence decoded to nothing: `igetch` returns 0.
-                return KEY_RETRY;
+                // A partial multi-byte sequence decoded to nothing: `igetch` returns 0. A size
+                // taken during that read still comes first, as the post-read take of `io.c`.
+                return if self.size.take() {
+                    KEY_RESIZE
+                } else {
+                    KEY_RETRY
+                };
             }
         }
 
-        match key::decode(&self.input) {
+        let out = match key::decode(&self.input) {
             Decoded::Key(code, n) => {
                 self.input.drain(..n.min(self.input.len()));
                 self.pending.clear();
@@ -402,10 +742,30 @@ impl Terminal {
                 self.pending.clear();
                 KEY_RETRY
             }
+        };
+
+        // `io.c:1440-1444`: a window change processed during the read reaches a reader that got
+        // no key, so it still learns about it before drawing again.
+        if (out == KEY_TIMEOUT || out == KEY_RETRY) && self.size.take() {
+            return KEY_RESIZE;
+        }
+        out
+    }
+
+    /// The `(out == 0 || out == KEY_TIMEOUT) && io_screen_take_resize()` rule of `igetch`.
+    fn timeout_or_resize(&mut self) -> u32 {
+        if self.size.take() {
+            KEY_RESIZE
+        } else {
+            KEY_TIMEOUT
         }
     }
 
     /// `igetch_t`: wait up to `seconds`, retrying through timeouts.
+    ///
+    /// The polls are `POLL_MS` long like C's (`io.c:1219`), so a resize the transport records
+    /// mid-wait is taken by the next poll's timeout instead of waiting for a key that may take
+    /// the whole idle limit to arrive.
     pub async fn read_key_wait(&mut self, seconds: u64) -> u32 {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
         loop {
@@ -413,7 +773,7 @@ impl Terminal {
             if remaining.is_zero() {
                 return KEY_TIMEOUT;
             }
-            let ch = self.read_key(remaining).await;
+            let ch = self.read_key(remaining.min(POLL_MS)).await;
             if ch != KEY_TIMEOUT || self.exit.is_exiting() {
                 // `io.c:1220`: `press_any_key` answers the moment the flag is up, which is how a
                 // session parked here for its full idle limit still ends inside the drain.
@@ -448,6 +808,7 @@ impl Terminal {
                     return RawRead::Closed;
                 }
                 Ok(Ok(n)) => {
+                    let n = self.filter_telnet(&mut buf, n);
                     self.push_input(&buf[..n]);
                     return RawRead::Bytes(self.input.split_off(kept));
                 }
@@ -463,15 +824,23 @@ impl Terminal {
 
     /// `igetch_reset`: drop whatever the client already sent, including a key sequence an
     /// earlier read left half-received (`io.c:1225-1238` clears before and after the drain).
+    ///
+    /// A resize consumed by the drain was applied without its reader ever seeing it, so the
+    /// pending flag is raised again, as `io.c:1486-1492` does.
     pub async fn reset_input(&mut self) {
         self.pending.clear();
+        let mut resize_seen = false;
         loop {
             match self.read_key(POLL_MS).await {
                 KEY_NULL | KEY_TIMEOUT => break,
+                KEY_RESIZE => resize_seen = true,
                 _ => continue,
             }
         }
         self.pending.clear();
+        if resize_seen {
+            self.size.rearm();
+        }
     }
 
     async fn refill(&mut self, timeout: Duration) -> Refill {
@@ -495,6 +864,7 @@ impl Terminal {
             match done {
                 Ok(Ok(0)) => return Refill::Closed,
                 Ok(Ok(n)) => {
+                    let n = self.filter_telnet(&mut buf, n);
                     self.push_input(&buf[..n]);
                     return Refill::Data;
                 }
@@ -502,6 +872,16 @@ impl Terminal {
                 Ok(Err(_)) => return Refill::Closed,
                 Err(_) => return Refill::Timeout,
             }
+        }
+    }
+
+    /// The telnet command filter over freshly read bytes, before any charset conversion —
+    /// the order of `io.c:866-874`. An SSH channel carries no telnet stream, so its pipe
+    /// bytes pass through as they did in C.
+    fn filter_telnet(&mut self, buf: &mut [u8], n: usize) -> usize {
+        match &mut self.telnet {
+            Some(filter) => filter.filter(&mut buf[..n], &self.size),
+            None => n,
         }
     }
 

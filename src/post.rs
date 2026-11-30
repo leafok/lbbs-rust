@@ -321,7 +321,7 @@ pub async fn article_post(
     }
 
     let fixed = term.fixed_width();
-    let mut data = editor::EditorData::load(b"", fixed);
+    let mut data = editor::EditorData::load(b"", fixed, term.cols());
     // `p_article_new->title`, which the header shows and the `INSERT` stores, and
     // `title_input`, the bytes the prompt holds between the two.
     let mut title: Vec<u8> = Vec::new();
@@ -578,7 +578,7 @@ pub async fn article_modify(
     // The stored body carries the colours the last render added; the editor starts from the
     // text underneath them.
     text::str_filter(&mut content, false);
-    let mut data = editor::EditorData::load(&content, fixed);
+    let mut data = editor::EditorData::load(&content, fixed, term.cols());
     let mut reply_note = row.reply_note.unwrap_or(0) != 0;
     let mut ch: u32 = KEY_E;
 
@@ -743,7 +743,7 @@ pub async fn article_reply(
     );
     text::str_filter(&mut quoted, false);
 
-    let mut data = editor::EditorData::load(b"", fixed);
+    let mut data = editor::EditorData::load(b"", fixed, term.cols());
     let mut sign_id = 0i32;
     // A reply starts with notification off, unlike a new post (`:764` versus `:51`).
     let mut reply_note = false;
@@ -885,7 +885,7 @@ pub async fn article_reply(
             content.push(b'\n');
         }
 
-        data = editor::EditorData::load(&content, fixed);
+        data = editor::EditorData::load(&content, fixed, term.cols());
 
         ch = KEY_E;
         while !session.state.is_exiting() && upper(ch) == KEY_E {

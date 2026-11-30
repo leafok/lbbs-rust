@@ -284,3 +284,30 @@ async fn the_help_page_leaves_the_list_redrawn_behind_it() {
     assert_eq!(count(&screen, "[主题收藏]"), 2);
     assert_eq!(count(&screen, &row_marker(101)), 2);
 }
+
+/// `article_favor_display.c:276` and `:421-441`: the first key read applies the transport's
+/// new size, answers `KEY_RESIZE`, and the redraw arm rebuilds the page around the selected
+/// row — a 30-row window lists 26 stars a page instead of 20.
+#[tokio::test]
+async fn a_window_change_rebuilds_the_favor_page_at_the_new_grid() {
+    let articles: Vec<Article> = (100..126).map(|aid| post(aid, 1, "t")).collect();
+    let aids: Vec<i32> = (100..126).collect();
+    let mut session = starred(&aids, &articles);
+
+    let (mut term, mut client) = pair();
+    term.screen().set(30, 100);
+    client.push(b"\x1b");
+
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        article_favor_display(&mut term, &mut session),
+    )
+    .await
+    .expect("the page ends on its key");
+    let _ = term.flush().await;
+    let screen = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    assert_eq!(term.rows(), 30);
+    // At 20 rows the first page ends at 119; the redraw at 26 rows brings 125 into view.
+    assert!(screen.contains(&row_marker(125)), "{screen}");
+}

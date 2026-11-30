@@ -4,7 +4,7 @@
 //! `[quote]`, `[url ...]...[/url]`, `[image ...]`, `[bwf]` and friends. Rendering turns that
 //! into the ANSI byte stream a terminal page-turner shows, and it is also the line wrapper:
 //! the renderer emits hard breaks so that no display line exceeds `width` cells, which is what
-//! lets `cache::generate` record a line-offset index over the result.
+//! lets the cache writer record a line-offset index over the result.
 //!
 //! Two C file statics (`lml_tag_disabled`, `lml_tag_quote_level`) are per-render state here;
 //! they are reset at every entry in the original, and keeping them local is what makes the
@@ -21,7 +21,7 @@ pub const TAG_PARAM_BUF_LEN: usize = 256;
 pub const TAG_OUTPUT_BUF_LEN: usize = 1024;
 /// `LML_TAG_QUOTE_MAX_LEVEL` — deeper nesting stops incrementing the colour index.
 pub const TAG_QUOTE_MAX_LEVEL: i64 = 10;
-/// `ARTICLE_CONTENT_MAX_LEN` (`article_cache.h:18`), the body buffer `cache::generate` renders into.
+/// `ARTICLE_CONTENT_MAX_LEN` (`article_cache.h:18`), the body buffer the cache writer renders into.
 pub const ARTICLE_CONTENT_MAX_LEN: usize = 1024 * 1024 * 4;
 
 const QUOTE_COLORS: [&[u8]; 3] = [b"\x1b[33m", b"\x1b[32m", b"\x1b[35m"];

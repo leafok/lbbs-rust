@@ -6,6 +6,9 @@ use crate::db::{OnlineRow, UserRow};
 use crate::roster::{OnlineList, Roster};
 use crate::term::{ByteIo, Pipe};
 
+/// BBS_user_limit_per_page, the height of the default 24-row window's list.
+const USER_LIMIT_PER_PAGE: usize = 20;
+
 /// `1970-01-01 00:00:00 UTC`, the origin every duration here is measured from.
 const EPOCH: i64 = 0;
 const HOUR: i64 = 3600;
@@ -194,7 +197,7 @@ fn the_columns_pad_to_their_width_whatever_the_name() {
 #[test]
 fn a_registered_row_is_the_pool_number_and_two_names_and_an_age() {
     let users = roster(2);
-    let first = users.page(0).expect("page 0")[0].clone();
+    let first = users.page(0, USER_LIMIT_PER_PAGE as i32).expect("page 0")[0].clone();
     // Ten minutes since the visit, a twelve-cell username column and a twenty-cell
     // nickname column.
     assert_eq!(
@@ -202,7 +205,7 @@ fn a_registered_row_is_the_pool_number_and_two_names_and_an_age() {
         "       1  user01       nick1                10'00\""
     );
     // The number is the pool slot, which is not the uid.
-    let second = users.page(0).expect("page 0")[1].clone();
+    let second = users.page(0, USER_LIMIT_PER_PAGE as i32).expect("page 0")[1].clone();
     assert_eq!(
         registered_line(&second, true, 10 * 60),
         "       2  user02       nick2                10'00\""
@@ -314,6 +317,34 @@ async fn down_at_the_last_row_of_the_page_turns_it() {
         drawings(&screen),
         1,
         "the page turn draws no titles: {screen}"
+    );
+}
+
+/// `user_list_display.c:329` and `:476-495`: the first key read applies the transport's new
+/// size, answers `KEY_RESIZE`, and the redraw arm rebuilds the page around the selected row —
+/// a 30-row window lists 26 users a page instead of 20.
+#[tokio::test]
+async fn a_window_change_rebuilds_the_registered_page_at_the_new_grid() {
+    let mut session = session_with(roster(30), OnlineList::default());
+    let (mut term, mut client) = pair();
+    term.screen().set(30, 100);
+    client.push(b"\x1b");
+
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        user_list_display(&mut term, &mut session, false),
+    )
+    .await
+    .expect("the screen ends on its key");
+    let screen = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    assert_eq!(term.rows(), 30);
+    // At 20 rows page 1 ends at user20; the redraw at 26 rows brings user26 into view.
+    assert!(screen.contains("user26"), "{screen}");
+    assert!(!screen.contains("user27"), "{screen}");
+    assert!(
+        screen.contains("[第\x1b[36m1\x1b[33m/\x1b[36m2\x1b[33m页]"),
+        "{screen}"
     );
 }
 
@@ -512,10 +543,16 @@ async fn a_real_site_fills_both_roster_pages() {
         );
         let (total_page, listed) = if online_user {
             let list = state.online();
-            (list.page_count(), list.users.len())
+            (
+                list.page_count(USER_LIMIT_PER_PAGE as i32),
+                list.users.len(),
+            )
         } else {
             let roster = state.roster();
-            (roster.page_count(), roster.count() as usize)
+            (
+                roster.page_count(USER_LIMIT_PER_PAGE as i32),
+                roster.count() as usize,
+            )
         };
         let page = total_page.max(1);
 

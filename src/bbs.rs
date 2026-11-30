@@ -33,6 +33,7 @@ use crate::paths::{
 use crate::screen;
 use crate::session::{self, Session};
 use crate::term::Charset;
+use crate::term::KEY_RESIZE;
 use crate::term::Terminal;
 use crate::term::key::{CR, KEY_NULL, KEY_TIMEOUT};
 use crate::user_info_update;
@@ -272,6 +273,17 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
                 tracing::debug!("User input timeout");
                 break;
             }
+            continue;
+        }
+
+        // `bbs_main.c:208-222`: a window change repaints the whole center page at the grid the
+        // key reader has already applied, and restarts the panel clock with it.
+        if key == KEY_RESIZE {
+            if screen::screen_wait_min_size(term).await < 0 {
+                break;
+            }
+            last_action = session::now();
+            redraw(term, session, &mut nav, board.as_mut()).await;
             continue;
         }
 
@@ -547,6 +559,20 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
             _ => {}
         }
 
+        // `menu_proc.c:350-360`: a resize repaints the top-ten page at the new grid; the center's
+        // active board is not part of it.
+        if key == KEY_RESIZE {
+            if screen::screen_wait_min_size(term).await < 0 {
+                break;
+            }
+            screen::clearscr(term);
+            screen::show_top(term, "", &session.config.bbs_name, "");
+            screen::show_bottom(term, "", &session.username, session.login_tm);
+            nav.draw(term, session).await;
+            let _ = term.flush().await;
+            continue;
+        }
+
         match nav.control(term, session, key).await {
             MenuFlow::ExitBbs | MenuFlow::ExitMenu => break,
             // `menu_proc.c:326-331`: the nested loop repaints itself — header excluded, which
@@ -586,6 +612,13 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     // C sends this on both transports; an SSH client has no use for the option, and reads it as
     // the six bytes C's client would have read.
     screen::set_input_echo(term, false).await;
+
+    // `bbs_main.c:370-380`: apply the size the transport learned before the session loop, then
+    // park on the "window too small" page until the client reports a usable one.
+    let _ = term.screen().take();
+    if screen::screen_wait_min_size(term).await < 0 {
+        return;
+    }
 
     if !bbs_charset_select(term).await {
         return;

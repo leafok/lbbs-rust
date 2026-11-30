@@ -489,3 +489,40 @@ async fn the_ssh_greeting_is_the_bottom_row_prompt() {
         "the greeting must come from the prompt that clears the row: {wire:?}"
     );
 }
+
+/// `bbs_main.c:208-222`: the key reader applies a size the transport recorded and answers
+/// `KEY_RESIZE`, and the center repaints header, panel, footer and menu at the new grid —
+/// the footer of the second frame is on its new bottom row.
+#[tokio::test]
+async fn a_window_change_repaints_the_center_page_at_the_new_grid() {
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let mut session = crate::session::offline_session();
+    // What the transport does when the client reports its window; the first key read then
+    // takes it and reports the resize before any byte is decoded.
+    term.screen().set(30, 100);
+
+    let keyed = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // Any key leaves the center: the offline session's menu set is empty, which
+        // `menu_control` answers with EXITBBS.
+        client.push(b"x");
+        client
+    });
+
+    let visited =
+        tokio::time::timeout(Duration::from_secs(3), bbs_center(&mut term, &mut session)).await;
+    assert!(visited.is_ok(), "the center must close on the key");
+
+    let mut client = keyed.await.unwrap();
+    let painted = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert_eq!((term.screen().rows(), term.screen().cols()), (30, 100));
+    assert!(
+        painted.matches("\x1b[2J").count() >= 2,
+        "the resize arm has to repaint the page: {painted:?}"
+    );
+    assert!(
+        painted.contains("\x1b[30;0H\x1b[K\x1b[1;44;33m时间["),
+        "the footer of the repaint belongs on row 30: {painted:?}"
+    );
+}

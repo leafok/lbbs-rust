@@ -21,7 +21,7 @@ use crate::board::{Article, trunc_bytes};
 use crate::db::{OnlineRow, UserRow};
 use crate::paths::{
     CURRENT_ACTION_MAX_LEN, IP_ADDR_LEN, MAX_USER_COUNT, MAX_USER_ONLINE_COUNT, NICKNAME_MAX_LEN,
-    SESSION_ID_LEN, USER_LIMIT_PER_PAGE, USERNAME_MAX_LEN,
+    SESSION_ID_LEN, USERNAME_MAX_LEN,
 };
 
 /// `USER_ACTION_MAP` (`user_list.c:86`): the code a session writes into
@@ -193,15 +193,20 @@ impl Roster {
             .collect()
     }
 
-    /// `BBS_user_limit_per_page` pages of the roster. `None` is `page_id` out of range, the
-    /// C `-3`; the count it reports anyway is [`Roster::page_count`].
-    pub fn page(&self, page_id: i32) -> Option<&[UserInfo]> {
-        page_window(&self.users, page_id)
+    /// `page_size` rows of the roster, which is `query_user_list` (`:1034`) reading a window
+    /// of the window's own height. `None` is `page_id` out of range, the C `-3`; the count it
+    /// reports anyway is [`Roster::page_count`].
+    pub fn page(&self, page_id: i32, page_size: i32) -> Option<&[UserInfo]> {
+        page_window(&self.users, page_id, page_size)
     }
 
-    /// `*p_page_count` of `query_user_list` (`:1061`).
-    pub fn page_count(&self) -> i32 {
-        (self.users.len() as i32 + USER_LIMIT_PER_PAGE - 1) / USER_LIMIT_PER_PAGE
+    /// `*p_page_count` of `query_user_list` (`:1053`), left at the 0 of the parameter refusal
+    /// when the C `page_size <= 0` test fails.
+    pub fn page_count(&self, page_size: i32) -> i32 {
+        if page_size <= 0 {
+            return 0;
+        }
+        (self.users.len() as i32 + page_size - 1) / page_size
     }
 }
 
@@ -221,10 +226,16 @@ fn cmp_username(prefix: &str, name: &str) -> Ordering {
 }
 
 /// `query_user_list` / `query_user_online_list` paging:
-/// `MIN(BBS_user_limit_per_page, count - page_id * BBS_user_limit_per_page)` entries, or none
-/// at all when the page id is outside `[0, page_count)`.
-fn page_window<T>(items: &[T], page_id: i32) -> Option<&[T]> {
-    let per_page = USER_LIMIT_PER_PAGE as usize;
+/// `MIN(page_size, count - page_id * page_size)` entries, or none at all when the page id is
+/// outside `[0, page_count)`. A non-positive `page_size` is C's `Invalid parameter error`, read
+/// as no rows like every other range error here.
+fn page_window<T>(items: &[T], page_id: i32, page_size: i32) -> Option<&[T]> {
+    let per_page = usize::try_from(page_size).ok()?;
+    // The C parameter test is `page_size <= 0` (`user_list.c:1039`), an invalid argument
+    // rather than an empty page.
+    if per_page == 0 {
+        return None;
+    }
     let start = usize::try_from(page_id).ok()?.checked_mul(per_page)?;
     if start >= items.len() {
         return None;
@@ -348,14 +359,18 @@ impl OnlineList {
             .collect()
     }
 
-    /// `query_user_online_list`, with the same out-of-range answer as [`Roster::page`].
-    pub fn page(&self, page_id: i32) -> Option<&[OnlineUser]> {
-        page_window(&self.users, page_id)
+    /// `query_user_online_list` (`:1090`), with the same out-of-range answer as
+    /// [`Roster::page`].
+    pub fn page(&self, page_id: i32, page_size: i32) -> Option<&[OnlineUser]> {
+        page_window(&self.users, page_id, page_size)
     }
 
-    /// `*p_page_count` of `query_user_online_list` (`:1117`).
-    pub fn page_count(&self) -> i32 {
-        (self.users.len() as i32 + USER_LIMIT_PER_PAGE - 1) / USER_LIMIT_PER_PAGE
+    /// `*p_page_count` of `query_user_online_list` (`:1109`), with the same refusal.
+    pub fn page_count(&self, page_size: i32) -> i32 {
+        if page_size <= 0 {
+            return 0;
+        }
+        (self.users.len() as i32 + page_size - 1) / page_size
     }
 
     /// `get_user_online_list_count`.

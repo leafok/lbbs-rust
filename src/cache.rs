@@ -1,10 +1,15 @@
 //! The article cache — a port of `src/article_cache.c`.
 //!
 //! The web application owns the `article` table; the terminal server cannot render a body from
-//! SQL rows fast enough, so each article is materialised once as `var/articles/<cid>`: an
-//! LML-rendered body wrapped at 80 columns, a generated header and footer, and a byte-offset
-//! index of the display lines. Reading the file back gives the pager a random-access line index
-//! without any work.
+//! SQL rows fast enough, so each article is materialised once per display width as
+//! `var/articles/<cols>/<cid>`: an LML-rendered body wrapped at that many columns, a generated
+//! header and footer, and a byte-offset index of the display lines. Reading the file back gives
+//! the pager a random-access line index without any work.
+//!
+//! The width is one of [`ARTICLE_CACHE_WIDTHS`], and a session picks the largest bucket its
+//! terminal fits ([`width_select`]). A bucket that has not been generated yet — a cache tree
+//! carried over from before the buckets existed has only the classic files — is answered from
+//! the 80-column file with an error in the log ([`load_width`]).
 //!
 //! The on-disk layout is the raw C struct followed by the data:
 //!
@@ -43,8 +48,7 @@ use std::path::Path;
 use crate::board::{Article, Section};
 use crate::lml;
 use crate::paths::{
-    ARTICLE_TITLE_MAX_LEN, FILE_PATH_LEN, MAX_SPLIT_FILE_LINES, NICKNAME_MAX_LEN, SCREEN_COLS,
-    USERNAME_MAX_LEN,
+    ARTICLE_TITLE_MAX_LEN, FILE_PATH_LEN, MAX_SPLIT_FILE_LINES, NICKNAME_MAX_LEN, USERNAME_MAX_LEN,
 };
 use crate::text;
 
@@ -62,18 +66,54 @@ const FOOTER_COLORS: [&str; 7] = [
 const PREFIX_WORDS: usize = 5;
 const WORD: usize = 8;
 
-/// `%s%d`: in C the directory is the literal `var/articles/`, so the separator comes from the
-/// constant. The callers here hand over a `PathBuf` spelling instead, and on Windows that one ends
-/// with no separator at all — `canonicalize()` returns a `\\?\`-prefixed path and `join` folds
-/// `var/articles/` down to `var\articles`. Concatenating unconditionally then writes the cache of
-/// cid 9001 beside the directory, as `var\articles9001`, so the separator is added when missing.
-pub fn path(cache_dir: &str, cid: i32) -> String {
-    let sep = match cache_dir.ends_with(['/', '\\']) {
-        true => "",
-        false => std::path::MAIN_SEPARATOR_STR,
-    };
-    let joined = format!("{cache_dir}{sep}{cid}");
+/// `ARTICLE_CACHE_WIDTHS` (`article_cache.h:27-33`): the buckets a cache can exist at. The
+/// classic 80-column file keeps the same name as before; a wider bucket is selected by the
+/// terminal and tells the header and the render how far a line may run.
+pub const ARTICLE_CACHE_WIDTHS: [usize; ARTICLE_CACHE_WIDTH_COUNT] = [80, 100, 120, 160, 200, 240];
+/// `ARTICLE_CACHE_WIDTH_COUNT`.
+pub const ARTICLE_CACHE_WIDTH_COUNT: usize = 6;
+/// `ARTICLE_CACHE_WIDTH_DEFAULT`, the bucket every cache tree has.
+pub const ARTICLE_CACHE_WIDTH_DEFAULT: usize = 80;
+
+/// `article_cache_width_select`: the largest bucket that fits `cols`, never below the classic
+/// 80.
+pub fn width_select(cols: usize) -> usize {
+    let mut width = ARTICLE_CACHE_WIDTH_DEFAULT;
+    for &bucket in &ARTICLE_CACHE_WIDTHS {
+        if cols >= bucket {
+            width = bucket;
+        }
+    }
+    width
+}
+
+/// `article_cache_width_valid`.
+fn width_valid(cols: usize) -> bool {
+    ARTICLE_CACHE_WIDTHS.contains(&cols)
+}
+
+/// `article_cache_path`: `"%s/%d/%d"` into the `FILE_PATH_LEN` buffer. The directory constants
+/// carry no trailing separator (`common.c:65-67`) and the separator is the literal C writes;
+/// Windows accepts it in its own paths.
+pub fn path(cache_dir: &str, cols: usize, cid: i32) -> String {
+    let joined = format!("{cache_dir}/{cols}/{cid}");
     joined.chars().take(FILE_PATH_LEN - 1).collect()
+}
+
+/// `article_cache_mkdir`: `"%s/%d"` with mode 0750, an existing directory answered as success.
+fn mkdir(cache_dir: &str, cols: usize) -> io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::DirBuilderExt;
+
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    #[cfg(unix)]
+    builder.mode(0o750);
+    match builder.create(format!("{cache_dir}/{cols}")) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(err) => Err(err),
+    }
 }
 
 fn field(s: &str, max: usize) -> String {
@@ -173,8 +213,8 @@ fn truncate_bytes(bytes: &[u8], max: usize) -> Vec<u8> {
     bytes[..end].to_vec()
 }
 
-/// `article_cache_generate`. `Ok(false)` is the C early return: the cache exists and
-/// `overwrite` was not asked for.
+/// `article_cache_generate`: the classic 80-column bucket. `Ok(false)` is the C early return —
+/// the cache exists and `overwrite` was not asked for.
 ///
 /// `fixed` is the `(V)变宽/(F)定宽` width mode used to measure the wrapped lines. C takes it
 /// from the `UTF8_fixed_width` global of whichever session posted the article; the port asks
@@ -190,7 +230,43 @@ pub fn generate(
     overwrite: bool,
     fixed: bool,
 ) -> io::Result<bool> {
-    let data_file = path(cache_dir, article.cid);
+    generate_width(
+        cache_dir,
+        bbs_name,
+        bbs_server,
+        article,
+        section,
+        content,
+        sub_ip,
+        overwrite,
+        fixed,
+        ARTICLE_CACHE_WIDTH_DEFAULT,
+    )
+}
+
+/// `article_cache_generate_width`: one bucket. `cols` trails the arguments because it trails
+/// C's, where `fixed` is not an argument at all.
+pub fn generate_width(
+    cache_dir: &str,
+    bbs_name: &str,
+    bbs_server: &str,
+    article: &Article,
+    section: &Section,
+    content: &[u8],
+    sub_ip: &str,
+    overwrite: bool,
+    fixed: bool,
+    cols: usize,
+) -> io::Result<bool> {
+    if !width_valid(cols) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Invalid article cache width {cols}"),
+        ));
+    }
+
+    let data_file = path(cache_dir, cols, article.cid);
+    mkdir(cache_dir, cols)?;
 
     if !overwrite && Path::new(&data_file).exists() {
         return Ok(false);
@@ -209,7 +285,7 @@ pub fn generate(
     let body = lml::render(
         content,
         lml::ARTICLE_CONTENT_MAX_LEN,
-        SCREEN_COLS as i64,
+        cols as i64,
         false,
         fixed,
     );
@@ -223,8 +299,7 @@ pub fn generate(
     // it fills them (`str_process.c:203`), so the port asks for one line fewer than the table
     // has places. A post that long is rare, but it decides how many bytes the body keeps:
     // 65535 lines here, exactly as in a file the C loader wrote.
-    let header_lines =
-        text::split_data_lines(&header, SCREEN_COLS, true, fixed, MAX_SPLIT_FILE_LINES - 1);
+    let header_lines = text::split_data_lines(&header, cols, true, fixed, MAX_SPLIT_FILE_LINES - 1);
     if let Some(&cut) = header_lines.offsets.get(header_lines.count()) {
         header.truncate(cut as usize);
     }
@@ -232,7 +307,7 @@ pub fn generate(
 
     let body_lines = text::split_data_lines(
         &body,
-        SCREEN_COLS + 1,
+        cols + 1,
         true,
         fixed,
         (MAX_SPLIT_FILE_LINES - 1).saturating_sub(header_lines.count()),
@@ -255,7 +330,7 @@ pub fn generate(
 
     let footer_lines = text::split_data_lines(
         &footer,
-        SCREEN_COLS,
+        cols,
         true,
         fixed,
         (MAX_SPLIT_FILE_LINES - 1).saturating_sub(line_total),
@@ -295,6 +370,36 @@ pub fn generate(
     Ok(true)
 }
 
+/// `article_cache_generate_all`: every bucket, the first failure ending the run. The run's
+/// `Ok` reports whether any bucket was written, which is what the loader counts as a rendered
+/// post — C's `0` does not distinguish the two.
+pub fn generate_all(
+    cache_dir: &str,
+    bbs_name: &str,
+    bbs_server: &str,
+    article: &Article,
+    section: &Section,
+    content: &[u8],
+    sub_ip: &str,
+    overwrite: bool,
+    fixed: bool,
+) -> io::Result<bool> {
+    let mut wrote = false;
+    for cols in ARTICLE_CACHE_WIDTHS {
+        match generate_width(
+            cache_dir, bbs_name, bbs_server, article, section, content, sub_ip, overwrite, fixed,
+            cols,
+        ) {
+            Ok(generated) => wrote |= generated,
+            Err(err) => {
+                tracing::error!("article_cache_generate_width(cols={cols}) error: {err}");
+                return Err(err);
+            }
+        }
+    }
+    Ok(wrote)
+}
+
 /// A cache file read into memory: `ARTICLE_CACHE` plus the mapping it points into.
 pub struct Cached {
     pub mmap_len: usize,
@@ -332,21 +437,61 @@ impl Cached {
     }
 }
 
-/// `article_cache_load`. `Ok(None)` means the cache file is not there yet — C's `-2` out of
-/// `open(2)` (`article_cache.c:250-253`), and the caller's cue to generate it. A file that is
-/// there but is not a cache is an error: C's other `-2`s, for `fstat`, for `mmap`, and for the
-/// mapping `mmap(2)` refuses on a file of no bytes, join its `-3`s in the one arm every caller
-/// takes (`menu_proc.c:231-234`, `section_list_display.c:774-777`).
+/// `article_cache_load`: the classic 80-column bucket.
 pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
-    let data_file = path(cache_dir, cid);
-    let bytes = match std::fs::read(&data_file) {
+    load_width(cache_dir, cid, ARTICLE_CACHE_WIDTH_DEFAULT)
+}
+
+/// `article_cache_load_width`. `Ok(None)` means the cache file is not there yet — C's `-2` out
+/// of `open(2)` (`article_cache.c:333-337`), and the caller's cue to generate it. A file that
+/// is there but is not a cache is an error: C's other `-2`s join its `-3`s in the one arm every
+/// caller takes (`menu_proc.c:246-249`, `section_list_display.c:893-896`).
+///
+/// A bucket that is missing falls back to the classic file, which is what a cache tree carried
+/// over from before the buckets existed has, and logs C's error once the fallback loaded.
+pub fn load_width(cache_dir: &str, cid: i32, cols: usize) -> io::Result<Option<Cached>> {
+    if !width_valid(cols) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Invalid article cache width {cols}"),
+        ));
+    }
+
+    let first = load_file(&path(cache_dir, cols, cid));
+
+    // `-2` is "no file or no mapping": not there, unreadable, or a file of no bytes. `-3`
+    // (`InvalidData`) is a file that maps but does not describe itself, and C does not fall
+    // back for it.
+    let missed = match &first {
+        Ok(None) => true,
+        Err(err) => err.kind() != io::ErrorKind::InvalidData,
+        Ok(Some(_)) => false,
+    };
+    if !missed || cols == ARTICLE_CACHE_WIDTH_DEFAULT {
+        return first;
+    }
+
+    let fallback = load_file(&path(cache_dir, ARTICLE_CACHE_WIDTH_DEFAULT, cid));
+    if let Ok(Some(_)) = fallback {
+        tracing::error!(
+            "Cache of cid={cid} for {cols} columns missing, falling back to \
+             {ARTICLE_CACHE_WIDTH_DEFAULT} columns"
+        );
+    }
+    fallback
+}
+
+/// `article_cache_load_file`: the open, the mapping and the length checks of C, with the path
+/// named in every message.
+fn load_file(data_file: &str) -> io::Result<Option<Cached>> {
+    let bytes = match std::fs::read(data_file) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err),
     };
 
     if bytes.len() < PREFIX_WORDS * WORD {
-        return Err(invalid(&data_file, "shorter than the struct prefix"));
+        return Err(invalid(data_file, "shorter than the struct prefix"));
     }
 
     let word = |i: usize| i64::from_ne_bytes(bytes[i * WORD..i * WORD + WORD].try_into().unwrap());
@@ -360,7 +505,7 @@ pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
         // value this fills a few lines later, so both `%ld`s could print the same number; the
         // length read from the mapping is the one this prints.
         return Err(invalid(
-            &data_file,
+            data_file,
             &format!("inconsistent mmap len, {mmap_len} != {}", bytes.len()),
         ));
     }
@@ -368,11 +513,11 @@ pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
     let prefix_len = (PREFIX_WORDS + line_total + 1)
         .checked_mul(WORD)
         .filter(|len| (PREFIX_WORDS * WORD..=bytes.len()).contains(len))
-        .ok_or_else(|| invalid(&data_file, "offset table does not fit"))?;
+        .ok_or_else(|| invalid(data_file, "offset table does not fit"))?;
     let data_len = usize::try_from(data_len)
         .ok()
         .filter(|len| *len == bytes.len() - prefix_len)
-        .ok_or_else(|| invalid(&data_file, "data length disagrees with the file size"))?;
+        .ok_or_else(|| invalid(data_file, "data length disagrees with the file size"))?;
 
     let line_offsets = bytes[(PREFIX_WORDS * WORD)..prefix_len]
         .chunks_exact(WORD)
@@ -390,16 +535,6 @@ pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
 
 fn invalid(file: &str, why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("{file}: {why}"))
-}
-
-/// `article_cache_unload` is a `munmap`; holding a `Vec` needs no counterpart. Deleting the
-/// file is what `article_del` does, so it is here too.
-pub fn remove(cache_dir: &str, cid: i32) -> io::Result<()> {
-    match std::fs::remove_file(path(cache_dir, cid)) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err),
-    }
 }
 
 #[cfg(test)]

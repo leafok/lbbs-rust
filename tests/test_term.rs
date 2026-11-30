@@ -265,3 +265,226 @@ async fn unconvertible_input_bytes_are_dropped() {
         term.input
     );
 }
+
+/// `tests/test_io.c` #7: a reported size stays pending until a reader takes it, the client's
+/// own (unclamped) size is remembered for the relay, and a report that returns to the size in
+/// effect cancels the pending change instead of queueing a no-op.
+#[test]
+fn screen_size_is_applied_only_when_taken() {
+    let size = ScreenSize::new();
+    assert_eq!((size.rows(), size.cols()), (SCREEN_ROWS, SCREEN_COLS));
+    assert!(!size.take(), "nothing is pending at the start");
+
+    assert!(size.set(40, 100), "a 100x40 window reports a change");
+    assert_eq!(
+        size.rows(),
+        SCREEN_ROWS,
+        "the height is not applied before the take"
+    );
+    assert_eq!(
+        size.cols(),
+        SCREEN_COLS,
+        "the width is not applied before the take"
+    );
+    assert!(size.take(), "taking the change raises one resize event");
+    assert_eq!(size.rows(), 40);
+    assert_eq!(size.cols(), 100);
+    assert!(!size.too_small(), "a 100x40 window is usable");
+    assert!(!size.take(), "the resize event is consumed once");
+
+    assert!(size.set(10, 60), "a short window reports the change");
+    assert_eq!(
+        size.rows(),
+        40,
+        "a short window does not change the grid before the take"
+    );
+    assert!(size.take());
+    assert_eq!(
+        size.rows(),
+        SCREEN_ROWS_MIN,
+        "a short window is clamped to the minimum height"
+    );
+    assert_eq!(
+        size.cols(),
+        SCREEN_COLS_MIN,
+        "a narrow window is clamped to the minimum width"
+    );
+    assert!(
+        size.too_small(),
+        "the client size below the minimum is remembered"
+    );
+    assert_eq!(
+        size.client_size(),
+        (10, 60),
+        "the relay sees the unclamped size"
+    );
+
+    assert!(size.set(300, 300));
+    assert!(size.take());
+    assert_eq!(
+        size.rows(),
+        SCREEN_ROWS_MAX,
+        "an oversized height is clamped"
+    );
+    assert_eq!(
+        size.cols(),
+        SCREEN_COLS_MAX,
+        "an oversized width is clamped"
+    );
+    assert!(!size.too_small(), "a large window is usable");
+
+    assert!(!size.set(0, 0), "an unreported zero size is ignored");
+    assert_eq!(
+        (size.rows(), size.cols()),
+        (SCREEN_ROWS_MAX, SCREEN_COLS_MAX)
+    );
+
+    assert!(
+        size.set(SCREEN_ROWS as u32, SCREEN_COLS as u32),
+        "a new size is recorded"
+    );
+    assert!(
+        !size.set(SCREEN_ROWS_MAX as u32, SCREEN_COLS_MAX as u32),
+        "returning to the size in effect reports no change"
+    );
+    assert!(!size.take(), "a cancelled change raises no event");
+    assert_eq!(
+        size.rows(),
+        SCREEN_ROWS_MAX,
+        "a cancelled change leaves the grid alone"
+    );
+}
+
+/// `tests/test_io.c` #8: the telnet command stream is stripped before the charset converter
+/// sees it, and an SB NAWS report becomes a pending size.
+#[test]
+fn telnet_filter_strips_commands_and_reports_naws() {
+    let size = ScreenSize::new();
+    let mut filter = TelnetFilter::default();
+
+    let mut buf = *b"ab";
+    assert_eq!(
+        filter.filter(&mut buf, &size),
+        2,
+        "plain bytes pass through"
+    );
+    assert_eq!(&buf[..2], b"ab", "plain bytes are unchanged");
+
+    let mut buf = [0xff, 0xff, b'x'];
+    assert_eq!(
+        filter.filter(&mut buf, &size),
+        2,
+        "IAC IAC collapses to one literal 0xff"
+    );
+    assert_eq!(
+        &buf[..2],
+        [0xff, b'x'],
+        "the literal is kept and the next byte follows it"
+    );
+
+    let mut buf = [0xff, 0xfb, 0x1f, b'k'];
+    assert_eq!(
+        filter.filter(&mut buf, &size),
+        1,
+        "a WILL NAWS command is stripped"
+    );
+    assert_eq!(buf[0], b'k', "the byte after the stripped command is kept");
+
+    let mut buf = [0xff];
+    assert_eq!(
+        filter.filter(&mut buf, &size),
+        0,
+        "a lone IAC yields no data"
+    );
+    let mut buf = [0xfd, 0x01, b'z'];
+    assert_eq!(
+        filter.filter(&mut buf, &size),
+        1,
+        "a command split across chunks is stripped"
+    );
+    assert_eq!(buf[0], b'z', "data after a split command is kept");
+
+    // SB NAWS 120 columns x 40 rows.
+    let mut report = [0xff, 0xfa, 0x1f, 0x00, 0x78, 0x00, 0x28, 0xff, 0xf0];
+    assert_eq!(
+        filter.filter(&mut report, &size),
+        0,
+        "an SB NAWS report yields no keystrokes"
+    );
+    assert_eq!(
+        size.cols(),
+        SCREEN_COLS,
+        "SB NAWS does not apply the width before the take"
+    );
+    assert!(size.take(), "SB NAWS raises a resize event");
+    assert_eq!(size.cols(), 120, "taking the SB NAWS applies the width");
+    assert_eq!(size.rows(), 40, "taking the SB NAWS applies the height");
+
+    // A doubled 0xff inside SB NAWS and a report split across chunks: width 255, height 24.
+    let mut head = [0xff, 0xfa, 0x1f, 0x00, 0xff, 0xff, 0x00, 0x18];
+    let mut tail = [0xff, 0xf0, b'q'];
+    assert_eq!(
+        filter.filter(&mut head, &size),
+        0,
+        "the head of a split report yields no data"
+    );
+    assert_eq!(
+        filter.filter(&mut tail, &size),
+        1,
+        "the tail of a split report is not data"
+    );
+    assert_eq!(tail[0], b'q', "data after a split report is kept");
+    assert!(size.take(), "the split SB NAWS raises a resize event");
+    assert_eq!(
+        size.cols(),
+        SCREEN_COLS_MAX,
+        "width 255 is decoded before the clamp"
+    );
+    assert_eq!(size.rows(), 24, "the height of the split report is decoded");
+
+    // SB TERMINAL-TYPE (option 24) is not NAWS: discarded, no resize.
+    let mut report = [0xff, 0xfa, 0x18, 0x01, b'x', 0xff, 0xf0, b'r'];
+    assert_eq!(
+        filter.filter(&mut report, &size),
+        1,
+        "a non-NAWS subnegotiation is discarded"
+    );
+    assert_eq!(
+        report[0], b'r',
+        "data after a non-NAWS subnegotiation is kept"
+    );
+    assert!(!size.take(), "a non-NAWS subnegotiation raises no resize");
+}
+
+/// The key reader reports a taken size before it decodes anything, and a change that arrives
+/// during a read reaches the caller even when the read itself came back empty.
+#[tokio::test]
+async fn read_key_reports_resizes() {
+    let (client, server) = Pipe::new();
+    let size = ScreenSize::new();
+    let mut term = Terminal::with_size(ByteIo::Pipe(server), size.clone());
+
+    size.set(40, 100);
+    assert_eq!(term.read_key(Duration::from_millis(50)).await, KEY_RESIZE);
+    assert_eq!(
+        term.rows(),
+        40,
+        "the take applied the size before the reader saw it"
+    );
+    assert_eq!(term.cols(), 100);
+
+    let watcher = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        size.set(50, 120);
+    });
+    assert_eq!(
+        term.read_key(Duration::from_millis(200)).await,
+        KEY_RESIZE,
+        "a size recorded during an empty read still ends the read with KEY_RESIZE"
+    );
+    watcher.await.unwrap();
+    assert_eq!((term.rows(), term.cols()), (50, 120));
+
+    client.push(b"x");
+    assert_eq!(term.read_key(Duration::from_millis(100)).await, b'x' as u32);
+}

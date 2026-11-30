@@ -1,26 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! 数据文件管理: the eight fixed texts of the site, picked by number and edited in place.
 //!
-//! Port of `src/data_file_mgr.c` — `data_file_mgr` (`:55-273`) — reached from the top menu's
+//! Port of `src/data_file_mgr.c` — `data_file_mgr` (`:56-300`) — reached from the top menu's
 //! `DATAMGR` item (`bbs_cmd.c:28`), the only menu action of C's that rewrites files under the
 //! site root.
 //!
 //! An edit lands on the packaged file and, beside it, on a copy with `.user` on the end: the
-//! comment at `:225` says the second one exists so that the edit survives an upgrade. Neither
+//! comment at `:252` says the second one exists so that the edit survives an upgrade. Neither
 //! is read back — the loader is [`crate::state::AppState::load_data_files`], run at startup and
-//! by `RELOADCONF`, which is what the closing line of `:248` tells the reader.
+//! by `RELOADCONF`, which is what the closing lines of `:273-276` tells the reader.
 //!
 //! # Deviations from C
 //!
-//! * `fstat` + `mmap` + `close` + `munmap` (`:97-132`) is one read, and the 4 MB `malloc`
-//!   (`:134-139`) is only the length the save is checked against; none of C's error paths in
+//! * `fstat` + `mmap` + `close` + `munmap` (`:98-133`) is one read, and the 4 MB `malloc`
+//!   (`:135-140`) is only the length the save is checked against; none of C's error paths in
 //!   between — including its `OOM` — is a thing that can happen here.
 //! * [`editor::editor_display`]'s return code is dropped, as C drops the result of the call at
-//!   `:145`, and `editor_data_cleanup` (`:252-255`) is the [`EditorData`] going out of scope.
-//! * C's `atoi` of `:83` is [`crate::config::c_atoi`], and its `i < 0 || i >= data_file_cnt`
+//!   `:146`, and `editor_data_cleanup` (`:278-282`) is the [`EditorData`] going out of scope.
+//! * C's `atoi` of `:84` is [`crate::config::c_atoi`], and its `i < 0 || i >= data_file_cnt`
 //!   test is one `try_from`: a negative number and a number past the list give the same answer.
-//! * `DATA_FILE_MAX_LEN` is a `usize` rather than the single member of an `enum` (`:30-33`), and
-//!   `data_file_cnt` (`:53`) is that table's length.
+//! * `DATA_FILE_MAX_LEN` is a `usize` rather than the single member of an `enum` (`:31-34`), and
+//!   `data_file_cnt` (`:54`) is that table's length.
 //! * C's one `write()` of the saved text is not a loop, so a short write would leave the tail of
 //!   the file out; `write_all` is the loop C would have needed. Its `close()` error has no
 //!   counterpart — the handle is closed when it goes out of scope.
@@ -35,17 +35,18 @@ use crate::config::c_atoi;
 use crate::editor::{self, EditorData};
 use crate::paths::{
     CONF_BBSNET, CONF_BWF, DATA_ACTIVE_BOARD, DATA_EDITOR_HELP, DATA_GOODBYE, DATA_LOGIN_ERROR,
-    DATA_READ_HELP, DATA_WELCOME, MAX_USER_IDLE_TIME, SCREEN_ROWS,
+    DATA_READ_HELP, DATA_WELCOME, MAX_SPLIT_FILE_LINES, MAX_USER_IDLE_TIME,
 };
 use crate::screen;
 use crate::session::Session;
+use crate::term::KEY_RESIZE;
 use crate::term::Terminal;
 use crate::term::key::{KEY_NULL, KEY_TIMEOUT, to_upper};
 
-/// `DATA_FILE_MAX_LEN` (`:32`), the size of the buffer C saves the edited text into.
+/// `DATA_FILE_MAX_LEN` (`:33`), the size of the buffer C saves the edited text into.
 const DATA_FILE_MAX_LEN: usize = 1024 * 1024 * 4;
 
-/// `data_file_list` (`:42-51`): the number the screen prints is the index plus one.
+/// `data_file_list` (`:43-52`): the number the screen prints is the index plus one.
 const DATA_FILE_LIST: [(&str, &str); 8] = [
     ("进站欢迎", DATA_WELCOME),
     ("离站告别", DATA_GOODBYE),
@@ -65,8 +66,8 @@ const KEY_E: u32 = b'E' as u32;
 const KEY_P: u32 = b'P' as u32;
 const KEY_S: u32 = b'S' as u32;
 
-/// `data_file_mgr` (`:55-273`). The menu parameter is unused, as it is in C, and every way out of
-/// the page is the `return REDRAW` of `:272`, which the dispatcher answers itself.
+/// `data_file_mgr` (`:56-300`). The menu parameter is unused, as it is in C, and every way out of
+/// the page is the `return REDRAW` of `:300`, which the dispatcher answers itself.
 pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
     screen::clearscr(term);
     term.moveto(1, 1);
@@ -76,13 +77,13 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
         term.print(&format!("{:>2}. {}", i + 1, name));
     }
 
-    // `get_data(SCREEN_ROWS, 1, ..., buf, sizeof(buf), 2)` (`:82`): two display cells into a
+    // `get_data(screen_rows, 1, ..., buf, sizeof(buf), 2)` (`:83`): two display cells into a
     // three-byte buffer. C throws the return code away and reads `buf` regardless, so the
     // timeout that [`screen::get_data`] reports as `None` has to be the empty answer C started
     // with — no number, and the menu is redrawn.
     let typed = screen::get_data(
         term,
-        SCREEN_ROWS,
+        term.rows(),
         1,
         "请输入需要编辑的文件编号: ",
         b"",
@@ -94,13 +95,13 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
     .unwrap_or_default();
     let chosen = match usize::try_from(c_atoi(&String::from_utf8_lossy(&typed)) - 1) {
         Ok(i) if i < DATA_FILE_LIST.len() => i,
-        // `:84-87`: nothing typed, `0`, or a number past the list.
+        // `:85-88`: nothing typed, `0`, or a number past the list.
         _ => return,
     };
     let path = DATA_FILE_LIST[chosen].1;
     let user_path = format!("{path}.user");
 
-    // `:90-95`: the site's own copy if there is one, the file as installed if there is not, and
+    // `:90-96`: the site's own copy if there is one, the file as installed if there is not, and
     // the name in the log is the installed one, because its absence is the news.
     let content = match std::fs::read(session.root.join(&user_path)) {
         Ok(content) => content,
@@ -112,7 +113,7 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
             }
         },
     };
-    let mut data = EditorData::load(&content, term.fixed_width());
+    let mut data = EditorData::load(&content, term.fixed_width(), term.cols());
 
     let mut saved: Vec<u8> = Vec::new();
     let mut previewed = false;
@@ -142,19 +143,54 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
             KEY_NULL | KEY_TIMEOUT => return,
             KEY_CR | KEY_P => {
                 let Some(bytes) = data.save(DATA_FILE_MAX_LEN) else {
-                    // `:169-174`: the text outgrew the 4 MB buffer.
+                    // `:170-175`: the text outgrew the 4 MB buffer.
                     tracing::error!("editor_data_save() error");
                     return;
                 };
                 saved = bytes;
-                // `split_data_lines` and `display_data` of `:175-176`, which is what
-                // [`screen::display_file`] does as one step.
-                screen::display_file(term, session, &saved, 1).await;
+                // `:176-205`: the preview is split at the live width, and a resize re-splits it
+                // at the new one, resuming at the line that held the byte the old view started
+                // on (`display_data_ex` leaves that byte's line in `line_start`).
+                let mut line_start: i64 = 0;
+                let mut line_start_offset: i64 = 0;
+                loop {
+                    let lines = term.wrap(&saved, term.cols(), true, MAX_SPLIT_FILE_LINES - 1);
+                    let total = lines.count() as i64;
+                    if line_start_offset > 0 {
+                        line_start = 0;
+                        while line_start + 1 < total
+                            && lines.offsets[line_start as usize + 1] as i64 <= line_start_offset
+                        {
+                            line_start += 1;
+                        }
+                        line_start_offset = 0;
+                    }
+                    line_start = line_start.min((total - 1).max(0));
+
+                    let ret = screen::display_data_ex(
+                        term,
+                        &saved,
+                        &lines,
+                        1,
+                        session,
+                        DATA_READ_HELP,
+                        MAX_USER_IDLE_TIME,
+                        Some(&mut line_start),
+                    )
+                    .await;
+
+                    if ret == KEY_RESIZE {
+                        line_start_offset = lines.offsets[line_start as usize] as i64;
+                    }
+                    if ret != KEY_RESIZE || term.is_exiting() {
+                        break;
+                    }
+                }
                 previewed = true;
                 continue;
             }
             KEY_S => {
-                // `:179-184`: saving without having looked at the result is not an answer.
+                // `:206-211`: saving without having looked at the result is not an answer.
                 if !previewed {
                     continue;
                 }
@@ -167,14 +203,14 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
                 ch = KEY_E;
                 continue;
             }
-            // `default: // Invalid selection` (`:194-195`).
+            // `default: // Invalid selection` (`:221-222`).
             _ => continue,
         }
 
         break;
     }
 
-    // `if (SYS_server_exit) goto cleanup;` (`:201-204`): an edit that ends because the daemon is
+    // `if (SYS_server_exit) goto cleanup;` (`:228-231`): an edit that ends because the daemon is
     // going down does not write.
     if session.state.is_exiting() {
         return;
@@ -185,7 +221,7 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
         return;
     }
     // "Make another copy of the data file so that the user editored copy will be kept after
-    // upgrade / reinstall" (`:225`): the same bytes, in this order.
+    // upgrade / reinstall" (`:252`): the same bytes, in this order.
     if let Err(err) = write_copy(&session.root.join(path), path, &saved) {
         tracing::error!("{err}");
         return;
@@ -194,7 +230,7 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
     notice(term, "修改已完成，需要重新加载配置后才会生效...").await;
 }
 
-/// `clearscr(); moveto(1, 1); prints(message); press_any_key();` (`:186-189` and `:246-249`).
+/// `clearscr(); moveto(1, 1); prints(message); press_any_key();` (`:213-216` and `:273-276`).
 async fn notice(term: &mut Terminal, message: &str) {
     screen::clearscr(term);
     term.moveto(1, 1);
@@ -205,7 +241,7 @@ async fn notice(term: &mut Terminal, message: &str) {
     screen::press_any_key(term).await;
 }
 
-/// The `open(O_WRONLY | O_CREAT | O_TRUNC, 0640)`, `write` and `close` of `:206-244`, with C's
+/// The `open(O_WRONLY | O_CREAT | O_TRUNC, 0640)`, `write` and `close` of `:233-270`, with C's
 /// two messages and the path as the list spells it. A file that is already there keeps the mode
 /// it has — `open`'s mode argument is only used on create in C too.
 fn write_copy(file: &Path, name: &str, data: &[u8]) -> Result<(), String> {

@@ -542,6 +542,161 @@ async fn the_menu_follows_the_cursor_and_exits_on_ctrl_c() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn the_naws_payload_puts_the_columns_first() {
+    // `bbsnet_naws_payload`: `cols >> 8`, `cols`, `rows >> 8`, `rows` — width before height,
+    // which is the opposite order of the `io.c` filter's own bytes.
+    assert_eq!(naws_payload(24, 80), [0, 80, 0, 24]);
+    assert_eq!(naws_payload(40, 120), [0, 120, 0, 40]);
+    assert_eq!(naws_payload(200, 240), [0, 240, 0, 200]);
+}
+
+#[test]
+fn the_naws_writes_are_the_byte_sequences_c_builds() {
+    // `bbsnet_answer_naws`: `IAC WILL NAWS` ahead of the subnegotiation, in one write.
+    assert_eq!(
+        naws_answer(24, 80),
+        [0xff, 0xfb, 0x1f, 0xff, 0xfa, 0x1f, 0, 80, 0, 24, 0xff, 0xf0]
+    );
+    // `bbsnet_report_naws`: the subnegotiation alone, once NAWS is agreed.
+    assert_eq!(
+        naws_report(40, 120),
+        [0xff, 0xfa, 0x1f, 0, 120, 0, 40, 0xff, 0xf0]
+    );
+}
+
+#[test]
+fn the_remote_filter_keeps_text_and_drops_the_command_stream() {
+    let mut filter = RemoteFilter::default();
+    // `WILL ECHO` and a `SB` block: neither reaches the charset conversion, the two runs of
+    // text around them do.
+    let mut text = *b"he\xff\xfb\x01llo\xff\xfa\x18\x05\xff\xf0";
+    let kept = filter.filter(&mut text);
+    assert_eq!(&text[..kept], b"hello");
+    assert!(!filter.naws_requested);
+}
+
+#[test]
+fn the_remote_filter_latches_do_naws() {
+    let mut filter = RemoteFilter::default();
+    let mut ask = *b"\xff\xfd\x1f";
+    assert_eq!(filter.filter(&mut ask), 0);
+    assert!(filter.naws_requested);
+    // C never clears `remote_naws_req`, so a later `DONT NAWS` does not unlatch it.
+    let mut take_back = *b"\xff\xfe\x1f";
+    assert_eq!(filter.filter(&mut take_back), 0);
+    assert!(filter.naws_requested);
+}
+
+#[test]
+fn an_escaped_iac_is_not_text_on_the_station_side() {
+    // Unlike `io_telnet_input_filter`, `bbsnet_remote_filter` drops the escaped `0xff` like
+    // any other two-byte command.
+    let mut filter = RemoteFilter::default();
+    let mut text = *b"\xff\xff";
+    assert_eq!(filter.filter(&mut text), 0);
+}
+
+#[test]
+fn a_subnegotiation_spanning_two_reads_stays_dropped() {
+    let mut filter = RemoteFilter::default();
+    let mut first = *b"ab\xff\xfa\x1f\x00";
+    let kept = filter.filter(&mut first);
+    assert_eq!(&first[..kept], b"ab");
+    let mut second = *b"\x50\xff\xf0cd";
+    let kept = filter.filter(&mut second);
+    assert_eq!(&second[..kept], b"cd");
+}
+
+#[tokio::test]
+async fn the_relay_answers_naws_and_reports_a_later_resize() {
+    let root = std::env::temp_dir().join(format!("lbbs-bbsnet-naws-{}", std::process::id()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    // The station asks for the window size, then waits for the answer and for the report a
+    // window change produces after the debounce. Only after the answer is the client's window
+    // resized, which is what makes the report the debounced one and not the answer's copy.
+    let (answered_tx, answered_rx) = tokio::sync::oneshot::channel::<()>();
+    let exchange = tokio::spawn(async move {
+        let (mut peer, _) = listener.accept().await.unwrap();
+        peer.write_all(b"\xff\xfb\x01\xff\xfd\x1f").await.unwrap();
+        let mut answer = [0u8; 12];
+        tokio::time::timeout(Duration::from_secs(3), peer.read_exact(&mut answer))
+            .await
+            .unwrap()
+            .unwrap();
+        let _ = answered_tx.send(());
+        let mut report = [0u8; 9];
+        tokio::time::timeout(Duration::from_secs(3), peer.read_exact(&mut report))
+            .await
+            .unwrap()
+            .unwrap();
+        peer.write_all(b"hi!\xff\xfa\x18\x05\xff\xf0")
+            .await
+            .unwrap();
+        peer.shutdown().await.unwrap();
+        (answer, report)
+    });
+
+    let (mut term, mut client) = pair();
+    let size = term.screen();
+    let mut session = shuttle_session(&root, false);
+    let station = station("127.0.0.1", port, 0, "UTF-8");
+
+    let (code, seen) = tokio::join! {
+        connect(&mut term, &mut session, &station),
+        async {
+            answered_rx.await.unwrap();
+            size.set(40, 120);
+            until(&mut client, b"hi!").await
+        }
+    };
+
+    assert_eq!(code, 1);
+    let (answer, report) = exchange.await.unwrap();
+    assert_eq!(answer, naws_answer(24, 80));
+    assert_eq!(report, naws_report(40, 120));
+    // The station's `SB` bytes never reached the charset conversion, so the text after them is
+    // exactly what it sent.
+    assert!(seen.windows(3).any(|window| window == b"hi!"));
+    assert!(!seen.windows(3).any(|window| window == [0xef, 0xbf, 0xbd]));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_window_under_the_minimum_holds_the_shuttle_on_the_wait_page() {
+    let root = root_with_conf("minsize", "单位甲 甲站 bbs-a.test 23 N UTF-8\n");
+    let (mut term, mut client) = pair();
+    let mut session = shuttle_session(&root, false);
+    let size = term.screen();
+    // The transport reports a window below 80×24, so the first key read yields KEY_RESIZE and
+    // the menu arm has to park on the wait page instead of repainting.
+    size.set(10, 40);
+
+    let (code, mut seen) = tokio::join! {
+        bbs_net(&mut term, &mut session),
+        async {
+            let seen = until(&mut client, "终端窗口过小".as_bytes()).await;
+            size.set(24, 80);
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            // The wait page takes one key to look at the size again; the second one answers
+            // the menu.
+            client.push(b"\x03\x03");
+            seen
+        }
+    };
+    assert_eq!(code, 0);
+    seen.extend(client.take_available());
+    let seen = String::from_utf8_lossy(&seen).into_owned();
+    let page = seen.find("终端窗口过小").unwrap();
+    assert!(
+        seen[page..].contains("\x1b[1;32mCtrl+C\x1b[m]退出"),
+        "the frame has to come back after the window is big enough: {seen}"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[tokio::test]
 async fn an_empty_table_still_offers_the_zeroed_station() {
     let root = root_with_conf("empty", "# 只有注释\n");

@@ -314,7 +314,7 @@ pub fn append_articles_into(board: &mut Board, rows: &[ArticleRow]) -> Result<us
 /// cache file the loader writes is measured at the fixed-width default.
 pub const CACHE_FIXED_WIDTH: bool = true;
 
-/// `article_cache_generate` for the posts a load pass appended (`section_list_loader.c:333`).
+/// `article_cache_generate_all` for the posts a load pass appended (`section_list_loader.c:334`).
 ///
 /// `rows` is the batch trimmed to what the pool took, in the `AID` order the query returns. The
 /// article is rebuilt from its row rather than read back out of the arena: the render wants the
@@ -345,7 +345,7 @@ pub fn generate_caches_from_rows(
         // breaks the batch with `ret = -4` before the row is even reached.
         let Some(content) = row.content.as_deref() else {
             tracing::error!(
-                "article_cache_generate(aid={}, cid={}) error: no content row",
+                "article_cache_generate_all(aid={}, cid={}) error: no content row",
                 article.aid,
                 article.cid
             );
@@ -368,7 +368,7 @@ pub fn generate_caches_from_rows(
     rendered
 }
 
-/// `article_cache_generate` for the `'M'` ops a replay got through (`section_list_loader.c:550`).
+/// `article_cache_generate_all` for the `'M'` ops a replay got through (`section_list_loader.c:551`).
 ///
 /// C renders from `p_article` after it has assigned the new `CID`, and the port reads the same
 /// article back out of the arena, so the file lands under the new name and the one the modify
@@ -401,7 +401,7 @@ pub fn generate_caches_from_modifies(
         };
         let Some(content) = row.content.as_deref() else {
             tracing::error!(
-                "article_cache_generate(aid={}, cid={}) error: no content row",
+                "article_cache_generate_all(aid={}, cid={}) error: no content row",
                 article.aid,
                 article.cid
             );
@@ -425,8 +425,8 @@ pub fn generate_caches_from_modifies(
 }
 
 /// The one call shape both renders share: mask the source address the way the loader does
-/// (`:273`, `:540`), hand the five arguments to [`cache::generate`], and report whether a file
-/// came out of it.
+/// (`:273`, `:540`), hand the six arguments to [`cache::generate_all`], and report whether a
+/// file came out of it.
 fn render_cache(
     cache_dir: &str,
     bbs_name: &str,
@@ -438,7 +438,7 @@ fn render_cache(
 ) -> bool {
     let sub_ip = ipmask::mask(sub_ip.unwrap_or_default(), 1, b'*');
 
-    match cache::generate(
+    match cache::generate_all(
         cache_dir,
         bbs_name,
         bbs_server,
@@ -450,11 +450,11 @@ fn render_cache(
         CACHE_FIXED_WIDTH,
     ) {
         Ok(true) => true,
-        // The file was already there, which is the C early return.
+        // The files were already there, which is the C early return.
         Ok(false) => false,
         Err(e) => {
             tracing::error!(
-                "article_cache_generate(aid={}, cid={}) error: {e}",
+                "article_cache_generate_all(aid={}, cid={}) error: {e}",
                 article.aid,
                 article.cid
             );
@@ -583,7 +583,7 @@ pub struct Loader {
     /// know (`:770`, `:797`). Nothing else raises it: the loader's `SIGUSR1` handler only
     /// reopens the log files.
     reload_config: bool,
-    /// `VAR_ARTICLE_CACHE_DIR` under the server root: where [`cache::generate`] writes the file
+    /// `VAR_ARTICLE_CACHE_DIR` under the server root: where [`cache::generate_all`] writes the files
     /// that [`crate::browse`] reads back.
     cache_dir: PathBuf,
     /// `VAR_GEN_EX_MENU_DIR` under the same root: the one file per board that
@@ -821,7 +821,7 @@ impl Loader {
         }
     }
 
-    /// `article_cache_generate` for one batch of appended rows, under the boards' *read* lock.
+    /// `article_cache_generate_all` for one batch of appended rows, under the boards' *read* lock.
     /// The two site strings come from the live config, so `SIGHUP` changes the header and
     /// footer of whatever is rendered after it.
     fn render_row_caches(&self, rows: &[ArticleRow]) {

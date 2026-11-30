@@ -55,7 +55,7 @@ fn aids(board: &Board, page: &Page) -> Vec<i32> {
 
 fn page_of(board: &Board, page_id: i32) -> Page {
     let section = board.section(1).expect("section");
-    query_section(board, section, page_id).expect("page")
+    query_section(board, section, page_id, ROWS as i32).expect("page")
 }
 
 /// The rows a page answers with, and where its sticky tail starts.
@@ -115,11 +115,11 @@ fn a_page_number_outside_the_index_reports_itself() {
     let section = board.section(1).unwrap();
 
     assert!(matches!(
-        query_section(&board, section, 1),
+        query_section(&board, section, 1, ROWS as i32),
         Err(BrowseError::OutOfRange { sid: 1, page_id: 1 })
     ));
     assert!(matches!(
-        query_section(&board, section, -1),
+        query_section(&board, section, -1, ROWS as i32),
         Err(BrowseError::OutOfRange { page_id: -1, .. })
     ));
 }
@@ -130,6 +130,95 @@ fn an_empty_board_has_a_page_of_nothing() {
     let page = page_of(&board, 0);
     assert_eq!(page.count(), 0);
     assert_eq!(page.ontop_start_offset, ROWS as i32);
+}
+
+/// `query_section_articles` reads `page_size` from the window (`section_list_loader.c:876`),
+/// so a 30-row window's 26 rows per page hold a different set than the 20-row grid did.
+#[test]
+fn a_page_is_as_tall_as_the_window_it_is_drawn_in() {
+    let articles: Vec<Article> = (100..145).map(post).collect();
+    let board = board_with(&articles);
+    let section = board.section(1).unwrap();
+
+    let page = query_section(&board, section, 0, 26).expect("page 0");
+    assert_eq!(page.count(), 26);
+    assert_eq!(page.page_count, 2);
+    assert_eq!(aids(&board, &page).first(), Some(&100));
+    assert_eq!(aids(&board, &page).last(), Some(&125));
+
+    let page = query_section(&board, section, 1, 26).expect("page 1");
+    assert_eq!(page.count(), 19);
+    assert_eq!(aids(&board, &page).last(), Some(&144));
+}
+
+/// `query_section_articles` appends the sticky list after the visible rows of the last page:
+/// with the page partly full, the stickies that do not fit finish on the page after it.
+#[test]
+fn a_sticky_list_can_span_the_page_break() {
+    let articles: Vec<Article> = (100..125).map(|aid| marked(aid, aid < 103)).collect();
+    let board = board_with(&articles);
+    let section = board.section(1).unwrap();
+
+    // 25 indexed rows and three stickies are 28 rows over two 20-row pages.
+    let page = query_section(&board, section, 0, ROWS as i32).expect("page 0");
+    assert_eq!(aids(&board, &page), (100..120).collect::<Vec<i32>>());
+    assert_eq!(page.ontop_start_offset, 20);
+
+    let page = query_section(&board, section, 1, ROWS as i32).expect("page 1");
+    // Five visible rows fill the page to 25, and the three stickies follow to 28.
+    assert_eq!(page.count(), 8);
+    assert_eq!(
+        aids(&board, &page),
+        vec![120, 121, 122, 123, 124, 100, 101, 102]
+    );
+    assert_eq!(page.ontop_start_offset, 5);
+    assert_eq!(page.page_count, 2);
+}
+
+/// `section_list_locate` (`section_list_display.c:101`): a position counted twenty to the
+/// page becomes the window's page and row, which is what `KEY_RESIZE` re-derives.
+#[test]
+fn a_twenty_row_index_position_maps_onto_the_window_grid() {
+    assert_eq!(view_position(0, 0, 20), (0, 0));
+    assert_eq!(view_position(1, 19, 20), (1, 19));
+    assert_eq!(view_position(1, 19, 26), (1, 13));
+    assert_eq!(view_position(2, 5, 24), (1, 21));
+    assert_eq!(view_position(3, 0, 10), (6, 0));
+}
+
+/// `section_list_display.c:854-879`: the first key read applies the transport's new size,
+/// answers `KEY_RESIZE`, and the list repaints at the new grid — the page is rebuilt around
+/// the selected row, so a 30-row window shows 26 rows of the same page.
+#[tokio::test]
+async fn a_window_change_rebuilds_the_board_page_at_the_new_grid() {
+    use crate::term::{ByteIo, Pipe, Terminal};
+
+    let articles: Vec<Article> = (100..126).map(post).collect();
+    let mut session = crate::session::offline_session();
+    *session.state.board_mut() = board_with(&articles);
+    session.privs.g_priv |= S_LIST;
+    session.state.publish_roster(Roster::default());
+
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    // The transport records a taller window; the list's first key read takes it and the
+    // redraw arm rebuilds the grid before the `←` from the client closes the screen.
+    term.screen().set(30, 100);
+    let keyed = type_later(client, 250, b"\x1b[D");
+
+    let ended = tokio::time::timeout(
+        Duration::from_secs(10),
+        Listing::run(&mut term, &mut session, "test", 0),
+    )
+    .await
+    .expect("the listing ends on its key");
+    assert!(ended.is_ok(), "{ended:?}");
+    let mut client = keyed.await.unwrap();
+    let drawn = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    assert_eq!(term.rows(), 30);
+    // At 20 rows the first page ends at 119; the redraw at 26 rows brings 125 into view.
+    assert!(drawn.contains("title 125"), "{drawn}");
 }
 
 /// `locate_article_in_section` with `direction == 0`, the page and visible row of a post.
@@ -607,7 +696,7 @@ async fn live_pages_tile_the_list_and_render_it() {
         assert!(page_count > 0, "{} has no page", section.sname);
         assert!(
             matches!(
-                query_section(&board, section, page_count),
+                query_section(&board, section, page_count, ROWS as i32),
                 Err(BrowseError::OutOfRange { .. })
             ),
             "one page past the index of {} is out of range",
@@ -616,7 +705,7 @@ async fn live_pages_tile_the_list_and_render_it() {
 
         let mut rows_of_visible = 0usize;
         for page_id in 0..page_count {
-            let page = query_section(&board, section, page_id).expect("page in range");
+            let page = query_section(&board, section, page_id, ROWS as i32).expect("page in range");
             assert_eq!(page.page_count, page_count);
             assert!(!page.rows.is_empty(), "{} page {page_id}", section.sname);
             // The C `<=` test lets one page hold a row too many; a second one means the
@@ -737,7 +826,8 @@ async fn a_guest_lists_a_real_board_and_leaves() {
     let (sname, sid, first_aid) = {
         let board = state.board();
         let section = first_readable_board(&board, &session.privs);
-        let page = query_section(&board, section, 0).expect("page 0 of a board with posts");
+        let page =
+            query_section(&board, section, 0, ROWS as i32).expect("page 0 of a board with posts");
         let aid = board.article(page.rows[0]).expect("first row").aid;
         (section.sname.clone(), section.sid, aid)
     };
@@ -903,6 +993,7 @@ fn listing_on(board: &Board, page: &Page) -> Listing {
         ontop_start_offset: page.ontop_start_offset,
         page_id: 0,
         selected: 0,
+        page_size: ROWS as i32,
         topic_mode: false,
         topic_tid: -1,
         title_search: String::new(),

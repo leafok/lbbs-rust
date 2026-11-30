@@ -15,8 +15,8 @@ The sections build on each other, so reading top to bottom works.
 | Item | Value |
 | --- | --- |
 | Name | LBBS (Leaflet BBS Daemon) |
-| Version | 1.8.2 |
-| Language | C (40,178 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 27,750 of them the server, the rest its own test programs) |
+| Version | 1.9.0 |
+| Language | C (41,968 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 29,063 of them the server, the rest its own test programs) |
 | License | GPL-3.0-or-later |
 | Author | Leaflet &lt;leaflet@leafok.com&gt; |
 | Reference copy, alongside this repo | `../lbbs` — the C checkout every `file.c:NNN` citation points into; when a round has to change it, the change is committed there |
@@ -95,7 +95,7 @@ Understanding the original makes every porting decision later fall into place.
                                   │  · reads boards/articles/users from shared memory
                                   ▼
                         MySQL (the same database the web board uses)
-                        var/articles/<CID>, data/*.txt, var/*.conf
+                        var/articles/<cols>/<CID>, data/*.txt, var/*.conf
 ```
 
 Two things define that design:
@@ -128,7 +128,7 @@ Instead the whole server is one process running **Tokio** tasks.
 ### 4.2 Same database, same file formats (coexist with the web app)
 
 We read and write `conf/bbsd.conf`, `conf/menu.conf`, `var/menu_merged.conf`, `var/bbs_top_menu.conf`,
-`data/*.txt` and `var/articles/<CID>` exactly as the C server does. Authentication keeps the original
+`data/*.txt` and `var/articles/<cols>/<CID>` exactly as the C server does. Authentication keeps the original
 `SHA2(?, 256)` expression evaluated inside MySQL, so accounts created through the web site log in fine here.
 
 ### 4.3 Deliver in phases, starting with the core loop
@@ -137,7 +137,7 @@ We read and write `conf/bbsd.conf`, `conf/menu.conf`, `var/menu_merged.conf`, `v
 | --- | --- | --- |
 | Phase 1a | daemon startup, both listeners, connection limits, logging, signals, charset prompts, login, menus | **done**, and smoke-tested against the real database |
 | Phase 1b | board list, article list, reading (pager), post/reply, badwords wired to menu actions | **done**, including the write path and the editor |
-| Phase 2 | the digest tree, statistics, the user-profile editor, GBK polish, SSH window size | **mostly done**: the digest tree and its generator, the article counter behind a profile, and both profile texts are in. What is left is GBK corner cases and the SSH window size (§6.3) |
+| Phase 2 | the digest tree, statistics, the user-profile editor, GBK polish, SSH window size | **mostly done**: the digest tree and its generator, the article counter behind a profile, both profile texts and the client's window size are in. What is left is GBK corner cases (§6.3) |
 
 Every phase ends with **a clean compile and a green test run**. We do not pile up broken code and hope.
 
@@ -161,31 +161,31 @@ differently from C, read the deviations section first — the reason is written 
 
 | Rust file | Source lines | Original C | Responsibility | Status |
 | --- | ---:| --- | --- | --- |
-| [src/paths.rs](src/paths.rs) | 118 | `include/bbs.h` etc. | screen size, field lengths, path names | done |
+| [src/paths.rs](src/paths.rs) | 119 | `include/bbs.h` etc. | screen defaults, field lengths, path names | done |
 | [src/daemon.rs](src/daemon.rs) | 352 | `src/main.c`, `src/daemon.c` | command line, `--help`/`--version`, `fork` into background | done |
 | [src/systemd.rs](src/systemd.rs) | 127 | the `HAVE_SYSTEMD_SD_DAEMON_H` blocks of `src/net_server.c` | `READY=1`, `RELOADING=1`, `STOPPING=1` written to `NOTIFY_SOCKET` without libsystemd | done |
 | [src/config.rs](src/config.rs) | 321 | `src/init.c` | reads `conf/bbsd.conf` | done |
 | [src/log.rs](src/log.rs) | 404 | `src/log.c` | the two append-mode log files, `log_restart()` | done |
 | [src/text.rs](src/text.rs) | 252 | `src/str_process.c` | display width (wide chars = 2 columns) and line wrapping | done |
-| [src/term/mod.rs](src/term/mod.rs) | 648 | `src/io.c` | byte pipes, GBK transcoding, `prints`/`iflush`, `igetch` | done |
+| [src/term/mod.rs](src/term/mod.rs) | 1028 | `src/io.c` | byte pipes, GBK transcoding, `prints`/`iflush`, `igetch`, the client's window size | done |
 | [src/term/key.rs](src/term/key.rs) | 417 | `src/io.c` | turns ESC sequences into key codes | done |
-| [src/screen.rs](src/screen.rs) | 799 | `src/screen.c` | clearing, the echo handoff `set_input_echo`, line input `str_input`, pager `display_data` | done |
+| [src/screen.rs](src/screen.rs) | 906 | `src/screen.c` | clearing, the echo handoff `set_input_echo`, line input `str_input`, pager `display_data`, the minimum-size page | done |
 | [src/db.rs](src/db.rs) | 1397 | `src/database.c` etc. | MySQL queries through sqlx | done |
 | [src/board.rs](src/board.rs) | 1150 | `src/section_list_loader.c` | in-memory pools of sections, articles, users | done |
-| [src/browse.rs](src/browse.rs) | 2153 | `src/section_list_display.c`, `src/section_list_loader.c`, `src/menu_proc.c` (the two digest items) | the article list, its keys, reading a post, the saved reading position, and a board's digest tree | done |
-| [src/editor.rs](src/editor.rs) | 1485 | `src/editor.c` | the full-screen editor: rows, window, status row, key handling | done |
+| [src/browse.rs](src/browse.rs) | 2263 | `src/section_list_display.c`, `src/section_list_loader.c`, `src/menu_proc.c` (the two digest items) | the article list, its keys, reading a post, the saved reading position, and a board's digest tree | done |
+| [src/editor.rs](src/editor.rs) | 1593 | `src/editor.c` | the full-screen editor: rows, window, status row, key handling, the reload after a window change | done |
 | [src/post.rs](src/post.rs) | 1090 | `src/article_post.c`, `src/article_del.c`, `src/article_op.c` | post, reply, modify, delete, the 精华 toggle, the article's web link, and the transaction each write runs in | done |
 | [src/viewlog.rs](src/viewlog.rs) | 210 | `src/article_view_log.c` | which posts this user has read | done |
 | [src/favorlog.rs](src/favorlog.rs) | 266 | `src/article_favor.c` | which posts this user starred | done |
-| [src/favorlist.rs](src/favorlist.rs) | 499 | `src/article_favor_display.c`, `src/article_favor.c` (the page query), `src/menu_proc.c` (the `FAVOR_TOPIC` item) | the 我收藏的主题 list: two name columns, the star removed in place, and the board each row opens | done |
-| [src/roster.rs](src/roster.rs) | 469 | `src/user_list_loader.c`, `src/user_stat.c` | the online-user roster and the article counters | done |
-| [src/userinfo.rs](src/userinfo.rs) | 477 | `src/user_info_display.c`, `src/user_list_display.c` (the search), `src/bbs.c` (the level and sign tables) | one user's profile page, and the name search that reaches it | done |
+| [src/favorlist.rs](src/favorlist.rs) | 550 | `src/article_favor_display.c`, `src/article_favor.c` (the page query), `src/menu_proc.c` (the `FAVOR_TOPIC` item) | the 我收藏的主题 list: two name columns, the star removed in place, the board each row opens, and a page that follows a window change | done |
+| [src/roster.rs](src/roster.rs) | 484 | `src/user_list_loader.c`, `src/user_stat.c` | the online-user roster and the article counters | done |
+| [src/userinfo.rs](src/userinfo.rs) | 486 | `src/user_info_display.c`, `src/user_list_display.c` (the search), `src/bbs.c` (the level and sign tables) | one user's profile page, and the name search that reaches it | done |
 | [src/user_info_update.rs](src/user_info_update.rs) | 325 | `src/user_info_update.c`, `src/menu_proc.c` (the two profile items) | the 说明档 and 签名档 editors: one `user_pubinfo` column through the editor, masked, counted and written back | done |
-| [src/userlist.rs](src/userlist.rs) | 493 | `src/user_list_display.c`, `src/menu_proc.c` (the two roster items) | the 线上使用者 and 已注册用户 pages: titles, columns, paging, and the keys between them | done |
+| [src/userlist.rs](src/userlist.rs) | 528 | `src/user_list_display.c`, `src/menu_proc.c` (the two roster items) | the 线上使用者 and 已注册用户 pages: titles, columns, screen-sized paging, and the keys between them | done |
 | [src/loader.rs](src/loader.rs) | 910 | `src/section_list_loader.c` | the incremental refresh task, the article cache files it writes, and each board's digest menu | done |
 | [src/state.rs](src/state.rs) | 304 | the shared-memory segments | what the loader publishes and a session reads | done |
-| [src/cache.rs](src/cache.rs) | 407 | `src/article_cache.c` | render and load `var/articles/<CID>` with its line index | done |
-| [src/data_file_mgr.rs](src/data_file_mgr.rs) | 231 | `src/data_file_mgr.c`, `src/bbs_cmd.c` (the `DATAMGR` entry) | the `@DATAMGR` list: pick one of the eight site texts by number, edit it, preview it, and write the result to both the packaged file and its `.user` copy | done |
+| [src/cache.rs](src/cache.rs) | 542 | `src/article_cache.c` | render and load `var/articles/<cols>/<CID>` at six widths, with its line index | done |
+| [src/data_file_mgr.rs](src/data_file_mgr.rs) | 267 | `src/data_file_mgr.c`, `src/bbs_cmd.c` (the `DATAMGR` entry) | the `@DATAMGR` list: pick one of the eight site texts by number, edit it, preview it, and write the result to both the packaged file and its `.user` copy | done |
 | [src/menu.rs](src/menu.rs) | 1481 | `src/menu.c` | `menu.conf` parsing and navigation | parsing/navigation done, feature bodies not |
 | [src/lml.rs](src/lml.rs) | 542 | `src/lml.c` | LML markup rendering | done |
 | [src/bwf.rs](src/bwf.rs) | 160 | `src/trie_dict.c` etc. | badword matching and masking | done |
@@ -193,13 +193,13 @@ differently from C, read the deviations section first — the reason is written 
 | [src/privilege.rs](src/privilege.rs) | 334 | `src/user_priv.c` | privilege words and levels | done |
 | [src/session.rs](src/session.rs) | 497 | the `BBS_*` globals | one connection's state + online bookkeeping | done |
 | [src/login.rs](src/login.rs) | 475 | `src/login.c` | login, authentication, user-agreement (EULA) | done |
-| [src/bbsnet.rs](src/bbsnet.rs) | 1339 | `src/bbs_net.c`, `src/menu_proc.c` (the `@mod:` dispatcher) | the station table, the shuttle grid, the outbound connect and the two-way relay | done |
-| [src/chicken.rs](src/chicken.rs) | 1032 | `utils/game/chicken.c` | 电子小鸡: one line of fourteen numbers and a name, the naming prompt, the nine things you do with a chicken, and the death that hatches the next egg | done |
+| [src/bbsnet.rs](src/bbsnet.rs) | 1524 | `src/bbs_net.c`, `src/menu_proc.c` (the `@mod:` dispatcher) | the station table, the shuttle grid, the outbound connect, the two-way relay that also forwards the client's window size | done |
+| [src/chicken.rs](src/chicken.rs) | 1083 | `utils/game/chicken.c` | 电子小鸡: one line of fourteen numbers and a name, the naming prompt, the nine things you do with a chicken, single-key input, the resize repaint, and the death that hatches the next egg | done |
 | [src/money.rs](src/money.rs) | 188 | `utils/game/money.c` | 糖糖: the balance a session caches, the deposit that stops at the cap, and the withdrawal that is all or nothing | done |
-| [src/bbs.rs](src/bbs.rs) | 635 | `src/bbs_main.c`, `src/bbs_cmd.c` | the session's own order of events, echo handoff included, `bbs_center` | menu loop done, and every action `conf/menu.conf` binds has a handler (the favourites filter is a menu filter, not an action) |
-| [src/net.rs](src/net.rs) | 378 | `src/net_server.c` | accept, connection limits, graceful drain | done |
-| [src/ssh.rs](src/ssh.rs) | 504 | `src/net_server.c` (the libssh half) | host keys, password auth, the session channel | done |
-| [src/main.rs](src/main.rs) | 507 | `src/main.c`, `src/net_server.c` | startup order, signal handling, `SIGHUP` reload, shutdown | done |
+| [src/bbs.rs](src/bbs.rs) | 668 | `src/bbs_main.c`, `src/bbs_cmd.c` | the session's own order of events, echo handoff included, `bbs_center` and its window-change redraw | menu loop done, and every action `conf/menu.conf` binds has a handler (the favourites filter is a menu filter, not an action) |
+| [src/net.rs](src/net.rs) | 385 | `src/net_server.c` | accept, connection limits, graceful drain | done |
+| [src/ssh.rs](src/ssh.rs) | 525 | `src/net_server.c` (the libssh half) | host keys, password auth, the session channel, the pty window the client asks for and later resizes | done |
+| [src/main.rs](src/main.rs) | 515 | `src/main.c`, `src/net_server.c` | startup order, signal handling, `SIGHUP` reload, shutdown | done |
 | [src/batch.rs](src/batch.rs) | 264 | `utils/lib/db_open.inc.php` + the lines the three scripts repeat | one generator's life: arguments, server root, `conf/bbsd.conf`, database, the PHP's own stdout text and exit bytes | done |
 | [src/section_list.rs](src/section_list.rs) | 149 | `utils/lib/section_list.inc.php` | the class/board hierarchy the generators walk, with the caller's per-board values | done |
 | [src/gen_top.rs](src/gen_top.rs) | 158 | `utils/bin/gen_top.php` | `var/bbs_top.txt` and `var/bbs_top_menu.conf`: the ten hottest posts of the week | done |
@@ -207,10 +207,10 @@ differently from C, read the deviations section first — the reason is written 
 | [src/gen_ex_list.rs](src/gen_ex_list.rs) | 286 | `utils/bin/gen_ex_list.php` | one `var/gen_ex/<SID>` digest tree per board the daemon flagged | done |
 | [src/bin/gen_top.rs](src/bin/gen_top.rs), [gen_section_menu.rs](src/bin/gen_section_menu.rs), [gen_ex_list.rs](src/bin/gen_ex_list.rs) | 30 | the `php utils/bin/*.php` cron lines | three binaries that call the three generators and return the script's exit byte | done |
 
-24 848 lines of server code in `src/`, plus 16 217 lines of tests in `tests/test_<module>.rs` — one file per
-module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 41 065 in total. Each test
+26 140 lines of server code in `src/`, plus 17 229 lines of tests in `tests/test_<module>.rs` — one file per
+module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 43 369 in total. Each test
 file is pulled back into the module it tests by `#[cfg(test)] #[path = "../tests/test_<module>.rs"] mod tests;`,
-so it still sees that module's private items. There are 615 tests: 609 in the library and 6 in the binary. 601
+so it still sees that module's private items. There are 639 tests: 633 in the library and 6 in the binary. 625
 of them need nothing but the checked-out tree; the other 14 are ignored because they read the real database and
 files.
 
@@ -239,7 +239,9 @@ that does not run is described as if it did.
    the session's negotiation is: transcoded as text it reached the login line as junk and swallowed the keys
    typed after it, which is why output looked wrong after `(G)GBK`.
 5. **Line input (`str_input`)** and **pager (`display_data`)** — hidden password entry (a `NOECHO` prompt
-   prints C's `*`/`**` mask), `q` to quit, and the rest of C's key behaviour.
+   prints C's `*`/`**` mask), `q` to quit, and the rest of C's key behaviour. A window change hands the
+   caller the line that was on top and returns `KEY_RESIZE`, so the reader reopens at that line in the new
+   width's cache file (`screen.c:886-902`).
 6. **MySQL queries** — credential checks, board and article indexes, online list, experience accrual.
 7. **In-memory pools** of sections/articles/users (the replacement for shared memory) **plus the incremental
    update logic**.
@@ -263,18 +265,21 @@ that does not run is described as if it did.
 13. **Connection limits**: total `bbs_max_client` and per-IP `bbs_max_client_per_ip`, counted the way the C
     parent counted its children, with the log lines it logged.
 14. **SSH** through russh on the same host keys: password-only auth, the same three tries, one session channel,
-    and the session running the same `bbs_main` as telnet. This is the one front end with no offline test of its
-    own — the §6.2 session that arrives over russh is the check — and the two deliberate differences from C, the
-    ignored window size and the missing 60-second auth clock, are recorded at the head of
-    [`ssh`](src/ssh.rs).
+    the pty size the client asks for and every later `window-change` fed to the session, and the session
+    running the same `bbs_main` as telnet. This is the one front end with no offline test of its own — the §6.2
+    session that arrives over russh is the check — and the one deliberate difference from C, the missing
+    60-second auth clock, is recorded at the head of [`ssh`](src/ssh.rs).
 15. **The session's opening**, in C's order: [`screen::set_input_echo`](src/screen.rs)
     sending `IAC WILL ECHO, IAC WILL SGA` so the client stops echoing what it types, then the two 5-second
     prompts, `bbs_info`, `data/welcome.txt`, the counts line, `var/bbs_top.txt` and the top menu with its
     ten-second board panel.
 16. **The article list of a board** — pages, the pinned rows the last page repeats, the cursor and every key
     that moves it, the thread colours, the `[提示]`/`@`/`N`/`x` markers, the two date shapes, and the
-    scans by author, title and unread posts. Reading a post goes through `var/articles/<CID>` and the same
-    pager, and leaving the board writes `var/section_aid_loc/<UID>` where C wrote it.
+    scans by author, title and unread posts. A page is `screen_list_rows()` rows — the client's window minus
+    four header and footer rows — and a window change redraws the frame and re-numbers the page under the
+    cursor's article (`section_list_display.c:854-883`, `:762-771`), as C does. Reading a post goes through
+    `var/articles/<cols>/<CID>` and the same pager, and leaving the board writes `var/section_aid_loc/<UID>`
+    where C wrote it.
 17. **Which posts are read and which are starred**, per user, in the same tables the web site reads, flushed
     at the same point of the session as C flushed them.
 18. **The write path**, driven from the article list's keys: `article_post`, `article_reply`, `article_modify`
@@ -300,22 +305,27 @@ that does not run is described as if it did.
    head of the first line. The loader makes the same cut itself: a text line that no longer fits its 1,024-byte block
    is broken at the boundary and keeps a line feed there. An Enter typed on a row that has filled its last cell
    leaves its own line feed inside that row rather than opening one for it, so the cursor comes to rest at the head
-   of the row the break opened.
-20. **Writing the article cache.** [`cache::generate`](src/cache.rs)
-   is C's `article_cache_generate` down to the byte, and the loader calls it for every post a pass appends and
-   every `'M'` a replay applies (`section_list_loader.c:333`, `:550`), so `var/articles/<CID>` appears on its
-   own — within a second of the post landing, the same as C. The reference's own cache suite,
-   [`tests/test_article_cache.c`](../lbbs/tests/test_article_cache.c), is replayed here as ten tests that write the
-   same documents and read the files back through a terminal model of their own.
+   of the row the break opened. A window change re-splits the text at the new width and puts the cursor back on
+   the byte of text it stood on (`editor.c:1465-1520`).
+20. **Writing the article cache.** [`cache::generate_all`](src/cache.rs)
+   is C's `article_cache_generate_all` down to the byte, once per bucket of `ARTICLE_CACHE_WIDTHS`
+   (`article_cache.c:46`) — 80, 100, 120, 160, 200 and 240 columns — and the loader calls it for every post a
+   pass appends and every `'M'` a replay applies (`section_list_loader.c:334`, `:551`), so
+   `var/articles/<cols>/<CID>` appears on its own — within a second of the post landing, the same as C. The
+   reference's own cache suite, [`tests/test_article_cache.c`](../lbbs/tests/test_article_cache.c), is replayed
+   here test for test, writing the same documents and reading the files back through a terminal model of their
+   own.
 21. **The two roster pages and the profile behind them** — `user_list_display(1)` and `user_list_display(0)`
     ([`userlist::user_list_display`](src/userlist.rs)), reached from the
     top menu's `线上使用者`/`已注册用户` items and from nothing else. Both are one screen with the other flag: the
-    title line, the column headers, 20 rows a page, and the keys `k`/`j`/`p`/`n`/`↑`/`↓`/`Home`/`End`/`PgUp`/`PgDn`
+    title line, the column headers, `screen_list_rows()` rows a page — 20 on a 24-row terminal — and the keys
+    `k`/`j`/`p`/`n`/`↑`/`↓`/`Home`/`End`/`PgUp`/`PgDn`
     over them — including C's habit of letting one key do both jobs at once, so `Home` on the last row of a page
     sets page one *and* moves the cursor, and `Enter` on a row opens that user's profile
     ([`userinfo::user_info_display`](src/userinfo.rs)) before the page
     repaints. `s` runs the name search inside the list, `h` shows the reader help, `N` rotates to the tail and `P`
-    to the head. The three duration columns are `gmtime` of a raw second count read as a date, which is why an hour
+    to the head, and a window change re-numbers the page under the cursor's user (`user_list_display.c:393-401`).
+    The three duration columns are `gmtime` of a raw second count read as a date, which is why an hour
     of idleness prints `0"` and a login a year old prints `1年0天`.
 22. **The sysop's 关闭系统 item** — `shutdown_bbs` (`menu_proc.c:176-193`), question and all. Its answer is one
    character wide and starts out holding the default `N`, so `get_data` refuses what is typed over it with a bell
@@ -340,9 +350,11 @@ that does not run is described as if it did.
    name in 20), the date and the title cut to the 59 cells that are left — with `● ` for a thread head and `[转载]`
    for a transship, but without the board list's collapsing of repeated `Re: ` prefixes. The star list is read
    through `query_favor_articles` (`article_favor.c:450-518`), whose flush-and-merge runs first, so `-` removes a row
-   for good before the page is drawn again. C's three loose ends are kept: `KEY_NULL` is logged and then behaves like
+   for good before the page is drawn again. Its pages are `screen_list_rows()` rows tall like the board list's
+   (`:317`), and a window change redraws the frame and re-derives page and cursor from the row's place in the whole
+   list (`:347-356`). C's three loose ends are kept: `KEY_NULL` is logged and then behaves like
    `Esc`; `UNSET_FAVOR` has no `break` and falls into the refresh `CHANGE_PAGE` does; and after `LOCATE_ARTICLE` only
-   rows 4-23 and the bottom row are redrawn, never the header, so the board the reader came back from leaves its own
+   the list rows and the bottom row are redrawn, never the header, so the board the reader came back from leaves its own
    title on the screen. A removal that makes the retained `page_id` unreachable — the last row of the last page —
    ends the list instead of clamping to the new tail, as C's out-of-range check does.
 25. **The three batch generators** — `utils/bin/gen_top.php`, `gen_section_menu.php` and `gen_ex_list.php`, now
@@ -404,7 +416,11 @@ that does not run is described as if it did.
    from the birth day and month rather than stored. The screen is C's: the picture `age` picks, the `生日` month and
    day beside a `糖糖` balance padded to eight columns, the two help rows, and the nine actions that answer one key at
    a time — 吃饭, 吃零食, 清理鸡舍, 猜拳, 目前战绩, 买饲料, 买零食, 吃大补丸, 卖鸡 — plus `c` 改名字, `k` 杀鸡,
-   `t` 休息 and `q` 退出. Every
+   `t` 休息 and `q` 退出. The question is answered one key at a time — C's `ask_command`
+   (`chicken.c:421-458`), which resets the input buffer and waits `MIN(idle, 60)` seconds for a single
+   `igetch_t` — so no action needs Enter, and a window change during the question returns to the top of the
+   loop, which takes the new size, waits out the `终端窗口过小` page if it must, and repaints the chicken and the
+   question (`chicken.c:473-504`). Every
    number moves the way C moves it, including the ones nobody would choose: the rest screen paints over a tired
    chicken and then runs the action anyway, `tiredstrong` only clears for a player who can pay fifty 糖糖, a deposit
    the database refuses leaves the chicken unsold with `无法存钱，放弃交易！`, and two hundred and one grams dies.
@@ -417,7 +433,10 @@ that does not run is described as if it did.
     `BBS_max_user_idle_time` seconds ([`net::IDLE_LIMIT`](src/net.rs), `include/bbs.h:36`); before that it repaints
     (`bbs_main.c:169-206`, `menu_proc.c:295-330`). The panel has one more condition: it belongs to the root menu
     alone, and only moves ten seconds after the last key (`bbs_main.c:179`), so an open submenu stops the rotation
-    instead of repainting it under the submenu's own screen.
+    instead of repainting it under the submenu's own screen. `KEY_RESIZE` is neither a key nor a timeout: each
+    loop takes it, waits out a window below 80x24, repaints what it owns and restarts its clock — panel, header,
+    footer and menu for the root screen (`bbs_main.c:208-222`), header, footer and the ten rows for the top-ten
+    list (`menu_proc.c:349-360`).
 31. **累计访问人次** — the visit total the welcome page quotes, which C loads in the same pass as the online list
     and not on its own schedule ([`user_list.c:372`](../lbbs/src/user_list.c), reached from `:619-660`). The
     reload queries the list, then `SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1`, and publishes the two
@@ -445,12 +464,26 @@ that does not run is described as if it did.
     for its address hands the total slot back rather than leaking one per rejection. And a reply's title buffer is
     the size C's array is ([`post::TITLE_REPLY_BUF_LEN`](src/post.rs)): `BBS_article_title_max_len + sizeof("Re: ")`
     counts the terminator twice over (`article_post.c:761`), so 165 bytes, not the 161 of a new post (`:44`).
+35. **The client's window size, as state** — no screen is laid out for a fixed 80x24 any more. A telnet
+    client's `NAWS` answer is read out of the byte stream (the `IAC`/`SB` envelope never reaches the GBK
+    converter, and the session offers `DO NAWS` before the first screen, `net_server.c:470-477`), an SSH
+    client's `pty_request` and every later `window-change` arrive through russh, and both land in one
+    [`ScreenSize`](src/term/mod.rs)
+    shared between the session and its transport — the port's stand-in for C's two process globals. `set`
+    only records a request; the next key read applies it and answers `KEY_RESIZE` (`io.h:28`), which is C's
+    `io_screen_set_size`/`io_screen_take_resize` split (`io.h:104-108`, `io.c:124-145`), so no screen ever
+    sees a half-changed grid. Sizes clamp to 24-200 rows and 80-240 columns, and anything smaller is the
+    `终端窗口过小` page with its one-minute wait (`screen.c:100-120`). Each screen then takes its height from
+    `screen_list_rows()` (`screen.c:94-97`) — the pager (item 5), the board list (item 16), the editor
+    (item 19), the rosters (item 21), the favourites (item 24), the chicken (item 29), the menu clocks
+    (item 30) — while the article cache follows the width through its six buckets (item 20), and the shuttle
+    forwards the client's size to the station it dialled (item 23).
 
 ### 6.2 Verified against the live board database
 
 A guest telnet session answers the two 5-second prompts, takes `data/welcome.txt` in one screen the way C's file
 cache wraps it, logs in as `guest`, opens `B` → a board → the article list, reads a real post out of
-`var/articles/<CID>` through the pager, and is refused `^P`. The same list then takes the digest key `m` from a
+`var/articles/<cols>/<CID>` through the pager, and is refused `^P`. The same list then takes the digest key `m` from a
 guest: the gate refuses it in silence, so the only bytes that come back are the repaint of the rows.
 The same session arrives over russh SSH: password
 auth, the welcome page, the pager.
@@ -464,10 +497,10 @@ in a transaction that is dropped instead of committed: the flag and the author's
 transaction is still open, and again after the rollback took them. A rolled-back `INSERT` does advance
 `bbs_article_op`'s auto-increment counter, which is the only mark any of this left.
 
-Booted with an empty `var/articles/`, the loader re-rendered every cache file the C server's tree holds — 28 220
-of them, in about two seconds — and each byte matched the file C had written for the same post, including the
-`strftime` header line, which is why the server installs the `en_US.UTF-8` locale before it starts. The one file
-C's tree did not have was the newest post on the board.
+Booted with an empty `var/articles/`, the loader re-rendered every cache file the C server's tree holds at the
+80-column bucket — 28 220 of them, in about two seconds — and each byte matched the file C had written for the
+same post, including the `strftime` header line, which is why the server installs the `en_US.UTF-8` locale before
+it starts. The one file C's tree did not have was the newest post on the board.
 
 What the idle daemon asks the database for is measurable without writing anything: `SHOW GLOBAL STATUS LIKE
 'Com_select'` rises by 34 per 15 seconds with nobody connected — one AID scan and one op-log replay per second,
@@ -485,8 +518,7 @@ PHP and in `gen_top`'s `#[ignore]`-marked parity test to the same ten years (2 5
 
 ### 6.3 ⬜ Not done
 
-1. **Phase 2 polish**: GBK corner cases, the SSH window size (deliberately ignored, see the header of
-   `src/ssh.rs`), and a side-by-side comparison with C over the whole phase-1 surface.
+1. **Phase 2 polish**: GBK corner cases, and a side-by-side comparison with C over the whole phase-1 surface.
 
 Two entries left this list, and neither of them was work waiting to be done. The 说明档/签名档
 editors are item 28. The "statistics page" beside them was a name for `src/user_stat.c`, which is not a screen at
@@ -511,7 +543,7 @@ wired and unit-tested". The first account that really posts should do it against
 | MySQL | 8.x | the database that holds the board's data |
 | Linux | — | development and verification happen on Linux |
 | macOS | 11 or newer (arm64) | built and tested there natively: the whole suite passes. The daemon itself was only taken as far as `Db::connect()`, since everything after it needs a database. Cross-building from Linux needs two things a Mac has anyway: a clang that takes Apple flags, which `aws-lc-sys` and `ring` need — zig's does — and `.tbd` stubs naming `libiconv` (`libc`'s own link declaration) and `CoreFoundation` (chrono's time-zone backend), which otherwise come from `MacOSX.sdk` |
-| Windows | 10 or newer (x86_64, GNU toolchain) | builds and links against mingw-w64, and its test binaries pass under wine: 585 library tests plus the six in the binary. The four a unix build has are `#[cfg(unix)]` on purpose — the three `systemd` socket-address tests, and the article-cache byte comparison, whose C fixture spells the time zone `CST` where the port can only write a UTC offset |
+| Windows | 10 or newer (x86_64, GNU toolchain) | builds and links against mingw-w64, and its test binaries run under wine. The four a unix build has are `#[cfg(unix)]` on purpose — the three `systemd` socket-address tests, and the article-cache byte comparison, whose C fixture spells the time zone `CST` where the port can only write a UTC offset |
 | Locale | `en_US.UTF-8` | `locale -a` must list it: the server installs it before it writes any article cache, as C does, and refuses to start without it |
 
 `cargo` is Rust's build-and-test tool and comes with the toolchain. Run everything from the `lbbs-rust/` directory.
@@ -519,14 +551,14 @@ wired and unit-tested". The first account that really posts should do it against
 ```bash
 cd lbbs-rust
 cargo build            # compile the library and the binary
-cargo test             # 589 tests that need no database (14 more are opt-in, see 7.2)
+cargo test             # 619 tests that need no database (14 more are opt-in, see 7.2)
 cargo fmt              # the tree is rustfmt-clean; run it before you commit
 ```
 
 A healthy run looks like this:
 
 ```
-test result: ok. 589 passed; 0 failed; 14 ignored; 0 measured; 0 filtered out
+test result: ok. 619 passed; 0 failed; 14 ignored; 0 measured; 0 filtered out
 ...
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
@@ -583,7 +615,7 @@ write their output under `/tmp`, and compare it with the reference PHP's own fil
 These are the heart of the porting quality gate: they check that Rust interprets the files **C actually
 generated** the same way C did. Four of them go further and drive a session against the live board pool —
 the page tiling and the row text of every board, two guests who each open a real board, one of whom reads
-a real post out of `var/articles/<CID>` and leaves, and both roster pages drawn from the loaded `user` and
+a real post out of `var/articles/<cols>/<CID>` and leaves, and both roster pages drawn from the loaded `user` and
 `user_online` tables, paged to the end and closed with `Esc`.
 
 > **Careful**: `--ignored` **connects to the real board database**. The session tests only read: the online
@@ -743,7 +775,7 @@ lbbs-rust/                      ← the server root (§7.3)
 │   ├── bbs_top_menu.conf      ← the top-ten menu as generated, by the same run (§7.4)
 │   ├── gen_ex/<SID>           ← one board's digest tree, rewritten by gen_ex_list
 │   ├── chicken/<UID>          ← one user's 电子小鸡 record, with chicken/log beside it; made at startup
-│   ├── articles/<CID>         ← article bodies — data, not configuration; see below
+│   ├── articles/<cols>/<CID>  ← article bodies, one file per width bucket — data, not configuration; see below
 │   ├── section_aid_loc/<UID>  ← "last read article" state, written as people browse
 │   └── known_hosts            ← the far side's key, learned the first time this board shuttles out
 └── log/                       ← bbsd.log and error.log
@@ -764,12 +796,15 @@ Three of those need a word of explanation:
   for k in rsa ed25519 ecdsa; do ssh-keygen -t $k -f conf/ssh_host_${k}_key -N '' -q; done
   ```
 - **`var/articles/` is content, and the server generates it.** The `bbs` table holds the index, `bbs_content`
-  holds the body text, and the file a reader sees is rendered from the two into `var/articles/<CID>`; a missing
-  file is a hard error, logged as
-  `article_cache_load(aid=…, cid=…) error`, exactly as in C. The loader writes those files as it ingests a post
-  ([`cache::generate`](src/cache.rs) is that renderer), so an empty
-  directory fills itself from the database — the test board's 28 000 files and 130 MB in about two seconds —
-  and nothing has to be copied from another tree. It stays out of git, which `.gitignore` already does.
+  holds the body text, and the file a reader sees is rendered from the two into `var/articles/<cols>/<CID>`,
+  once per width bucket (§6.1 item 20); a missing 80-column file is a hard error, logged as
+  `article_cache_load(aid=…, cid=…) error`, exactly as in C, and a missing narrower bucket falls back to 80
+  with `Cache of cid=… for … columns missing, falling back to 80 columns`
+  (`article_cache.c:407-422`). The loader writes those files as it ingests a post
+  ([`cache::generate_all`](src/cache.rs) is that renderer, six files per post), so an empty
+  directory fills itself from the database — the live tree's 28 220 posts re-rendered byte for byte in the
+  80-column bucket in about two seconds — and nothing has to be copied from another tree. It stays out of
+  git, which `.gitignore` already does.
 
 Rust keeps these names in [src/paths.rs](src/paths.rs)
 and resolves them relative to the server root held by [`Session`](src/session.rs).
@@ -858,6 +893,7 @@ The cells that are still ⬜ are the screens behind those keys — see §6.3.
 | `fork()` per connection | Tokio tasks, one process | safety, resource use, and far fewer MySQL connections |
 | process-global `BBS_*` | `Session` / `AppState` fields | state must be explicit once many sessions share a process |
 | POSIX shared memory + semaphores + `mprotect` | `Arc<RwLock<...>>` | same reason |
+| the screen grid as process globals, `screen_rows`/`screen_cols` (`io.c:65-66`), with `io_screen_set_size` only recording a request and `io_screen_take_resize` applying it (`io.c:81-146`) | one `Arc<ScreenSize>` per session, handed to its transport as well ([`term::ScreenSize`](src/term/mod.rs)) | C's two steps have to stay — a resize arrives from another thread while a reader still holds positions computed for the old grid — and keeping the grid per session rather than per process is what lets two clients at different sizes share one daemon |
 | `mysql_real_escape_string` + `sprintf` SQL | sqlx **bound parameters** | removes the SQL-injection class of bugs at the root |
 | transactions left open until `mysql_close` | explicit `commit` / `rollback` on every path | a pooled connection handed back with an open transaction corrupts the next user |
 | `setenv("TZ", ...)` + `tzset()` | stored in `Session::user_tz` | mutating the process environment would leak into other sessions |
@@ -892,6 +928,7 @@ app disagrees with us. These behaviours are therefore reproduced verbatim and pi
 | A delete ending exactly at the end of a data line keeps **the display row the cursor sat on** as a zero-width row: `editor_data_delete` re-splits that one line from the edited row, not from its head (`editor.c:714-734`) | [`EditorData::delete`](src/editor.rs) | re-wrapping from the head drops the row, the cursor's line then runs past the end of the document, and the next keystroke is located back onto row 0 — which types over the first line |
 | The naming prompt **starts out holding `宝宝`** (`chicken.c:175`) and `get_data` counts that prefill as the beginning of the line (`screen.c:326`), so Enter alone names the chicken 宝宝 and a typed name rides on it: `宝宝` then `新鸡` is accepted as `宝宝新鸡` | [`chicken::create_a_egg`](src/chicken.rs) | the same buffer seeds the 改名字 prompt with the current name, so an editor that cleared the prefill would rename the chicken to something its owner never typed |
 | `chictime` is **read and never assigned**: `show_chicken` (`chicken.c:221-229`) thins and dirties a chicken past 200 of them, and no line in `chicken.c` sets the field, so the starved-and-dirty coop C describes cannot happen | [`chicken::show_chicken`](src/chicken.rs) | it is a documented feature of the game that the code does not deliver; delivering it would be a design change, and the field is kept so the record still parses the same fourteen numbers |
+| The site's text files are **split at 80 columns when they are loaded** (`file_loader.c:87`), so a wider client sees the help pages, `welcome.txt` and the active-board panel wrapped at 80, and a resize only redraws the pager around those same lines from the one that was on top (`screen.c:994-1001`) | [`display_file`](src/screen.rs) pre-splits at `SCREEN_COLS` and pages the same offsets; only the frame follows the window | re-splitting per client width would change the page count and the line a reader resumes on, diverging from every help screen C ever showed; the article cache got its per-width buckets for exactly this reason, and these files did not |
 
 That is the rule this table runs by: an entry leaves it only when the reference has already left, never because we
 decided the C was wrong.
@@ -966,12 +1003,15 @@ A: Point `conf/bbsd.conf` at a **backup or test database**, and keep `db_passwor
 committed, never printed).
 
 **Q: Where is an article's body?**
-A: `var/articles/<CID>`. `CID` is the column the `bbs` index row carries (`UNIQUE KEY CID`) and the primary key
-of its `bbs_content` body — there is no `article` table. C opened the file with `fopen`; the port opens it the
+A: `var/articles/<cols>/<CID>`, one file per width bucket. `CID` is the column the `bbs` index row carries
+(`UNIQUE KEY CID`) and the primary key of its `bbs_content` body — there is no `article` table. `<cols>` is
+the largest of `ARTICLE_CACHE_WIDTHS` (80, 100, 120, 160, 200, 240) that is no wider than the reader's window,
+so a classic 80-column terminal reads the 80 bucket, and a missing narrower file falls back to the 80-column one
+with a log line. The port opens the file the
 same way
-([`cache::load`](src/cache.rs), called from
+([`cache::load_width`](src/cache.rs), called from
 [`browse`](src/browse.rs)) and writes it from the loader
-([`cache::generate`](src/cache.rs), called from
+([`cache::generate_all`](src/cache.rs), called from
 [`loader`](src/loader.rs)). A live guest read of a real post is covered
 by section 6.2.
 
@@ -996,6 +1036,7 @@ next key, and page with space.
 | done | the menu actions left: the two profile editors (§6.1 item 28), and finding out what `M_FAVOR_SECTION` is — a menu filter, already ported | the top menu has no key that only logs |
 | done | the two `libgame.so` entries `@RunMBEM` names: 电子小鸡 and the 糖糖 it spends (§6.1 item 29) | the chicken page, its nine actions and its death run against a record file, with no database write outside a money transaction |
 | done | the C behaviours the first pass left out: the two connection limits read at each accept, the `-h`/`-C` command surface, `@RELOADCONF`, the load-path log lines, the menu clocks and the panel rotation (§6.1 items 30–34) | each of them has an offline test, and `bbsd -C` answers the six configure keys on column 24 |
+| done | the client's window size: telnet `NAWS`, the SSH pty, `KEY_RESIZE` through the pager, the lists, the editor, the menus and the chicken, and the article cache's six width buckets (§6.1 item 35) | a session changes size under each of those screens and the next key acts where a C session's would; the 80-column cache files still match C's byte for byte (§6.2) |
 | last | a side-by-side comparison with C over the whole phase-1 surface | the same actions produce the same screen |
 
 ---
