@@ -309,7 +309,7 @@ pub fn append_articles_into(board: &mut Board, rows: &[ArticleRow]) -> Result<us
     Ok(appended)
 }
 
-/// `UTF8_fixed_width` as the C loader child sees it (`str_process.c:22`). A client's
+/// `UTF8_fixed_width` as the C loader child sees it (`str_process.c:23`). A client's
 /// `(V)变宽/(F)定宽` answer only changes that global in the client's own process, so every
 /// cache file the loader writes is measured at the fixed-width default.
 pub const CACHE_FIXED_WIDTH: bool = true;
@@ -341,7 +341,7 @@ pub fn generate_caches_from_rows(
             continue;
         };
         let article = article_from_row(row, board);
-        // `content == NULL` is the `NULL pointer error` of `article_cache.c:78`, which in C
+        // `content == NULL` is the `NULL pointer error` of `article_cache.c:81-84`, which in C
         // breaks the batch with `ret = -4` before the row is even reached.
         let Some(content) = row.content.as_deref() else {
             tracing::error!(

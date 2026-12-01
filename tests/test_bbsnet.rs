@@ -60,13 +60,13 @@ fn root_with_conf(name: &str, body: &str) -> PathBuf {
     root
 }
 
-fn station(host: &str, port: u16, use_ssh: u8, charset: &str) -> Station {
+fn station(host: &str, port: u16, tunnel: Tunnel, charset: &str) -> Station {
     Station {
         org_name: "测试单位".into(),
         site_name: "回声站".into(),
         host_name: host.into(),
         port: port.to_string(),
-        use_ssh,
+        tunnel,
         charset: charset.into(),
     }
 }
@@ -111,8 +111,9 @@ fn conf_keeps_valid_stations_and_skips_broken_lines() {
 	水木社区   新水木 bbs.newsmth.net\t23\tN\tUTF-8
 
 LBBS MyBBS 127.0.0.1 0022 y GBK
-只收SSH 站甲 127.0.0.1 22 Y UTF-8
+只收SSH 站甲 127.0.0.1 22 S UTF-8
 别的标记 站乙 127.0.0.1 22 X UTF-8
+小写s 站丙 127.0.0.1 23 s UTF-8
 坏端口 站 127.0.0.1 22x Y UTF-8
 缺字段 站 127.0.0.1 23
 错标记 站 127.0.0.1 23 YY UTF-8
@@ -121,7 +122,7 @@ LBBS MyBBS 127.0.0.1 0022 y GBK
     );
 
     let stations = load_conf(&root).unwrap();
-    assert_eq!(stations.len(), 4);
+    assert_eq!(stations.len(), 5);
     // Tabs, runs of spaces and the trailing newline are all one delimiter to `strtok_r`.
     assert_eq!(
         stations[0],
@@ -130,13 +131,14 @@ LBBS MyBBS 127.0.0.1 0022 y GBK
             site_name: "新水木".into(),
             host_name: "bbs.newsmth.net".into(),
             port: "23".into(),
-            use_ssh: 0,
+            tunnel: Tunnel::Telnet,
             charset: "UTF-8".into(),
         }
     );
-    // The port keeps the token rather than the number, and the flag is case-sensitive: `y`
-    // lets a Telnet session use the tunnel, `Y` insists the session itself came in over SSH,
-    // and every other single letter is plain Telnet.
+    // The port keeps the token rather than the number. In the 1.10.0 flag set `N`/`n` is plain
+    // Telnet, `Y`/`y` opens the SSH tunnel to any session and `S` — uppercase only, so a stray
+    // `s` left in an old config means Telnet again — restricts it to sessions that themselves
+    // came in over SSH. Any other letter is Telnet with a line in the log.
     assert_eq!(
         stations[1],
         Station {
@@ -144,12 +146,13 @@ LBBS MyBBS 127.0.0.1 0022 y GBK
             site_name: "MyBBS".into(),
             host_name: "127.0.0.1".into(),
             port: "0022".into(),
-            use_ssh: USE_SSH_ANY_SESSION,
+            tunnel: Tunnel::Ssh,
             charset: "GBK".into(),
         }
     );
-    assert_eq!(stations[2].use_ssh, USE_SSH_SESSION_ONLY);
-    assert_eq!(stations[3].use_ssh, 0);
+    assert_eq!(stations[2].tunnel, Tunnel::SshLocalOnly);
+    assert_eq!(stations[3].tunnel, Tunnel::Telnet);
+    assert_eq!(stations[4].tunnel, Tunnel::Telnet);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -172,7 +175,7 @@ fn grid_walks_four_stations_to_a_row() {
         site_name: "站名".into(),
         host_name: "bbs.test".into(),
         port: "23".into(),
-        use_ssh: 0,
+        tunnel: Tunnel::Telnet,
         charset: "UTF-8".into(),
     };
 
@@ -236,7 +239,7 @@ async fn detail_rows_pad_by_display_cells() {
         site_name: "LBBS".into(),
         host_name: "bbs.test".into(),
         port: "2323".into(),
-        use_ssh: USE_SSH_ANY_SESSION,
+        tunnel: Tunnel::Ssh,
         charset: "GBK".into(),
     };
     selchange(&mut term, &station).await;
@@ -294,7 +297,7 @@ async fn an_ssh_station_needs_an_ssh_login() {
     let root = std::env::temp_dir().join(format!("lbbs-bbsnet-sshgate-{}", std::process::id()));
     let (mut term, mut client) = pair();
     let mut session = shuttle_session(&root, false);
-    let station = station("127.0.0.1", 2322, USE_SSH_SESSION_ONLY, "UTF-8");
+    let station = station("127.0.0.1", 2322, Tunnel::SshLocalOnly, "UTF-8");
 
     // C returns 0 before it resolves anything, so this cannot reach the network.
     let (code, mut seen) = tokio::join! {
@@ -312,15 +315,15 @@ async fn an_ssh_station_needs_an_ssh_login() {
     assert!(!seen.contains("请输入用户名"), "{seen}");
 }
 
-/// `y` is the looser answer: a session that came in over Telnet still reaches the SSH tunnel,
-/// so the refusal belongs to the `Y` value alone.
+/// `Y`/`y` is the looser answer: a session that came in over Telnet still reaches the SSH
+/// tunnel, so the refusal belongs to the `S` value alone.
 #[tokio::test]
-async fn a_lowercase_y_station_lets_a_telnet_session_tunnel() {
+async fn an_any_session_ssh_station_lets_a_telnet_session_tunnel() {
     let root = std::env::temp_dir().join(format!("lbbs-bbsnet-sshany-{}", std::process::id()));
     let (mut term, mut client) = pair();
     let mut session = shuttle_session(&root, false);
     // A name that will not resolve, so the test stops short of any real connection.
-    let station = station("no-such-station.invalid", 23, USE_SSH_ANY_SESSION, "UTF-8");
+    let station = station("no-such-station.invalid", 23, Tunnel::Ssh, "UTF-8");
 
     let (code, seen) = tokio::join! {
         connect(&mut term, &mut session, &station),
@@ -347,7 +350,7 @@ async fn a_name_that_will_not_resolve_is_reported() {
     let root = std::env::temp_dir().join(format!("lbbs-bbsnet-dns-{}", std::process::id()));
     let (mut term, mut client) = pair();
     let mut session = shuttle_session(&root, false);
-    let station = station("no-such-station.invalid", 23, 0, "UTF-8");
+    let station = station("no-such-station.invalid", 23, Tunnel::Telnet, "UTF-8");
 
     let (code, mut seen) = tokio::join! {
         connect(&mut term, &mut session, &station),
@@ -388,7 +391,7 @@ async fn the_relay_carries_both_ways_in_the_station_charset() {
 
     let (mut term, mut client) = pair();
     let mut session = shuttle_session(&root, false);
-    let station = station("127.0.0.1", port, 0, "GBK");
+    let station = station("127.0.0.1", port, Tunnel::Telnet, "GBK");
 
     let (code, seen) = tokio::join! {
         connect(&mut term, &mut session, &station),
@@ -423,7 +426,7 @@ async fn a_station_charset_the_converter_lacks_is_refused() {
     let (mut term, mut client) = pair();
     term.set_charset(Charset::Utf8);
     let mut session = shuttle_session(&root, false);
-    let station = station("127.0.0.1", port, 0, "BIG5");
+    let station = station("127.0.0.1", port, Tunnel::Telnet, "BIG5");
 
     // The failure comes where C opens its descriptors, after the connect and its message, and
     // C's answer for it is `-1` with nothing more on screen.
@@ -642,7 +645,7 @@ async fn the_relay_answers_naws_and_reports_a_later_resize() {
     let (mut term, mut client) = pair();
     let size = term.screen();
     let mut session = shuttle_session(&root, false);
-    let station = station("127.0.0.1", port, 0, "UTF-8");
+    let station = station("127.0.0.1", port, Tunnel::Telnet, "UTF-8");
 
     let (code, seen) = tokio::join! {
         connect(&mut term, &mut session, &station),

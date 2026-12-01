@@ -60,9 +60,10 @@ pub const FILE_PATH_LEN: usize = 4096;
 /// `CHARSET_MAX_LEN` (`include/io.h:99`), the width of a charset name such as `UTF-8` or `GBK`.
 pub const CHARSET_MAX_LEN: usize = 20;
 
-/// `SCREEN_ROWS`/`SCREEN_COLS` (`io.h:102-103`): the grid a session starts at before the client
-/// reports another. The effective size afterwards lives in [`crate::term::ScreenSize`]; these
-/// two remain the defaults and the width of the classic article cache bucket.
+/// The `SCREEN_ROWS_MIN`/`SCREEN_COLS_MIN` floor (`io.h:104-105`): the grid a session starts at
+/// before the client reports another. The effective size afterwards lives in
+/// [`crate::term::ScreenSize`]; these two remain the defaults and the width of the classic
+/// article cache bucket.
 pub const SCREEN_ROWS: usize = 24;
 pub const SCREEN_COLS: usize = 80;
 pub const LINE_BUFFER_LEN: usize = 1024;

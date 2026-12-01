@@ -16,7 +16,7 @@ pub struct Split {
 }
 
 /// Length of the UTF-8 sequence implied by a lead byte, reproducing the bit-shift loop
-/// in `str_process.c:65-79`. Bytes >= 0x80 always start a sequence, so a stray
+/// in `str_process.c:66-80`. Bytes >= 0x80 always start a sequence, so a stray
 /// continuation byte yields 1, matching the C behaviour on malformed input.
 pub fn seq_len(lead: u8) -> usize {
     let mut c = lead & 0xf0;
@@ -47,7 +47,7 @@ pub fn multibyte_width(buf: &[u8], n: usize, fixed: bool) -> usize {
     }
 }
 
-/// `str_length` from `str_process.c:24`.
+/// `str_length` from `str_process.c:25`.
 pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     let mut total = 0usize;
     let mut i = 0usize;
@@ -87,29 +87,45 @@ pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     total
 }
 
-/// `split_line` from `str_process.c:104`. Returns the largest prefix whose display
+/// `split_line` from `str_process.c:105`. Returns the largest prefix whose display
 /// width fits `max_display_len`, plus one extra byte when the prefix ends in `\n`.
 pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed: bool) -> Split {
+    // A byte bound on top of the cell budget, so a run of invisible characters cannot grow
+    // the line without limit (`:119`). Four bytes is the widest a UTF-8 character gets.
+    let max_line_bytes = max_display_len.saturating_mul(4).saturating_add(4);
     let mut i = 0usize;
     let mut display_len = 0usize;
 
     while i < buf.len() {
         let c = buf[i];
         if c == b'\r' || c == b'\x07' {
+            if i >= max_line_bytes {
+                break;
+            }
             i += 1;
             continue;
         }
 
         if skip_ctrl_seq && c == 0x1b && buf.get(i + 1) == Some(&b'[') {
-            // Unlike `display_width`, this variant scans forward to the next `m` and
-            // consumes it. With no `m` at all the C original runs to the end of the
-            // string and swallows everything after the escape; the port clamps instead
-            // so the returned byte count can never exceed the buffer.
-            i += 2;
-            while i < buf.len() && buf[i] != b'm' {
-                i += 1;
+            // `:134-159`: parameters are digits, `;` and `?`, and only a run closed by `m`
+            // or another letter counts as a sequence. An unterminated one loses the scanned
+            // prefix alone, so the byte that stopped the scan is still measured as text.
+            let mut k = i + 2;
+            while k < buf.len()
+                && buf[k] != 0
+                && (buf[k].is_ascii_digit() || buf[k] == b';' || buf[k] == b'?')
+            {
+                k += 1;
             }
-            i = (i + 1).min(buf.len());
+            match buf.get(k) {
+                Some(b) if *b == b'm' || b.is_ascii_alphabetic() => i = k + 1,
+                // A NUL or the end of the buffer closes the line where the scan stopped.
+                None | Some(0) => {
+                    i = k;
+                    break;
+                }
+                _ => i = k,
+            }
             continue;
         }
 
@@ -118,6 +134,9 @@ pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed
             let n = want.min(buf.len() - i).max(1);
             let w = multibyte_width(&buf[i..i + n], n, fixed);
             if display_len + w > max_display_len {
+                break;
+            }
+            if w == 0 && i + n > max_line_bytes {
                 break;
             }
             display_len += w;
@@ -167,7 +186,7 @@ impl Wrapped {
     }
 }
 
-/// `split_data_lines` from `str_process.c:190`, capped at `max_lines` display lines.
+/// `split_data_lines` from `str_process.c:222`, capped at `max_lines` display lines.
 pub fn split_data_lines(
     buf: &[u8],
     max_display_len: usize,
@@ -207,7 +226,7 @@ pub fn split_data_lines(
     Wrapped { offsets, widths }
 }
 
-/// `str_filter` from `str_process.c:224`, in place over a byte buffer.
+/// `str_filter` from `str_process.c:256`, in place over a byte buffer.
 pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
     let src = std::mem::take(buf);
     buf.reserve(src.len());
@@ -219,11 +238,21 @@ pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
             continue;
         }
         if skip_ctrl_seq && c == 0x1b && src.get(i + 1) == Some(&b'[') {
-            i += 2;
-            while i < src.len() && src[i] != b'm' {
-                i += 1;
+            // `:268-293`: only a run of parameters closed by `m` or another letter is a
+            // sequence and may be dropped whole. Otherwise the byte that stopped the scan
+            // stays in the text, and a NUL ends it there as it does in C.
+            let mut k = i + 2;
+            while k < src.len()
+                && src[k] != 0
+                && (src[k].is_ascii_digit() || src[k] == b';' || src[k] == b'?')
+            {
+                k += 1;
             }
-            i += 1;
+            i = match src.get(k) {
+                Some(b) if *b == b'm' || b.is_ascii_alphabetic() => k + 1,
+                None | Some(0) => break,
+                Some(_) => k,
+            };
             continue;
         }
         buf.push(c);

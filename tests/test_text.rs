@@ -124,7 +124,11 @@ fn the_reference_str_length_table() {
         ("\u{1b}[1;31mred\u{1b}[m", 1, 3),
         ("\u{1b}[1;31mred\u{1b}[m", 0, 13),
         ("\u{1b}[2J\u{1b}[10Hhome", 1, 4),
+        ("abc\u{1b}[2Jdef", 1, 6),
+        ("\u{1b}[?25l", 1, 0),
         ("\u{1b}[", 1, 0),
+        ("abc\u{1b}[", 1, 3),
+        ("abc\u{1b}[12;3", 1, 3),
         ("\u{1b}A", 1, 2),
         ("中", 1, 2),
         ("中文测试", 1, 8),
@@ -139,7 +143,7 @@ fn the_reference_str_length_table() {
         );
     }
 
-    // Malformed input is measured, never walked past. C's own truncated case (`:212`) spells
+    // Malformed input is measured, never walked past. C's own truncated case (`:216`) spells
     // out a whole 中 rather than cutting it, so the three bytes it means to show a partial
     // sequence are what is measured here.
     for (bytes, want) in [
@@ -173,6 +177,13 @@ fn the_reference_split_line_table() {
         ("中中", 3, 1, 3, 0, 2),
         ("中中", 4, 1, 6, 0, 4),
         ("\u{1b}[1;33m中\u{1b}[mx", 4, 1, 14, 0, 3),
+        // A CSI that does not close on `m` is skipped without eating the text behind it, and
+        // an incomplete one at the end stops where the C string would have ended.
+        ("abc\u{1b}[2Jdef", 80, 1, 10, 0, 6),
+        ("abc\u{1b}[10Hdef", 80, 1, 11, 0, 6),
+        ("a\u{1b}[?25lb", 80, 1, 8, 0, 2),
+        ("abc\u{1b}[", 80, 1, 5, 0, 3),
+        ("abc\u{1b}[12;3", 80, 1, 9, 0, 3),
     ] {
         let split = split_line(text.as_bytes(), cells, skip == 1, FIX);
         assert_eq!(
@@ -359,6 +370,12 @@ fn the_reference_str_filter_table() {
         ("\u{1b}[1;31mred\u{1b}[m", false, "\u{1b}[1;31mred\u{1b}[m"),
         ("", true, ""),
         ("a\u{d}b\u{1b}[0mc\u{7}d", true, "abcd"),
+        // The same rule as the split: only a closed sequence is removed with its text.
+        ("abc\u{1b}[2Jdef", true, "abcdef"),
+        ("a\u{1b}[1;1Hb", true, "ab"),
+        ("a\u{1b}[?25lb", true, "ab"),
+        ("abc\u{1b}[", true, "abc"),
+        ("abc\u{1b}[12;3", true, "abc"),
     ] {
         let mut buf = text.as_bytes().to_vec();
         str_filter(&mut buf, skip);

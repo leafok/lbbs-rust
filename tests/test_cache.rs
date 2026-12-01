@@ -39,7 +39,7 @@ fn temp_dir(name: &str) -> String {
 
 #[test]
 fn paths_match_the_c_naming() {
-    // `"%s/%d/%d"` (`article_cache.c:96-106`): the width is a directory of its own.
+    // `"%s/%d/%d"` (`article_cache.c:79-90`): the width is a directory of its own.
     assert_eq!(path("var/articles", 80, 1234), "var/articles/80/1234");
     assert_eq!(path("var/articles", 240, 1234), "var/articles/240/1234");
 }

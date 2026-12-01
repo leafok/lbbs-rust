@@ -36,7 +36,7 @@
 //!   with `BBS_user_*_max_line + 2` slots — one more display line than it is willing to count —
 //!   and then looks only at whether the count it gets back is above ten. [`edit_round`] asks for
 //!   the same two numbers for the same reason, including what that count is made of: the
-//!   do/while of `str_process.c:190` yields a line after a closing newline, so ten
+//!   do/while of `str_process.c:222` yields a line after a closing newline, so ten
 //!   newline-terminated lines are eleven and the limit admits nine.
 //! * Both functions now have `data_file_mgr.c:201`'s guard (`:154-157`, `:329-332`): a loop the
 //!   shutdown ended reaches `cleanup` with `ret` still `0` and no `UPDATE` at all. The text that

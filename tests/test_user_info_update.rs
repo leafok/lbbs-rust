@@ -120,7 +120,7 @@ async fn too_many_lines_returns_to_the_editor() {
 }
 
 /// Nine lines are what the ten allowed are spent on: the do/while of `split_data_lines`
-/// (`str_process.c:190`) yields a display line *after* the closing newline too, so an editor
+/// (`str_process.c:222`) yields a display line *after* the closing newline too, so an editor
 /// buffer of nine newline-terminated lines counts as ten and is the longest save C accepts.
 #[tokio::test]
 async fn nine_lines_are_within_the_limit() {

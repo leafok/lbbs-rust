@@ -9,7 +9,7 @@
 //! works in is derived from the two, and an edit re-wraps only the line it changed
 //! ([`EditorData::recount_line`])
 //! instead of the whole document: re-splitting every line after every character made a pasted
-//! article quadratic in its size, while C only re-splits the line it touched (`:551-552`).
+//! article quadratic in its size, while C only re-splits the line it touched (`:572-573`).
 //! [`EditorData::recount`] is what loading does, and what an edit falls back to where the
 //! display-line cap makes the lines depend on each other. Everything the screen half of C reads
 //! — `display_line_lengths`, `display_line_widths`, the `split_line` that turns a column into an
@@ -21,38 +21,38 @@
 //!
 //! # Deviations from C
 //!
-//! * The two memory pools (`editor_memory_pool_init`, `:37-75`) are gone. What they bought
+//! * The two memory pools (`editor_memory_pool_init`, `:58-96`) are gone. What they bought
 //!   was a fixed 1024-byte stride per line, and C keeps that stride honest in three places the
 //!   port has no counterpart for: a loaded line leaves two bytes of its block free for the
-//!   line feed and terminator an insert at its end writes (`:109-113`), cleanup releases every
-//!   block a logical line longer than one block spans (`:308-318`), and a load that runs out of
-//!   blocks publishes the rows it filled before it cleans up (`:133-135`). All three are
+//!   line feed and terminator an insert at its end writes (`:130-134`), cleanup releases every
+//!   block a logical line longer than one block spans (`:329-339`), and a load that runs out of
+//!   blocks publishes the rows it filled before it cleans up (`:154-156`). All three are
 //!   properties of the packing, not of the text.
 //! * Since `dd5b5d1` the loader itself breaks a text line that no longer fits a block at each
-//!   boundary, leaving a `'\n'` behind where it cut (`:92-103`, `:115-126`), so a line that
+//!   boundary, leaving a `'\n'` behind where it cut (`:113-124`, `:136-147`), so a line that
 //!   ends on a line feed is already several data lines by the time C edits it;
 //!   `break_over_long_lines` makes the same cut in [`EditorData::load`]. The bytes saved agree,
 //!   and so do the rows, because a load re-splits the whole text on both sides. What differs is
 //!   a line that ends without a line feed — only the unterminated tail of a loaded article can
 //!   be one — which stays a single entry here where C spans several blocks, where
 //!   `len_data_line` counts within the block of the cursor only (`is_data_line_end`,
-//!   `:346-366`, and `:688-714`), so the split and merge guards measure that one document
+//!   `:367-387`, and `:709-735`), so the split and merge guards measure that one document
 //!   differently.
-//! * C moves the cursor to the display line it re-wrote and returns it (`:849-854`). The port's
+//! * C moves the cursor to the display line it re-wrote and returns it (`:870-875`). The port's
 //!   rows are slices of a buffer it owns, so the cursor is already on the row the edit left.
 //! * The cap on display lines is applied the way C applies it: [`EditorData::load`] drops what
-//!   does not fit in the [`MAX_EDITOR_DATA_LINES`] entries of its array (`:82, :89`) and an edit
+//!   does not fit in the [`MAX_EDITOR_DATA_LINES`] entries of its array (`:103, :89`) and an edit
 //!   into a document that already fills it loses the text that needs a row the array has not
-//!   got (`:556-577`, `:637-648`). One case is not reproduced: a deletion that joins the last
+//!   got (`:577-598`, `:658-669`). One case is not reproduced: a deletion that joins the last
 //!   line of a full array leaves C with one row more than the document has — a tail entry it
 //!   no longer maintains, which paints blank where the port paints the row that is really
 //!   there. The saved bytes agree either way.
-//! * `:627-634`, which moves the cursor to the next display line when an insert ran past the
+//! * `:648-655`, which moves the cursor to the next display line when an insert ran past the
 //!   end of the current one, is kept; it is what makes typing at the end of a line feel like
 //!   the text is pushing the cursor along.
 //! * C maintains its display array as it edits, and the maintenance disagrees with the loader
 //!   in one case: an Enter that ends a row already as wide as the wrap width glues that row's
-//!   `'\n'` to the row itself (`:481-483`, `:517-519` set it to one byte longer and re-split
+//!   `'\n'` to the row itself (`:502-504`, `:538-540` set it to one byte longer and re-split
 //!   only the text behind the cursor), while [`crate::text::split_data_lines`], what
 //!   [`EditorData::recount`] runs over, gives that newline a row of its own. [`EditorData::insert`] follows the edit:
 //!   [`EditorData::glue_row_line_feed`] folds the line feed back into the row the cursor stood
@@ -65,9 +65,9 @@ use crate::paths::{DATA_EDITOR_HELP, MAX_USER_IDLE_TIME, TAB_SIZE};
 use crate::screen;
 use crate::session::{self, Session};
 use crate::term::key::{
-    BACKSPACE, CR, KEY_CSI, KEY_CTRL_DOWN, KEY_CTRL_LEFT, KEY_CTRL_RIGHT, KEY_CTRL_UP, KEY_DEL,
-    KEY_DOWN, KEY_END, KEY_ESC, KEY_F1, KEY_F5, KEY_HOME, KEY_INS, KEY_LEFT, KEY_NULL, KEY_PGDN,
-    KEY_PGUP, KEY_RIGHT, KEY_TAB, KEY_TIMEOUT, KEY_UP,
+    BACKSPACE, CR, KEY_CTRL_DOWN, KEY_CTRL_LEFT, KEY_CTRL_RIGHT, KEY_CTRL_UP, KEY_DEL, KEY_DOWN,
+    KEY_END, KEY_ESC, KEY_F1, KEY_F5, KEY_HOME, KEY_INS, KEY_LEFT, KEY_NULL, KEY_PGDN, KEY_PGUP,
+    KEY_RIGHT, KEY_TAB, KEY_TIMEOUT, KEY_UP,
 };
 use crate::term::{KEY_RESIZE, SCREEN_COLS_MAX, SCREEN_COLS_MIN, Terminal};
 use crate::text;
@@ -77,7 +77,7 @@ use crate::text;
 pub const MAX_EDITOR_DATA_LINES: usize = 65536;
 
 /// `MAX_EDITOR_DATA_LINE_LENGTH` (`include/editor.h:17`): the bytes one text line may hold,
-/// its `'\n'` included. Growing past it forces a hard break (`editor.c:430`, `:448`).
+/// its `'\n'` included. Growing past it forces a hard break (`editor.c:451`, `:469`).
 pub const MAX_EDITOR_DATA_LINE_LENGTH: usize = 1024;
 
 /// `Ctrl(C)` (`include/io.h:89`), the control keys of the C switch.
@@ -95,9 +95,33 @@ const KEY_CTRL_K: u32 = ctrl(b'K');
 const KEY_CTRL_Y: u32 = ctrl(b'Y');
 const KEY_CTRL_Q: u32 = ctrl(b'Q');
 
-/// `EDITOR_ESC_DISPLAY_STR` (`:32`): an escape byte in the text is shown as a green `*`, and
+/// `EDITOR_ESC_DISPLAY_STR` (`:53`): an escape byte in the text is shown as a green `*`, and
 /// stays an escape byte in the saved body.
 const ESC_DISPLAY_STR: &[u8] = b"\x1b[32m*\x1b[m";
+
+/// `EDITOR_ESC_SEQ_LEN` (`:31-32`): room for the ANSI sequence an ESC colour command queues,
+/// the longest being `ESC [ 3 ? m`.
+const EDITOR_ESC_SEQ_LEN: usize = 8;
+
+/// `enum _editor_esc_t` (`:35-42`): the ESC commands this editor handles. `F` and `B` ask for
+/// the colour of the text to follow, `R` restores the default, `E` is the refusal of a bad
+/// answer; the value is the letter the escaped key carries.
+const ESC_NONE: u32 = 0;
+const ESC_FG: u32 = 'F' as u32;
+const ESC_BG: u32 = 'B' as u32;
+const ESC_ERR: u32 = 'E' as u32;
+
+/// `enum _editor_esc_action_t` (`:44-49`): what the key loop is to do with a key the ESC
+/// handling has seen.
+#[derive(Debug, PartialEq, Eq)]
+enum EscAction {
+    /// The key is no ESC input: handle it as a normal key.
+    Continue,
+    /// A question or its refusal changed: redraw the status row.
+    Redraw,
+    /// The key belongs to no ESC command: throw it away.
+    Swallow,
+}
 
 /// One display line of one data line: `split_line`'s byte count and cell count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -132,22 +156,22 @@ pub struct EditorData {
 }
 
 impl EditorData {
-    /// `editor_data_load` (`:79-175`).
+    /// `editor_data_load` (`:100-196`).
     ///
     /// C wraps the whole buffer and packs the display lines back into 1024-byte data lines;
     /// the partition is the same as splitting the buffer after each `'\n'`, except that a
     /// buffer ending in a newline gets one more, empty, data line — the display line the C
     /// `do/while` produces after the last `'\n'` becomes its data line during packing
-    /// (`:111-141`).
+    /// (`:132-162`).
     pub fn load(data: &[u8], fixed: bool, cols: usize) -> EditorData {
-        // `:82, :89`: the wrap is computed into an array of [`MAX_EDITOR_DATA_LINES`] display
-        // lines and only what fits in it is packed into data lines (`:105-169`), so the text
+        // `:103, :89`: the wrap is computed into an array of [`MAX_EDITOR_DATA_LINES`] display
+        // lines and only what fits in it is packed into data lines (`:126-190`), so the text
         // past the cap is not merely hidden — it is not in the editor, and a `'\n'` left as the
-        // array's last byte is trimmed off it (`:160-167`).
+        // array's last byte is trimmed off it (`:181-188`).
         let wrapped = text::split_data_lines(data, cols, false, fixed, MAX_EDITOR_DATA_LINES);
         let rows = wrapped.count();
         let mut end = wrapped.offsets[rows] as usize;
-        // C's `:160-167` trims the `'\n'` off the array's last display line, which only bites
+        // C's `:181-188` trims the `'\n'` off the array's last display line, which only bites
         // when the last row that fits in the cap is a terminated one: a buffer that ends in a
         // `'\n'` keeps its empty row after it, and that row has nothing to trim.
         if wrapped.offsets[rows] > wrapped.offsets[rows - 1] && data[..end].ends_with(b"\n") {
@@ -166,7 +190,7 @@ impl EditorData {
             lines.push(Vec::new());
         }
 
-        // `:150-157`, tab to single space: the editor has no tab stops of its own, and a
+        // `:171-178`, tab to single space: the editor has no tab stops of its own, and a
         // typed tab already expands on the way in (`editor_display`).
         for line in lines.iter_mut() {
             for byte in line.iter_mut() {
@@ -176,7 +200,7 @@ impl EditorData {
             }
         }
 
-        // `:92-103, :115-126` (`dd5b5d1`): the loader packs display rows into data lines of
+        // `:113-124, :115-126` (`dd5b5d1`): the loader packs display rows into data lines of
         // [`MAX_EDITOR_DATA_LINE_LENGTH`] bytes, and where a row no longer fits it leaves a line
         // feed behind in the data line it is finishing. Only up to the last row that already ends
         // on one: the tail of a buffer that has no line feed of its own keeps its boundaries
@@ -194,7 +218,7 @@ impl EditorData {
         this
     }
 
-    /// `editor_data_reload` (`:203-265`): re-split the same text at another width.
+    /// `editor_data_reload` (`:224-286`): re-split the same text at another width.
     ///
     /// C saves the text into a buffer, drops the display lines, loads at `cols`, and on a
     /// failed load restores the old width. A `Vec`-backed load cannot fail, so neither
@@ -216,7 +240,7 @@ impl EditorData {
         true
     }
 
-    /// `editor_data_save` (`:267-294`). `None` is C's `-2`: the destination buffer was too
+    /// `editor_data_save` (`:288-315`). `None` is C's `-2`: the destination buffer was too
     /// small, and like C the port logs what it found and lets the caller give up.
     pub fn save(&self, buf_len: usize) -> Option<Vec<u8>> {
         let mut out: Vec<u8> = Vec::new();
@@ -272,13 +296,13 @@ impl EditorData {
         (split.bytes, split.display_len)
     }
 
-    /// `editor_data_insert` (`:376-651`) for the bytes at the cursor.
+    /// `editor_data_insert` (`:397-672`) for the bytes at the cursor.
     ///
     /// `display_line` and `offset` are the cursor in C's coordinates — a display line and a
     /// byte offset inside it — and come back on the slot C's edit leaves the text cursor at,
     /// which is what lets [`editor_display`] keep its `row_pos`/`col_pos` arithmetic.
     /// `last_updated_line` is the redraw bound the caller carries from edit to edit; C's
-    /// `MAX()` over it (`:625`) is reproduced, so a line that grows repaints everything below.
+    /// `MAX()` over it (`:646`) is reproduced, so a line that grows repaints everything below.
     pub fn insert(
         &mut self,
         display_line: &mut i64,
@@ -298,7 +322,7 @@ impl EditorData {
         let inserted: &[u8] = if cr { &[] } else { bytes };
         let str_len = inserted.len();
 
-        // `editor.c:392, :424` (`ae52b6a`): whether the line ends on a line feed decides how much
+        // `editor.c:413, :424` (`ae52b6a`): whether the line ends on a line feed decides how much
         // room a break at its end still needs — one byte for the terminator when the line feed is
         // already there, two when the break has to write one.
         let lf_ending = self.lines[line].ends_with(b"\n");
@@ -308,7 +332,7 @@ impl EditorData {
             2
         };
 
-        // `:430`, `:448`: the line is full, so the text is broken at the cursor and the rest
+        // `:451`, `:469`: the line is full, so the text is broken at the cursor and the rest
         // of it moves to a new data line. C picks the side of the break by whether the
         // insert itself still fits in the current line.
         if len_data_line + bytes.len() + reserve > MAX_EDITOR_DATA_LINE_LENGTH || cr {
@@ -321,7 +345,7 @@ impl EditorData {
             }
 
             // C chooses the side of the break by whether the insert still fits in the line it
-            // is typed into (`:448`).
+            // is typed into (`:469`).
             let break_reserve = if lf_ending { 1 } else { 2 };
             let break_before_insert =
                 pos + bytes.len() + break_reserve >= MAX_EDITOR_DATA_LINE_LENGTH || cr;
@@ -334,7 +358,7 @@ impl EditorData {
             };
             // Both halves of a break are terminated lines; the tail keeps the `'\n'` the line
             // it came from had, if it had one — except where the cursor is at the very end of a
-            // line that already ends on one (`:469-477`, `:505-513`). A carriage return asked for
+            // line that already ends on one (`:490-498`, `:526-534`). A carriage return asked for
             // at that place does want the empty line, and C gives it the new data line's own
             // `'\n'`.
             let keeps_its_line_feed = break_before_insert
@@ -367,24 +391,24 @@ impl EditorData {
             self.recount_line(line + 1);
 
             if break_before_insert {
-                // `:486`: C leaves the cursor on the display line after the head's last one, which
+                // `:507`: C leaves the cursor on the display line after the head's last one, which
                 // is the first row of the data line the break opened.
                 *display_line = self.first_display(line + 1);
             }
             // The tail gets the rows the head did not use plus the ones the array still had.
             let allowed = old_count.saturating_sub(self.segments[line].len()) + free;
             let cut = self.cut_overflow(line + 1, allowed, display_line, offset);
-            // `:535`: the redraw reaches as far as the document used to.
+            // `:556`: the redraw reaches as far as the document used to.
             *last_updated_line = old_total.max(self.last_display(line + 1) + cut as i64);
         } else {
-            // `:539-540`: the insert goes into the line at the cursor.
+            // `:560-561`: the insert goes into the line at the cursor.
             self.lines[line].splice(pos..pos, inserted.iter().copied());
-            // `:548`, before the re-split: the clamp below belongs to the offset the insert left
+            // `:569`, before the re-split: the clamp below belongs to the offset the insert left
             // behind, not to the one it started from.
             *offset += str_len as i64;
             self.recount_line(line);
             let cut = self.cut_overflow(line, old_count + free, display_line, offset);
-            // `:607`, `:625`: rows that appeared shove every row below them down, so the redraw
+            // `:628`, `:646`: rows that appeared shove every row below them down, so the redraw
             // has to reach as far as the document used to end; one that only re-split inside the
             // line stops at the line's last row.
             let resplit = (*last_updated_line).max(self.last_display(line) + cut as i64);
@@ -395,7 +419,7 @@ impl EditorData {
             };
         }
 
-        // `:627-634`: an insert that ran to the end of its display line puts the cursor on
+        // `:648-655`: an insert that ran to the end of its display line puts the cursor on
         // the next one.
         let length = self.display_line_length(*display_line) as i64;
         if *offset >= length && *display_line + 1 < self.total as i64 {
@@ -408,12 +432,12 @@ impl EditorData {
         Ok(())
     }
 
-    /// The line feed a break writes into the row the cursor stood on, `:481-483` and `:517-519`.
+    /// The line feed a break writes into the row the cursor stood on, `:502-504` and `:538-540`.
     ///
     /// A row that is filled to the last cell has no room left for that line feed, so the wrap of
     /// the head puts it on a row of its own — the shape the same bytes take once they are loaded
     /// again (`editor_data_load` splits them from scratch). The keystroke does not: C never
-    /// re-splits the head, it only re-measures the width of the row it just extended (`:527-528`),
+    /// re-splits the head, it only re-measures the width of the row it just extended (`:548-549`),
     /// so the head keeps the rows it had. Folding the line feed back into the row above gives the
     /// same array, which is what decides how far the cursor drops.
     fn glue_row_line_feed(&mut self, line: usize) {
@@ -431,10 +455,10 @@ impl EditorData {
         self.total -= 1;
     }
 
-    /// `editor_data_delete` (`:653-856`), one character or the rest of the display line.
+    /// `editor_data_delete` (`:674-877`), one character or the rest of the display line.
     ///
     /// `exclude_lf` is C's `ae52b6a` argument: `Ctrl-K` asks for the text of the row and leaves
-    /// its line feed, so the row stays as an empty one (`:1160-1163`), while `Ctrl-Y` takes the
+    /// its line feed, so the row stays as an empty one (`:1438-1441`), while `Ctrl-Y` takes the
     /// line feed too and the line goes away.
     ///
     /// The return is C's: the bytes removed, `0` when the cursor was already at the end of
@@ -457,19 +481,19 @@ impl EditorData {
         let row_ends_lf =
             segment.len > 0 && self.lines[line][segment.start + segment.len - 1] == b'\n';
 
-        // `:716`: at the end of the data line there is nothing to delete.
+        // `:737`: at the end of the data line there is nothing to delete.
         if pos >= len_data_line {
             return 0;
         }
 
-        // `:676-686`: a cursor at the end of a display line whose logical line goes on in the
+        // `:697-707`: a cursor at the end of a display line whose logical line goes on in the
         // next 1024-byte block is moved to the start of that block, where the character is. The
         // port keeps a logical line in one buffer, so `pos` already sits on the character and
         // there is no block to move into — see the module's deviations.
-        // `:721-749`: how much the one deletion takes away.
+        // `:742-770`: how much the one deletion takes away.
         let str_len = if del_line {
             let rest = segment.len as i64 - (*offset).clamp(0, segment.len as i64);
-            // `:725-729`: `Ctrl-K` leaves the line feed, and with it the row.
+            // `:746-750`: `Ctrl-K` leaves the line feed, and with it the row.
             if exclude_lf && rest > 0 && row_ends_lf {
                 rest - 1
             } else {
@@ -491,7 +515,7 @@ impl EditorData {
             }
         };
 
-        // `:752-788`: the deletion reaches the end of the line, so the next line is pulled up
+        // `:773-809`: the deletion reaches the end of the line, so the next line is pulled up
         // into this one instead of a plain cut.
         let reaches_end = pos + str_len as usize > len_data_line
             || (pos + str_len as usize == len_data_line
@@ -517,7 +541,7 @@ impl EditorData {
                 return 0;
             }
             let next_len = self.lines[line + 1].len();
-            // `editor.c:776-778`: the merged line keeps the room a split of it at the end needs
+            // `editor.c:797-799`: the merged line keeps the room a split of it at the end needs
             // for its terminator — and for the line feed, unless the line behind it already ends
             // on one and that byte comes along in the copy (`ae52b6a`, undoing `6dd6846`).
             let next_lf_ending = self.lines[line + 1].ends_with(b"\n");
@@ -528,7 +552,7 @@ impl EditorData {
             if parallel {
                 let rows = self.segments.remove(line + 1).len();
                 self.total -= rows;
-                // `:799-802`: the merged line keeps the rows both lines used to take.
+                // `:820-823`: the merged line keeps the rows both lines used to take.
                 allowed += rows;
             }
             let mut head = self.lines[line][..pos].to_vec();
@@ -539,7 +563,7 @@ impl EditorData {
         }
 
         self.recount_line(line);
-        // `editor.c:798-818`: C re-splits the changed data line from the edited display row, not
+        // `editor.c:819-839`: C re-splits the changed data line from the edited display row, not
         // from its head, so a row the cursor was sitting on survives as a real zero-width row when
         // the deletion leaves nothing after it. Re-wrapping from the head drops that row, the
         // cursor's display line then runs past the end of the document, and the next keystroke is
@@ -559,7 +583,7 @@ impl EditorData {
         if parallel {
             self.cut_rows(line, allowed);
         }
-        // `:820-846`: the redraw reaches the last display line of the line that changed, or
+        // `:841-867`: the redraw reaches the last display line of the line that changed, or
         // the end of what used to be there when the document got shorter.
         let last = self.last_display(line);
         *last_updated_line = if (self.total as i64) < old_total {
@@ -608,12 +632,12 @@ impl EditorData {
 
     /// Re-wrap every data line and update `display_line_total`. `split_data_lines` adds a
     /// display line after the one that ends on a `'\n'`; C's re-split stops at that newline
-    /// instead (`:618-621`), so the empty tail of a terminated line is dropped here — but only
+    /// instead (`:639-642`), so the empty tail of a terminated line is dropped here — but only
     /// when the split got far enough to produce it, which the display-line budget below can cut
     /// off.
     ///
     /// C splits the whole buffer into one display array of [`MAX_EDITOR_DATA_LINES`] entries
-    /// (`:82, :89`), so a document longer than that keeps only its first 65536 display lines;
+    /// (`:103, :89`), so a document longer than that keeps only its first 65536 display lines;
     /// the budget is what carries that into the per-line re-split.
     fn recount(&mut self) {
         self.segments.clear();
@@ -656,7 +680,7 @@ impl EditorData {
 
     /// Re-wrap one data line in place, leaving the rest of the array as it is.
     ///
-    /// C only ever re-splits the line it edited (`:551-552`, over at most
+    /// C only ever re-splits the line it edited (`:572-573`, over at most
     /// [`MAX_EDITOR_DATA_LINE_LENGTH`] bytes), while a whole-document [`recount`] after every
     /// character made a pasted article quadratic in its size. Whether the re-wrap still fits the
     /// display array is the caller's business: [`EditorData::cut_overflow`] is what C does when it
@@ -673,7 +697,7 @@ impl EditorData {
         self.segments[line] = segments;
     }
 
-    /// `:556-577`: the display array is [`MAX_EDITOR_DATA_LINES`] rows long, so an edit only
+    /// `:577-598`: the display array is [`MAX_EDITOR_DATA_LINES`] rows long, so an edit only
     /// gets the rows the array still has plus the ones its data line already occupied. What the
     /// re-split needs beyond that is lost: C terminates the last row the line can keep at a full
     /// row's width minus one cell with a `'\n'`, drops the text after it and pulls the cursor
@@ -700,7 +724,7 @@ impl EditorData {
         );
         self.lines[line].truncate(row.start + cut.bytes);
         self.lines[line].push(b'\n');
-        // `:569-570`: the terminating `'\n'` joins the row the cut left, it does not open
+        // `:590-591`: the terminating `'\n'` joins the row the cut left, it does not open
         // another one — that is how C keeps the array's row count while dropping the text.
         self.segments[line].truncate(allowed);
         let last = &mut self.segments[line][allowed - 1];
@@ -708,7 +732,7 @@ impl EditorData {
         last.width = cut.display_len;
         self.total = self.total - rows + allowed;
 
-        // `:572-575`.
+        // `:593-596`.
         let length = self.display_line_length(*display_line) as i64;
         if *offset >= length {
             *offset = length - 1;
@@ -716,7 +740,7 @@ impl EditorData {
         true
     }
 
-    /// `:799`: a deletion re-splits from the edited row with a budget of the rows the line
+    /// `:820`: a deletion re-splits from the edited row with a budget of the rows the line
     /// already had, so a shorter line never pushes the display array past
     /// [`MAX_EDITOR_DATA_LINES`]: what does not fit is dropped from the document, without the
     /// `'\n'` glue [`EditorData::cut_overflow`] adds.
@@ -730,7 +754,7 @@ impl EditorData {
         self.recount_line(line);
     }
 
-    /// `:637-648`: whatever the last row of a full display array cannot show in a full row's
+    /// `:658-669`: whatever the last row of a full display array cannot show in a full row's
     /// width minus one cell is cut off the document, its `'\n'` included, and the cursor is
     /// clamped onto what is left. C runs this after every insert that leaves the array full, so
     /// editing anywhere in such a document costs the text at the very end of it.
@@ -759,7 +783,7 @@ impl EditorData {
             width: cut.display_len,
         };
 
-        // `:643-647`.
+        // `:664-668`.
         if *display_line + 1 >= self.total as i64 {
             *offset = (*offset).min(cut.bytes as i64);
             *display_line = self.total as i64 - 1;
@@ -767,7 +791,7 @@ impl EditorData {
     }
 }
 
-/// `:92-103, :115-126` (`dd5b5d1`): the line feeds that the loader's block packing leaves
+/// `:113-124, :115-126` (`dd5b5d1`): the line feeds that the loader's block packing leaves
 /// behind where it cuts a text line that has a line feed of its own.
 fn break_over_long_lines(lines: Vec<Vec<u8>>, cols: usize, fixed: bool) -> Vec<Vec<u8>> {
     let mut out = Vec::with_capacity(lines.len());
@@ -825,22 +849,224 @@ pub struct EditorCtx {
     pub line_cursor: i64,
 }
 
-/// `editor_display_key_handler` (`:858-873`).
+/// `editor_msg_reset` (`:881-887`): the standard hint, put back as soon as an ESC command has
+/// no pending question.
+fn msg_reset(ctx: &mut EditorCtx, fixed: bool) {
+    ctx.msg = format!(
+        "| 退出[\x1b[32mCtrl-W\x1b[33m] | [\x1b[32m{}\x1b[33m]",
+        if fixed { "定宽" } else { "变宽" }
+    );
+}
+
+/// `editor_msg_ask` (`:890-906`): the colour question of an ESC command, and the refusal of a
+/// bad answer; both hold the message part of the status row until the question is over.
+fn msg_ask(ctx: &mut EditorCtx, kind: u32) {
+    ctx.msg = match kind {
+        ESC_FG => "| \x1b[32m前景颜色?\x1b[33m 0黑 1红 2绿 3黄 4深蓝 5粉红 6浅蓝 7白",
+        ESC_BG => "| \x1b[32m背景颜色?\x1b[33m 0黑 1红 2绿 3黄 4深蓝 5粉红 6浅蓝 7白",
+        _ => "| \x1b[31m选项错误\x1b[33m",
+    }
+    .to_string();
+}
+
+/// `editor_display_key_handler` (`:908-918`).
+///
+/// The only key left to it is the "nothing decoded" refresh, which restores the standard hint;
+/// the escaped keys the old `KEY_CSI` rewrite handed it are the ESC assistant's own now.
 ///
 /// The C function always returns 0, which makes the `!= 0` branches of its two callers dead
 /// code; the port has no return for them to check.
-fn key_handler(ch: &mut u32, ctx: &mut EditorCtx, fixed: bool) {
-    match *ch {
-        // `igetch` reporting "nothing decoded" is the refresh of the status row.
-        0 => {
-            ctx.msg = format!(
-                "| 退出[\x1b[32mCtrl-W\x1b[33m] | [\x1b[32m{}\x1b[33m]",
-                if fixed { "定宽" } else { "变宽" }
-            );
-        }
-        KEY_CSI => *ch = KEY_ESC,
-        _ => {}
+fn key_handler(ch: u32, ctx: &mut EditorCtx, fixed: bool) {
+    if ch == 0 {
+        msg_reset(ctx, fixed);
     }
+}
+
+/// `editor_ins_buf/len/pos` (`:956-958`): the bytes an ESC command inserts, handed back one at a
+/// time through the normal read path so the cursor and line bookkeeping stays the same as typing
+/// the bytes of the sequence by hand.
+#[derive(Debug, Default, Clone)]
+struct InsQueue {
+    bytes: Vec<u8>,
+    pos: usize,
+}
+
+impl InsQueue {
+    /// `editor_ins_put` (`:962-972`): the queue holds one sequence at a time, truncated to
+    /// [`EDITOR_ESC_SEQ_LEN`] bytes.
+    fn put(&mut self, seq: &[u8]) {
+        self.bytes = seq[..seq.len().min(EDITOR_ESC_SEQ_LEN)].to_vec();
+        self.pos = 0;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.pos >= self.bytes.len()
+    }
+
+    /// The next queued byte; an injected `ESC` is marked, as `editor_igetch` (`:978-984`) does,
+    /// so the insert path takes it literally instead of starting a new ESC command.
+    fn next(&mut self, term: &mut Terminal) -> u32 {
+        let ch = self.bytes[self.pos] as u32;
+        self.pos += 1;
+        if ch == KEY_ESC {
+            term.set_esc_arg(KEY_ESC);
+        }
+        ch
+    }
+}
+
+/// `editor_igetch` (`:974-989`): a queued byte first, the terminal's key behind it.
+async fn igetch(term: &mut Terminal, ins: &mut InsQueue, timeout: Duration) -> u32 {
+    if !ins.is_empty() {
+        return ins.next(term);
+    }
+    term.read_key(timeout).await
+}
+
+/// `editor_igetch_t` (`:991-999`): the idle-limit variant, which drops the wait while bytes are
+/// queued because a queued byte is always ready.
+async fn igetch_t(term: &mut Terminal, ins: &mut InsQueue, seconds: u64) -> u32 {
+    if !ins.is_empty() {
+        return igetch(term, ins, Duration::ZERO).await;
+    }
+    term.read_key_wait(seconds).await
+}
+
+/// `editor_esc_command` (`:1032-1052`): the escaped key of a plain `ESC`. `R` queues the restore
+/// sequence on the spot; the Firebird BBS keys with no counterpart here have no effect.
+fn esc_command(key: u32, ins: &mut InsQueue) -> u32 {
+    if key >= 256 {
+        return ESC_NONE;
+    }
+    match (key as u8).to_ascii_lowercase() {
+        b'f' => ESC_FG,
+        b'b' => ESC_BG,
+        b'r' => {
+            ins.put(b"\x1b[0m");
+            ESC_NONE
+        }
+        // The remaining Firebird BBS editor ESC keys (block, clipboard, signature, search, ...)
+        // have no counterpart in this editor (`:1046-1050`).
+        _ => ESC_NONE,
+    }
+}
+
+/// `editor_esc_answer` (`:1054-1069`): queue the ANSI sequence of the chosen colour; anything
+/// outside `0`-`7` is refused.
+fn esc_answer(key: u32, cmd: u32, ins: &mut InsQueue) -> bool {
+    if !(b'0' as u32..=b'7' as u32).contains(&key) {
+        return false;
+    }
+    let seq = format!(
+        "\x1b[{}{}m",
+        if cmd == ESC_FG { '3' } else { '4' },
+        key as u8 as char
+    );
+    ins.put(seq.as_bytes());
+    true
+}
+
+/// `editor_esc_start` (`:1072-1087`): a colour command asks its question on the status row and
+/// waits for its digit; any other key is a command of no effect here, so the escaped key itself
+/// is thrown away.
+fn esc_start(ctx: &mut EditorCtx, key: u32, st: &mut EscState, ins: &mut InsQueue) -> EscAction {
+    st.cmd = esc_command(key, ins);
+    if st.cmd == ESC_NONE {
+        return EscAction::Swallow;
+    }
+    msg_ask(ctx, st.cmd);
+    EscAction::Redraw
+}
+
+/// `editor_display`'s ESC state (`:1220-1223`): the escaped key a plain `ESC` still awaits, the
+/// colour question that holds the next digit, and the refusal still on the status row.
+#[derive(Debug, Default, Clone, Copy)]
+struct EscState {
+    in_esc: bool,
+    cmd: u32,
+    err: bool,
+}
+
+/// `editor_esc_key_handler` (`:1089-1187`): one key of the editor's own ESC sequences.
+///
+/// `Terminal::esc_arg` is C's `KEY_ESC_arg`: the byte the input layer read behind an `ESC` when
+/// both arrived in one round, which is why a `KEY_ESC` can carry its escaped key with it.
+fn esc_key_handler(
+    term: &mut Terminal,
+    ctx: &mut EditorCtx,
+    fixed: bool,
+    ch: u32,
+    st: &mut EscState,
+    ins: &mut InsQueue,
+) -> EscAction {
+    let esc_arg = term.esc_arg();
+
+    if st.err {
+        // The refused answer is dismissed by the next key, which is thrown away; a resize
+        // repaints the refusal and a timeout leaves it (`:1094-1100`).
+        if ch == KEY_NULL || ch == KEY_TIMEOUT || ch == KEY_RESIZE {
+            return EscAction::Continue;
+        }
+        st.err = false;
+        msg_reset(ctx, fixed);
+        return EscAction::Redraw;
+    }
+
+    if st.in_esc {
+        st.in_esc = false;
+        let key;
+        if ch == KEY_ESC {
+            if esc_arg == 0 || esc_arg == KEY_ESC {
+                term.set_esc_arg(KEY_ESC);
+                return EscAction::Continue; // ESC ESC: insert the ESC byte literally
+            }
+            key = esc_arg;
+        } else if ch == KEY_NULL || ch == KEY_TIMEOUT || ch == KEY_RESIZE {
+            return EscAction::Continue; // The escaped key never came
+        } else {
+            key = ch;
+        }
+        return esc_start(ctx, key, st, ins);
+    }
+
+    if ch == KEY_ESC {
+        if st.cmd != ESC_NONE {
+            st.cmd = ESC_NONE;
+            msg_reset(ctx, fixed);
+            // A lone ESC still has its escaped key to come; one that carried the key in the
+            // same round has had that key swallowed by the cancel (`:1136-1142`).
+            st.in_esc = esc_arg == 0;
+            return EscAction::Redraw;
+        }
+        if esc_arg == 0 {
+            st.in_esc = true; // ESC pressed alone: read the escaped key next round
+            return EscAction::Continue;
+        }
+        if esc_arg == KEY_ESC {
+            return EscAction::Continue; // ESC ESC: insert the ESC byte literally
+        }
+        return esc_start(ctx, esc_arg, st, ins); // Escaped key in one round
+    }
+
+    if st.cmd != ESC_NONE {
+        if ch == KEY_RESIZE {
+            return EscAction::Continue; // Keep the question pending, the resize repaints it
+        }
+        if ch == KEY_NULL || ch == KEY_TIMEOUT {
+            st.cmd = ESC_NONE;
+            return EscAction::Continue; // No repaint: the editor leaves on the timeout
+        }
+        st.err = !esc_answer(ch, st.cmd, ins);
+        st.cmd = ESC_NONE;
+        if st.err {
+            msg_ask(ctx, ESC_ERR); // The refusal stays until the next key dismisses it
+        } else {
+            msg_reset(ctx, fixed);
+        }
+        return EscAction::Redraw;
+    }
+
+    EscAction::Continue
 }
 
 /// The part of `editor_display` that is not the key loop: which display line is on which
@@ -912,7 +1138,7 @@ impl View {
         self.col_pos = self.col_pos.min(width.max(1));
     }
 
-    /// `:1308-1347`, `KEY_LEFT`: one character back, or the last column of the row above.
+    /// `:1586-1625`, `KEY_LEFT`: one character back, or the last column of the row above.
     /// `false` is the fall-through into `KEY_UP`.
     fn left(&mut self, data: &EditorData, cols: i64) -> bool {
         let line = self.cursor_line();
@@ -944,7 +1170,7 @@ impl View {
         false
     }
 
-    /// `:1348-1366`, `KEY_UP`.
+    /// `:1626-1644`, `KEY_UP`.
     fn up(&mut self, data: &EditorData, rows: i64) {
         if self.row_pos > SCREEN_BEGIN_ROW {
             self.row_pos -= 1;
@@ -962,7 +1188,7 @@ impl View {
         self.clamp_col(data);
     }
 
-    /// `:1367-1411`, `KEY_RIGHT`: one character on, or the first column of the row below.
+    /// `:1645-1689`, `KEY_RIGHT`: one character on, or the first column of the row below.
     /// `false` is the fall-through into `KEY_DOWN`.
     fn right(&mut self, data: &EditorData) -> bool {
         let line = self.cursor_line();
@@ -987,7 +1213,7 @@ impl View {
         false
     }
 
-    /// `:1412-1433`, `KEY_DOWN`: one row down, scrolling the window when it runs off.
+    /// `:1690-1711`, `KEY_DOWN`: one row down, scrolling the window when it runs off.
     fn down(&mut self, data: &EditorData, term: &mut Terminal, row_total: i64) {
         if self.row_pos < row_total.min(data.total() as i64) {
             self.row_pos += 1;
@@ -1011,12 +1237,26 @@ impl View {
         term.print("\n");
     }
 
-    /// The repaint C asks for after `Ctrl-Q` help or `KEY_F5` (`:1531-1537`).
-    fn refresh(&mut self, term: &mut Terminal) {
+    /// The repaint C asks for after `Ctrl-Q` help or `KEY_F5` (`:1822-1839`). The help pager can
+    /// absorb a resize while it runs, so the row count is read from the new grid, the view is
+    /// scrolled up off the rows the text no longer reaches, and the cursor is pulled back into
+    /// the grid — exactly as the resize branch does. `line_total` is the document's display
+    /// lines, which is what decides how far the view may scroll up.
+    fn refresh(&mut self, term: &mut Terminal, row_total: &mut i64, line_total: i64) {
         let rows = term.rows() as i64;
+        *row_total = rows - SCREEN_BEGIN_ROW;
         self.line_current -= self.output_current_row - SCREEN_BEGIN_ROW;
+        // Keep no blank rows under the text, as a resize does (`:1826-1831`): the cursor keeps
+        // the display line it was on, so only the window moves.
+        let offset_in = self.line_current + (self.row_pos - SCREEN_BEGIN_ROW);
+        self.line_current = self.line_current.min((line_total - *row_total).max(0));
+        self.row_pos = offset_in - self.line_current + SCREEN_BEGIN_ROW;
         self.output_current_row = SCREEN_BEGIN_ROW;
         self.output_end_row = rows - 1;
+        if self.row_pos > *row_total {
+            self.line_current += self.row_pos - *row_total;
+            self.row_pos = *row_total;
+        }
         clr_rows(term, self.output_current_row, rows);
     }
 }
@@ -1029,8 +1269,8 @@ fn clr_rows(term: &mut Terminal, begin: i64, end: i64) {
     screen::clrline(term, begin.max(1) as usize, end.max(1) as usize);
 }
 
-/// The status row, `:956-973`: cursor position, line number, insert mode and the message the
-/// extended key handler left behind, padded to the full width and reset.
+/// The text part of `editor_draw_status` (`:1001-1030`): cursor position, line number, insert
+/// mode and the message the ESC handling left behind, padded to the full width and reset.
 fn status_line(
     data: &EditorData,
     view: &View,
@@ -1059,7 +1299,25 @@ fn status_line(
     out
 }
 
-/// `editor_col_at_byte` (`:877-908`): the 1-based display column of the byte at `byte_pos`
+/// `editor_draw_status` (`:1001-1030`): the row on the last screen line, the cursor put back
+/// where the editor keeps it, and the output flushed.
+async fn draw_status(
+    term: &mut Terminal,
+    data: &EditorData,
+    view: &View,
+    ctx: &EditorCtx,
+    key_insert: bool,
+    rows: i64,
+    cols: usize,
+) {
+    let status = status_line(data, view, ctx, key_insert, cols);
+    term.moveto(rows as usize, 0);
+    term.print_bytes(&status);
+    term.moveto_signed(view.row_pos as i32, view.col_pos as i32);
+    let _ = term.flush().await;
+}
+
+/// `editor_col_at_byte` (`:922-953`): the 1-based display column of the byte at `byte_pos`
 /// inside one display line. `split_line` gives the byte offset of a display prefix, so the
 /// widest prefix not past `byte_pos` is found by bisection; a `byte_pos` past the row's last
 /// prefix is one column past `width`.
@@ -1087,7 +1345,7 @@ fn editor_col_at_byte(line: &[u8], byte_pos: i64, width: usize, fixed: bool) -> 
     }
 }
 
-/// `editor_display` (`:910-1602`): the full-screen edit of `data`.
+/// `editor_display` (`:1189-1917`): the full-screen edit of `data`.
 ///
 /// The return is C's last key — `Ctrl-W`/`Ctrl-X` when the user left the way they should,
 /// [`KEY_NULL`] or [`KEY_TIMEOUT`] when the connection or the idle limit ended it. C's
@@ -1097,10 +1355,10 @@ fn editor_col_at_byte(line: &[u8], byte_pos: i64, width: usize, fixed: bool) -> 
 ///
 /// # Deviations from C
 ///
-/// * `show_help` (`:912`) was a process-wide `static int` guarding the help pager against
+/// * `show_help` (`:1191`) was a process-wide `static int` guarding the help pager against
 ///   re-entering the editor. One task owns one editor here, so the flag has nothing to
 ///   guard and the refresh C falls through to is done directly.
-/// * `:1569-1573` catches a negative display-line length. Rust cannot produce one.
+/// * `:1866-1870` catches a negative display-line length. Rust cannot produce one.
 /// * `MIN`/`MAX` of C's `long`s are the same over [`i64`]; the array indexes they produce are
 ///   clamped to the document, where C would have read past `p_display_lines`.
 pub async fn editor_display(
@@ -1109,10 +1367,10 @@ pub async fn editor_display(
     data: &mut EditorData,
 ) -> u32 {
     // C reads `screen_rows`/`screen_cols` live but freezes `screen_row_total` at entry
-    // (`:923`). The snapshot is refreshed on every pass through the outer loop, which is
-    // where a resize lands.
+    // (`:1202`); only a resize or the `F1`/`F5` refresh re-derives it (`:1758`, `:1824`). The
+    // snapshot is refreshed on every pass through the outer loop, which is where a resize lands.
     let mut rows = term.rows() as i64;
-    let row_total = rows - SCREEN_BEGIN_ROW;
+    let mut row_total = rows - SCREEN_BEGIN_ROW;
     let mut view = View::new(rows);
     let mut ctx = EditorCtx::default();
     let mut key_insert = true;
@@ -1123,9 +1381,12 @@ pub async fn editor_display(
     let mut tab_width: i64;
     // The key that ends the edit, kept until the paint pass it interrupted is finished.
     let mut exit_key: Option<u32> = None;
+    // `editor_esc_key_handler`'s state and the bytes it inserts (`:1220-1223`, `:1225-1226`).
+    let mut esc = EscState::default();
+    let mut ins = InsQueue::default();
 
     clr_rows(term, SCREEN_BEGIN_ROW, rows);
-    key_handler(&mut ch, &mut ctx, data.fixed);
+    key_handler(ch, &mut ctx, data.fixed);
 
     while !session.state.is_exiting() {
         rows = term.rows() as i64;
@@ -1139,22 +1400,18 @@ pub async fn editor_display(
                 view.stale_through = SCREEN_BEGIN_ROW - 1;
             }
             ctx.line_cursor = view.line_current - view.output_current_row + view.row_pos + 1;
-            let status = status_line(data, &view, &ctx, key_insert, cols as usize);
-            term.moveto(rows as usize, 0);
-            term.print_bytes(&status);
-            term.moveto_signed(view.row_pos as i32, view.col_pos as i32);
-            let _ = term.flush().await;
+            draw_status(term, data, &view, &ctx, key_insert, rows, cols as usize).await;
 
             // An exit key ends the edit only after the rows it left unpainted are drawn, so the
             // text the last keystroke changed is on the screen when control goes back. C stops at
-            // `:1236-1239` and leaves them blank.
+            // `:1514-1517` and leaves them blank.
             if let Some(ch) = exit_key {
                 return ch;
             }
 
             tab_width = 0;
             input.clear();
-            ch = term.read_key_wait(MAX_USER_IDLE_TIME).await;
+            ch = igetch_t(term, &mut ins, MAX_USER_IDLE_TIME).await;
 
             // One keystroke, then the row that was typed on is repainted — which is what the
             // `break`s out of this loop are for.
@@ -1163,7 +1420,18 @@ pub async fn editor_display(
                     session.last_access_tm = session::now();
                 }
 
-                key_handler(&mut ch, &mut ctx, data.fixed);
+                // The editor's own ESC sequences; a question or its refusal lives in the message
+                // part of the status row, so every change of it breaks out to redraw the row.
+                match esc_key_handler(term, &mut ctx, data.fixed, ch, &mut esc, &mut ins) {
+                    EscAction::Redraw => break,
+                    EscAction::Swallow => {
+                        ch = igetch_t(term, &mut ins, MAX_USER_IDLE_TIME).await;
+                        continue;
+                    }
+                    EscAction::Continue => {}
+                }
+
+                key_handler(ch, &mut ctx, data.fixed);
 
                 // A tab is a space on the way in, and the editor fills the rest of the tab
                 // stop before it reads another key.
@@ -1173,7 +1441,7 @@ pub async fn editor_display(
                 }
 
                 // The lead byte of a multi-byte character; the rest arrive on their own
-                // `igetch(100)` calls (`:1001-1025`).
+                // `igetch(100)` calls (`:1279-1303`).
                 if ch < 256 && (ch as u8) & 0x80 != 0 {
                     input.clear();
                     let mut c: u8 = (ch as u8) & 0xf0;
@@ -1195,9 +1463,13 @@ pub async fn editor_display(
                     }
                 }
 
-                // Printable text, `CR` and `ESC` all go into the document — ESC included,
-                // which is why an escape is shown as a star rather than as colour.
-                if (32..127).contains(&ch) || input.len() >= 2 || ch == CR || ch == KEY_ESC {
+                // Printable text, `CR` and an `ESC` that carries itself as its escaped key all
+                // go into the document; an `ESC` that opens a colour command is handled above.
+                if (32..127).contains(&ch)
+                    || input.len() >= 2
+                    || ch == CR
+                    || (ch == KEY_ESC && term.esc_arg() == KEY_ESC)
+                {
                     if let Err(e) = session.online_update(None).await {
                         tracing::error!("user_online_update(NULL) error: {e}");
                     }
@@ -1213,7 +1485,7 @@ pub async fn editor_display(
                     view.last_updated_line = display_line_in;
 
                     if !key_insert {
-                        // `:1050-1053`: overwrite mode deletes the character it is replacing, line
+                        // `:1328-1331`: overwrite mode deletes the character it is replacing, line
                         // feed included.
                         data.delete(
                             &mut display_line_out,
@@ -1285,8 +1557,8 @@ pub async fn editor_display(
                         tab_width -= 1;
                     } else {
                         // Keep reading while the client is still sending; paint as soon as it
-                        // stops (`:1122-1126`).
-                        ch = term.read_key(Duration::ZERO).await;
+                        // stops (`:1401`). An ESC command's queued bytes come out here too.
+                        ch = igetch(term, &mut ins, Duration::ZERO).await;
                         if ch == KEY_NULL || ch == KEY_TIMEOUT {
                             break;
                         }
@@ -1312,7 +1584,7 @@ pub async fn editor_display(
                         let display_len =
                             data.col_to_offset(view.cursor_line(), view.col_pos).1 as i64;
                         view.col_pos = display_len;
-                        // `:1156-1159`: the cursor is on the first cell, so it backs onto the
+                        // `:1434-1437`: the cursor is on the first cell, so it backs onto the
                         // last cell of the row above. `row_pos` is already decremented when C
                         // reads the width, so it reads the row the cursor just landed on.
                         if view.col_pos < 1 && view.cursor_line() >= 0 {
@@ -1321,7 +1593,7 @@ pub async fn editor_display(
                                 data.display_line_width(view.cursor_line()).max(1) as i64;
                         }
                     } else if ch == KEY_CTRL_K {
-                        // `:1160-1163`: `Ctrl-K` kills the text of the row and keeps its line
+                        // `:1438-1441`: `Ctrl-K` kills the text of the row and keeps its line
                         // feed, so the row is left standing empty.
                         del_line = true;
                         exclude_lf = true;
@@ -1362,7 +1634,7 @@ pub async fn editor_display(
                         }
 
                         // The cursor ran past the end of the document: pull the window back
-                        // to it (`:1196-1206`).
+                        // to it (`:1474-1484`).
                         if view.line_current + (row_total - view.output_current_row)
                             >= data.total() as i64
                             && data.total() > row_total as usize
@@ -1385,7 +1657,9 @@ pub async fn editor_display(
                         break;
                     }
 
-                    ch = term.read_key(Duration::ZERO).await;
+                    // `:1495`: the delete path drains the client, and an ESC command's queued
+                    // bytes, with the same zero wait.
+                    ch = igetch(term, &mut ins, Duration::ZERO).await;
                     if ch == KEY_NULL || ch == KEY_TIMEOUT {
                         break;
                     }
@@ -1502,7 +1776,7 @@ pub async fn editor_display(
                             clr_rows(term, view.output_current_row, rows);
                         }
                     }
-                    // `:1465-1520`: re-split the text at the new width and find the cursor
+                    // `:1743-1810`: re-split the text at the new width and find the cursor
                     // back on the byte of text it was standing on.
                     KEY_RESIZE => {
                         // A narrower client would wrap every drawn line, the bottom hint
@@ -1513,6 +1787,8 @@ pub async fn editor_display(
                         }
 
                         let new_rows = term.rows() as i64;
+                        // The navigation below reads the new grid from now on (`:1757-1758`).
+                        row_total = new_rows - SCREEN_BEGIN_ROW;
 
                         // Remember where the cursor is as a byte of text, so it can be
                         // found back after the lines are re-split at the new width.
@@ -1541,18 +1817,29 @@ pub async fn editor_display(
                         );
 
                         view.line_current = (i - (view.row_pos - SCREEN_BEGIN_ROW)).max(0);
+                        // Keep no blank rows under the text (`:1797-1800`): scroll up as far as
+                        // the end of the text allows, so a text shorter than the new grid is
+                        // anchored at the top and `down` is never handed a line past the text.
+                        view.line_current = view
+                            .line_current
+                            .min((data.total() as i64 - row_total).max(0));
                         view.output_current_row = SCREEN_BEGIN_ROW;
                         view.output_end_row = new_rows - 1;
                         view.row_pos = i - view.line_current + SCREEN_BEGIN_ROW;
+                        if view.row_pos > row_total {
+                            // The row the cursor had is below the new grid (`:1804-1808`).
+                            view.line_current += view.row_pos - row_total;
+                            view.row_pos = row_total;
+                        }
                         screen::clearscr(term);
                     }
                     // The help file, then the same refresh `F5` asks for — C reaches it by
                     // falling out of the `F1` case without a `break`.
                     KEY_CTRL_Q | KEY_F1 => {
                         session.display_file(term, DATA_EDITOR_HELP, 1).await;
-                        view.refresh(term);
+                        view.refresh(term, &mut row_total, data.total() as i64);
                     }
-                    KEY_F5 => view.refresh(term),
+                    KEY_F5 => view.refresh(term, &mut row_total, data.total() as i64),
                     0 => {}
                     _ => input_ok = false,
                 }
@@ -1565,21 +1852,22 @@ pub async fn editor_display(
                     break;
                 }
 
-                ch = term.read_key_wait(MAX_USER_IDLE_TIME).await;
+                ch = igetch_t(term, &mut ins, MAX_USER_IDLE_TIME).await;
             }
             continue;
         }
 
-        // One display line per row, escapes shown as stars (`:1562-1596`).
-        let mut len = data.display_line_length(view.line_current);
-        if len >= MAX_EDITOR_DATA_LINE_LENGTH {
-            tracing::error!("Buffer overflow: len={len} line={} ", view.line_current);
-            len = MAX_EDITOR_DATA_LINE_LENGTH - 1;
-        }
-        let painted = escape_display(&data.display_line(view.line_current)[..len]);
+        // One display line per row, escapes shown as stars (`:1865-1912`). C's `len < 0`
+        // guard for corrupt line offsets is unrepresentable here: the length and the slice
+        // both come out of the same segment table.
+        let len = data.display_line_length(view.line_current);
 
         term.moveto_signed(view.output_current_row as i32, 0);
         term.clrtoeol();
+        // Each ESC grows to eleven bytes, which is why C flushes its fixed buffer part-way
+        // through a wide line. A heap vector needs no flush yet still reaches the terminal as
+        // one string per line, the property the C loop keeps.
+        let painted = escape_display(&data.display_line(view.line_current)[..len]);
         term.print_bytes(&painted);
         view.line_current += 1;
         view.output_current_row += 1;

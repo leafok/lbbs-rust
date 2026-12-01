@@ -296,7 +296,7 @@ pub fn generate_width(
     // offsets, and a part whose final offset falls short of its length was wrapped away.
     //
     // C hands `split_data_lines` the number of *slots* in that table and stops one line before
-    // it fills them (`str_process.c:203`), so the port asks for one line fewer than the table
+    // it fills them (`str_process.c:235`), so the port asks for one line fewer than the table
     // has places. A post that long is rare, but it decides how many bytes the body keeps:
     // 65535 lines here, exactly as in a file the C loader wrote.
     let header_lines = text::split_data_lines(&header, cols, true, fixed, MAX_SPLIT_FILE_LINES - 1);
@@ -443,12 +443,12 @@ pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
 }
 
 /// `article_cache_load_width`. `Ok(None)` means the cache file is not there yet — C's `-2` out
-/// of `open(2)` (`article_cache.c:333-337`), and the caller's cue to generate it. A file that
+/// of `open(2)` (`article_cache.c:330-342`), and the caller's cue to generate it. A file that
 /// is there but is not a cache is an error: C's other `-2`s join its `-3`s in the one arm every
 /// caller takes (`menu_proc.c:246-249`, `section_list_display.c:893-896`).
 ///
 /// A bucket that is missing falls back to the classic file, which is what a cache tree carried
-/// over from before the buckets existed has, and logs C's error once the fallback loaded.
+/// over from before the buckets existed has, and logs C's debug line once the fallback loaded.
 pub fn load_width(cache_dir: &str, cid: i32, cols: usize) -> io::Result<Option<Cached>> {
     if !width_valid(cols) {
         return Err(io::Error::new(
@@ -473,7 +473,7 @@ pub fn load_width(cache_dir: &str, cid: i32, cols: usize) -> io::Result<Option<C
 
     let fallback = load_file(&path(cache_dir, ARTICLE_CACHE_WIDTH_DEFAULT, cid));
     if let Ok(Some(_)) = fallback {
-        tracing::error!(
+        tracing::debug!(
             "Cache of cid={cid} for {cols} columns missing, falling back to \
              {ARTICLE_CACHE_WIDTH_DEFAULT} columns"
         );
@@ -486,8 +486,22 @@ pub fn load_width(cache_dir: &str, cid: i32, cols: usize) -> io::Result<Option<C
 fn load_file(data_file: &str) -> io::Result<Option<Cached>> {
     let bytes = match std::fs::read(data_file) {
         Ok(bytes) => bytes,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
+        // A cache that is not generated yet is a normal miss, not an error: a wider bucket is
+        // probed before it exists and the loader fills it in later (`article_cache.c:331-342`).
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            tracing::debug!(
+                "open({data_file}) error ({})",
+                err.raw_os_error().unwrap_or_default()
+            );
+            return Ok(None);
+        }
+        Err(err) => {
+            tracing::error!(
+                "open({data_file}) error ({})",
+                err.raw_os_error().unwrap_or_default()
+            );
+            return Err(err);
+        }
     };
 
     if bytes.len() < PREFIX_WORDS * WORD {

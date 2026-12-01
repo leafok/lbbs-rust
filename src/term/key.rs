@@ -21,7 +21,6 @@ pub const KEY_UP: u32 = 0x0101;
 pub const KEY_DOWN: u32 = 0x0102;
 pub const KEY_RIGHT: u32 = 0x0103;
 pub const KEY_LEFT: u32 = 0x0104;
-pub const KEY_CSI: u32 = 0x011b;
 pub const KEY_HOME: u32 = 0x0201;
 pub const KEY_INS: u32 = 0x0202;
 pub const KEY_DEL: u32 = 0x0203;
@@ -117,6 +116,11 @@ pub fn utf8_seq_len(lead: u8) -> usize {
 pub enum Decoded {
     /// A key plus the number of bytes it consumed.
     Key(u32, usize),
+    /// An `ESC` key plus the number of bytes it consumed and, in the first slot, the byte that
+    /// followed it: `KEY_ESC` for `ESC ESC`, the escaped key for an `ESC x` pair that starts no
+    /// known sequence, `0` for an `ESC` that ended the read on its own. C carries the same byte
+    /// in `KEY_ESC_arg` (`io.c:69-71`), which is why the pair needs a variant of its own.
+    Esc(u32, usize),
     /// The buffer ends inside a sequence that can still become a key: the number is the index
     /// at which that sequence starts, so the caller can keep the tail for the next read.
     /// `igetch` stashes it the same way and answers `KEY_TIMEOUT`.
@@ -125,10 +129,34 @@ pub enum Decoded {
     Retry,
 }
 
-/// `KEY_SEQ_LEN_MAX` (`io.c:432`): the longest escape body C keeps for a continuation.
+/// `KEY_SEQ_LEN_MAX` (`io.c:652`): the longest escape body C keeps for a continuation.
 const KEY_SEQ_LEN_MAX: usize = 8;
 
-/// `key_seq_viable` (`io.c:467`): whether the bytes after an escape can still become one of
+/// `key_seq_is_final_byte` (`io.c:745-749`): the byte that closes a control sequence, known
+/// or not.
+fn is_final_byte(c: u8) -> bool {
+    (0x40..=0x7e).contains(&c)
+}
+
+/// `key_seq_discard` (`io.c:700-713`): the tail of a sequence that matched no known key.
+///
+/// A sequence can be split over reads, so a discard that was still running when the previous
+/// read ended keeps dropping bytes into this one — otherwise the payload of a fragmented mouse
+/// report leaks out as keystrokes. [`key_seq_viable`] kills a sequence at its first impossible
+/// byte, and everything through the final byte goes with it: either a fixed count for the X10
+/// report, whose payload is not a sequence of bytes the grammar knows, or an open drop until a
+/// final byte arrives.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Discard {
+    /// Payload bytes still to throw away (`discard_left`).
+    pub left: usize,
+    /// Throwing away until a final byte or the next `ESC` (`in_discard`).
+    pub open: bool,
+    /// A discard began in this call and needs a deadline of its own (`discard_started`).
+    pub started: bool,
+}
+
+/// `key_seq_viable` (`io.c:717-743`): whether the bytes after an escape can still become one of
 /// the keys [`esc_sequence`] knows. A byte outside the grammar makes the sequence dead, and
 /// both C and the port drop everything through it rather than wait for bytes that can only
 /// make it deader.
@@ -335,81 +363,129 @@ fn tilde_key(rest: &[u8], leading: u8) -> Option<u32> {
     None
 }
 
-/// Decodes one key from the head of `buf`, following `igetch`'s ordering.
-pub fn decode(buf: &[u8]) -> Decoded {
-    let mut base = 0usize;
+/// Decodes one key from the head of `buf`, following `igetch`'s byte loop (`io.c:751-1521`)
+/// in its order: a running discard first, then the `0xff` control lead, then the escape, then
+/// the body of an escape sequence, and only then the plain byte. `discard` is both read and
+/// written across calls, the way `key_seq_discard` survives from one `igetch` to the next.
+pub fn decode(buf: &[u8], discard: &mut Discard) -> Decoded {
+    discard.started = false;
 
-    loop {
-        let rest = match buf.get(base..) {
-            Some(rest) if !rest.is_empty() => rest,
-            _ => return Decoded::Retry,
-        };
+    let mut idx = 0usize;
+    let mut in_esc = false;
+    let mut in_ascii = false;
+    let mut in_control = false;
+    let mut start = 0usize;
+    let mut body: Vec<u8> = Vec::new();
 
-        let c = rest[0];
+    while idx < buf.len() {
+        let c = buf[idx];
 
-        if c == b'\r' {
-            let n = if rest.get(1) == Some(&b'\n') { 2 } else { 1 };
-            return Decoded::Key(CR, base + n);
+        if discard.left > 0 {
+            // X10 mouse report: the three payload bytes behind `ESC [ M` are neither keys nor
+            // the start of a sequence.
+            discard.left -= 1;
+            idx += 1;
+            continue;
         }
+
+        if discard.open {
+            if c != KEY_ESC as u8 {
+                if is_final_byte(c) {
+                    discard.open = false; // The final byte of the unrecognized sequence
+                }
+                idx += 1;
+                continue;
+            }
+            discard.open = false; // A new sequence starts here
+        }
+
+        if c == 0xff && !in_control {
+            in_control = true;
+            start = idx;
+            body.clear();
+            idx += 1;
+            continue;
+        }
+        if in_control {
+            body.push(c);
+            idx += 1;
+            if body.len() >= 2 {
+                return Decoded::Key((body[0] as u32) * 256 + body[1] as u32, idx);
+            }
+            continue;
+        }
+
+        if c == KEY_ESC as u8 {
+            if !in_esc {
+                in_esc = true;
+                in_ascii = true;
+                start = idx;
+                body.clear();
+                idx += 1;
+                continue;
+            }
+            // `ESC ESC`: the escaped ESC itself (`io.c:1080-1093`).
+            return Decoded::Esc(KEY_ESC, idx + 1);
+        }
+        in_esc = false;
+
+        if in_ascii {
+            body.push(c);
+            idx += 1;
+
+            if let Some(key) = esc_sequence(&body) {
+                return Decoded::Key(key, idx);
+            }
+            if body.len() == 1 && !key_seq_viable(&body) {
+                // `ESC x` starts no known sequence: report the escaped key (`io.c:1485-1492`).
+                return Decoded::Esc(c as u32, idx);
+            }
+            if c == b'm' {
+                in_ascii = false;
+                body.clear();
+            } else if !key_seq_viable(&body) {
+                // Nothing can extend these bytes: the rest of the sequence is dropped rather
+                // than replayed as keystrokes (`io.c:1497-1515`).
+                if body.len() == 2 && body[0] == b'[' && body[1] == b'M' {
+                    discard.left = 3; // X10 mouse report: `ESC [ M <button> <x> <y>`
+                    discard.started = true;
+                } else if !is_final_byte(c) {
+                    discard.open = true;
+                    discard.started = true;
+                }
+                in_ascii = false;
+                body.clear();
+            }
+            continue;
+        }
+
+        // A plain byte: `igetch` folds a line feed into a carriage return and the trailing
+        // `KEY_BACKSPACE -> BACKSPACE` (`io.c:1580-1583`) is applied here.
         if c == b'\n' {
-            // A lone line feed is delivered as carriage return.
-            return Decoded::Key(CR, base + 1);
+            return Decoded::Key(CR, idx + 1);
+        }
+        if c == b'\r' && buf.get(idx + 1) == Some(&b'\n') {
+            return Decoded::Key(CR, idx + 2);
         }
         if c == 0x7f {
-            return Decoded::Key(BACKSPACE, base + 1);
+            return Decoded::Key(BACKSPACE, idx + 1);
         }
-        if c == 0xff {
-            // Two following bytes carry an internal wide code, e.g. 0xff 0x01 0x01.
-            if rest.len() >= 3 {
-                let wide = (rest[1] as u32) * 256 + rest[2] as u32;
-                return Decoded::Key(wide, base + 3);
-            }
-            // `in_control`: C keeps the lead back until the byte behind it arrives.
-            return Decoded::Partial(base);
-        }
-        if c != KEY_ESC as u8 {
-            return Decoded::Key(c as u32, base + 1);
-        }
-
-        // `out == 0 && in_esc` (`io.c:1162-1167`): an escape that ends the read is the Escape
-        // key itself, answered without waiting for a byte that may never come.
-        if rest.len() == 1 {
-            return Decoded::Key(KEY_ESC, base + 1);
-        }
-        if rest[1] == KEY_ESC as u8 {
-            return Decoded::Key(KEY_CSI, base + 2);
-        }
-
-        // The body of the sequence. C appends one byte at a time and gives up at the first
-        // one that no known sequence can contain: the bytes through it are dropped and the
-        // scan resumes behind it. A second escape, or a 0xff lead, restarts the sequence at
-        // that byte instead of being dropped with the bytes before it.
-        let mut dropped = false;
-        for j in 1..rest.len() {
-            let byte = rest[j];
-            let body = &rest[1..=j];
-            if byte == b'm' {
-                // A colour or cursor sequence that completed no known key.
-                base += 1 + j;
-                dropped = true;
-            } else if byte == KEY_ESC as u8 || byte == 0xff {
-                base += j;
-                dropped = true;
-            } else if let Some(key) = esc_sequence(body) {
-                return Decoded::Key(key, base + 1 + j);
-            } else if !key_seq_viable(body) {
-                base += 1 + j;
-                dropped = true;
-            }
-            if dropped {
-                break;
-            }
-        }
-        if !dropped {
-            // Everything so far can still become a key; the tail waits for its continuation.
-            return Decoded::Partial(base);
-        }
+        return Decoded::Key(c as u32, idx + 1);
     }
+
+    // An escape that ends the read is the Escape key itself, answered without waiting for a
+    // byte that may never come (`io.c:1523-1527`).
+    if in_esc {
+        return Decoded::Esc(0, idx);
+    }
+
+    // An incomplete sequence is kept for the bytes behind it while one can still become a key;
+    // a dead one was handed to `discard` above (`io.c:1533-1546`).
+    if in_control || (in_ascii && !body.is_empty() && key_seq_viable(&body)) {
+        return Decoded::Partial(start);
+    }
+
+    Decoded::Retry
 }
 
 #[cfg(test)]

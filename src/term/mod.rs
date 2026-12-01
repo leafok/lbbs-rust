@@ -15,20 +15,20 @@ use tokio::sync::{Notify, mpsc};
 use crate::paths::{LINE_BUFFER_LEN, SCREEN_COLS, SCREEN_ROWS};
 use crate::text;
 
-pub use key::{Decoded, KEY_NULL, KEY_RETRY, KEY_TIMEOUT};
+pub use key::{Decoded, KEY_ESC, KEY_NULL, KEY_RETRY, KEY_TIMEOUT};
 
 /// `KEY_RESIZE` (`io.h:28`): the client changed its window size. Readers that lay out a grid
 /// answer it by redrawing at the size [`ScreenSize::take`] has already applied.
 pub const KEY_RESIZE: u32 = 0xfffd;
 
-/// `SCREEN_ROWS_MIN`/`SCREEN_COLS_MAX` (`io.h:105-108`): the effective grid is clamped to this
+/// `SCREEN_ROWS_MIN`/`SCREEN_COLS_MAX` (`io.h:104-107`): the effective grid is clamped to this
 /// range; a client below the minimum gets [`ScreenSize::too_small`] and `screen_wait_min_size`.
 pub const SCREEN_ROWS_MIN: usize = 24;
 pub const SCREEN_COLS_MIN: usize = 80;
 pub const SCREEN_ROWS_MAX: usize = 200;
 pub const SCREEN_COLS_MAX: usize = 240;
 
-/// The screen geometry `src/io.c:65-150` keeps in process globals, shared by the transport
+/// The screen geometry `src/io.c:65-149` keeps in process globals, shared by the transport
 /// (which learns the size from the client) and the session task (which draws for it).
 ///
 /// A window change can be dispatched while a reader still holds page positions computed for the
@@ -169,10 +169,11 @@ impl ScreenSize {
     }
 }
 
-/// `KEY_SEQ_WAIT_MS` (`io.c:433`): how long a sequence that ended a read without its tail is
+/// `KEY_SEQ_WAIT_MS` (`io.c:653`): how long a sequence that ended a read without its tail is
 /// kept for the bytes behind it. C starts the clock when the incomplete bytes are stashed and
-/// gives up at the next `igetch` that finds it expired.
-const KEY_SEQ_WAIT: Duration = Duration::from_millis(1000);
+/// gives up at the next `igetch` that finds it expired. The window is deliberately short — a
+/// stray prefix must not be able to swallow the keys typed after it.
+const KEY_SEQ_WAIT: Duration = Duration::from_millis(100);
 /// The hundred milliseconds `igetch_reset` and `igetch_t` poll with (`io.c:1219`).
 const POLL_MS: Duration = Duration::from_millis(100);
 
@@ -479,10 +480,18 @@ pub struct Terminal {
     fixed_width: bool,
     /// Client-charset bytes already transcoded to UTF-8, awaiting the key decoder.
     input: Vec<u8>,
-    /// `key_seq` (`io.c:439-447`): a trailing key sequence whose remaining bytes had not
-    /// arrived when the read that met it ended, and the moment it was stashed.
+    /// `key_seq` (`io.c:661-669`): a trailing key sequence whose remaining bytes had not
+    /// arrived when the read that met it ended, and the moment it was stashed. The deadline
+    /// belongs to the sequence, not to the read that last looked at it (`io.c:1540-1543`).
     pending: Vec<u8>,
     pending_since: Instant,
+    /// `key_seq_discard` (`io.c:700-706`): the payload of an unknown sequence, dropped across
+    /// reads so a fragmented mouse report cannot leak out as keys.
+    discard: key::Discard,
+    discard_since: Instant,
+    discard_active: bool,
+    /// `KEY_ESC_arg` (`io.c:71`): the byte that followed the last `ESC` this terminal read.
+    esc_arg: u32,
     /// A multi-byte lead whose tail has not arrived yet.
     pending_lead: Vec<u8>,
     /// GBK decodes with its own state, so a split character needs no lead buffer.
@@ -511,6 +520,10 @@ impl Terminal {
             input: Vec::new(),
             pending: Vec::new(),
             pending_since: Instant::now(),
+            discard: key::Discard::default(),
+            discard_since: Instant::now(),
+            discard_active: false,
+            esc_arg: 0,
             pending_lead: Vec::new(),
             gbk: None,
             output: Vec::new(),
@@ -551,8 +564,29 @@ impl Terminal {
         self.charset = charset;
         self.input.clear();
         self.pending.clear();
+        self.clear_discard();
         self.pending_lead.clear();
         self.gbk = None;
+    }
+
+    /// Forgets the payload of an unknown sequence that was still being dropped.
+    fn clear_discard(&mut self) {
+        self.discard = key::Discard::default();
+        self.discard_active = false;
+    }
+
+    /// `KEY_ESC_arg` (`io.c:71`): the byte that followed the last `ESC` this terminal read —
+    /// `KEY_ESC` for `ESC ESC`, the escaped key for an `ESC x` pair that starts no known
+    /// sequence, `0` for a plain `ESC`. Like C's global it keeps its value across a key that is
+    /// not an escape, so only an `ESC` answer makes it meaningful.
+    pub fn esc_arg(&self) -> u32 {
+        self.esc_arg
+    }
+
+    /// The editor's own injected bytes pass through here so an injected `ESC` carries the same
+    /// mark `igetch` gives one it read from the wire (`editor.c`'s `editor_igetch`).
+    pub fn set_esc_arg(&mut self, arg: u32) {
+        self.esc_arg = arg;
     }
 
     pub fn fixed_width(&self) -> bool {
@@ -675,30 +709,37 @@ impl Terminal {
             return KEY_NULL;
         }
 
-        // A sequence whose continuation has not arrived within C's second is given up on
+        // A sequence whose continuation has not arrived within C's window is given up on
         // before the bytes behind it are read, so those bytes are decoded on their own.
-        if !self.pending.is_empty() && self.pending_since.elapsed() > KEY_SEQ_WAIT {
+        let had_pending = !self.pending.is_empty() && self.pending_since.elapsed() <= KEY_SEQ_WAIT;
+        if !had_pending {
             self.pending.clear();
         }
+        // The same window bounds a discard, so a truncated mouse report cannot swallow the
+        // keys typed after it (`io.c:797-809`).
+        if self.discard_active && self.discard_since.elapsed() > KEY_SEQ_WAIT {
+            self.clear_discard();
+        }
 
-        // `igetch` (`io.c:748`) applies a size the transport recorded since the last key and
+        // `igetch` (`io.c:812`) applies a size the transport recorded since the last key and
         // reports it before reading anything: the grid behind the caller is already the new
         // one, so it redraws instead of decoding bytes for a screen that no longer exists.
         if self.size.take() {
             return KEY_RESIZE;
         }
 
-        if !self.pending.is_empty() {
+        if had_pending {
             // `igetch` seeds the kept bytes, then waits `timeout` for the rest of them; a
             // timeout leaves the stash to expire rather than refreshing it.
             match self.refill(timeout).await {
                 Refill::Data => {}
                 Refill::Timeout => return self.timeout_or_resize(),
                 Refill::Closed => {
-                    // C re-stashes the sequence and answers `KEY_TIMEOUT` again, which would
-                    // outlive a connection that is already gone; the disconnect wins here.
+                    // EOF must reach the caller even while a sequence is held: the disconnect
+                    // wins, and both the stash and any discard with it (`io.c:1531`, `:1561`).
                     self.closed = true;
                     self.pending.clear();
+                    self.clear_discard();
                     return KEY_NULL;
                 }
             }
@@ -709,6 +750,7 @@ impl Terminal {
                 Refill::Timeout => return self.timeout_or_resize(),
                 Refill::Closed => {
                     self.closed = true;
+                    self.clear_discard();
                     return KEY_NULL;
                 }
             }
@@ -723,17 +765,28 @@ impl Terminal {
             }
         }
 
-        let out = match key::decode(&self.input) {
+        let out = match key::decode(&self.input, &mut self.discard) {
             Decoded::Key(code, n) => {
                 self.input.drain(..n.min(self.input.len()));
                 self.pending.clear();
                 code
             }
+            Decoded::Esc(arg, n) => {
+                self.input.drain(..n.min(self.input.len()));
+                self.pending.clear();
+                self.esc_arg = arg;
+                KEY_ESC
+            }
             // The tail of a sequence that can still become a key: it is kept for the next
             // reads instead of being thrown away, and the caller is told no key yet.
             Decoded::Partial(start) => {
                 self.pending = self.input.split_off(start.min(self.input.len()));
-                self.pending_since = Instant::now();
+                if !had_pending {
+                    // C keeps the deadline the sequence got when it was first stashed
+                    // (`io.c:1540-1543`), so a byte stream that dribbles in cannot extend the
+                    // window forever.
+                    self.pending_since = Instant::now();
+                }
                 self.input.clear();
                 KEY_TIMEOUT
             }
@@ -743,8 +796,9 @@ impl Terminal {
                 KEY_RETRY
             }
         };
+        self.carry_discard();
 
-        // `io.c:1440-1444`: a window change processed during the read reaches a reader that got
+        // `io.c:1584-1589`: a window change processed during the read reaches a reader that got
         // no key, so it still learns about it before drawing again.
         if (out == KEY_TIMEOUT || out == KEY_RETRY) && self.size.take() {
             return KEY_RESIZE;
@@ -761,9 +815,23 @@ impl Terminal {
         }
     }
 
+    /// Carries a discard that is still running to the next read (`io.c:1558-1575`), the way
+    /// `key_seq_discard` does, so the rest of an unknown sequence split over reads keeps being
+    /// dropped. A finished one is forgotten, and one that began here starts its own deadline.
+    fn carry_discard(&mut self) {
+        if self.discard.left > 0 || self.discard.open {
+            if !self.discard_active || self.discard.started {
+                self.discard_active = true;
+                self.discard_since = Instant::now();
+            }
+        } else {
+            self.clear_discard();
+        }
+    }
+
     /// `igetch_t`: wait up to `seconds`, retrying through timeouts.
     ///
-    /// The polls are `POLL_MS` long like C's (`io.c:1219`), so a resize the transport records
+    /// The polls are `POLL_MS` long like C's (`io.c:1602-1612`), so a resize the transport records
     /// mid-wait is taken by the next poll's timeout instead of waiting for a key that may take
     /// the whole idle limit to arrive.
     pub async fn read_key_wait(&mut self, seconds: u64) -> u32 {
@@ -775,7 +843,7 @@ impl Terminal {
             }
             let ch = self.read_key(remaining.min(POLL_MS)).await;
             if ch != KEY_TIMEOUT || self.exit.is_exiting() {
-                // `io.c:1220`: `press_any_key` answers the moment the flag is up, which is how a
+                // `io.c:1610`: `press_any_key` answers the moment the flag is up, which is how a
                 // session parked here for its full idle limit still ends inside the drain.
                 return ch;
             }
@@ -823,12 +891,14 @@ impl Terminal {
     }
 
     /// `igetch_reset`: drop whatever the client already sent, including a key sequence an
-    /// earlier read left half-received (`io.c:1225-1238` clears before and after the drain).
+    /// earlier read left half-received and the payload of an unknown one it left mid-discard
+    /// (`io.c:1615-1640` clears both states before and after the drain).
     ///
     /// A resize consumed by the drain was applied without its reader ever seeing it, so the
-    /// pending flag is raised again, as `io.c:1486-1492` does.
+    /// pending flag is raised again, as `io.c:1636-1639` does.
     pub async fn reset_input(&mut self) {
         self.pending.clear();
+        self.clear_discard();
         let mut resize_seen = false;
         loop {
             match self.read_key(POLL_MS).await {
@@ -838,6 +908,7 @@ impl Terminal {
             }
         }
         self.pending.clear();
+        self.clear_discard();
         if resize_seen {
             self.size.rearm();
         }
