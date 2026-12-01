@@ -297,7 +297,7 @@ impl server::Handler for SshHandler {
         Ok(Auth::Accept)
     }
 
-    /// `channel_open` (`net_server.c:279-291`), which handed back its one channel.
+    /// `channel_open` (`net_server.c:283-295`), which handed back its one channel.
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,
@@ -351,7 +351,7 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `shell_request` (`net_server.c:244-262`), which C answered by `exec_pty("-l", NULL)` —
+    /// `shell_request` (`net_server.c:248-266`), which C answered by `exec_pty("-l", NULL)` —
     /// nothing spawned, the request simply granted.
     async fn shell_request(
         &mut self,
@@ -362,8 +362,8 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `exec_request` (`net_server.c:225-242`) and the `subsystem_request` arm that fed
-    /// `/usr/lib/sftp-server` into it (`:272-275`), which this file does not.
+    /// `exec_request` (`net_server.c:229-246`) and the `subsystem_request` arm that fed
+    /// `/usr/lib/sftp-server` into it (`:276-279`), which this file does not.
     async fn exec_request(
         &mut self,
         channel: ChannelId,
@@ -375,7 +375,7 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `subsystem_request` (`net_server.c:264-277`).
+    /// `subsystem_request` (`net_server.c:268-281`).
     async fn subsystem_request(
         &mut self,
         channel: ChannelId,
@@ -515,10 +515,20 @@ pub(crate) async fn serve(admitted: Admitted, stream: TcpStream, config: Arc<ser
 
     conn.hang_up().await;
     let task = conn.session_task.lock().await.take();
-    if let Some(task) = task {
-        // A session task that panicked has already lost its half of the pipe, so the pump is
-        // done too; waiting is what gives the online row a chance to go.
-        let _ = task.await;
+    match task {
+        Some(task) => {
+            // A session task that panicked has already lost its half of the pipe, so the pump is
+            // done too; waiting is what gives the online row a chance to go.
+            let _ = task.await;
+        }
+        None => {
+            // `check_user`/`load_guest_info` already wrote this session's `user_online` row during
+            // authentication. If the client never opened a channel there is no `bbs_main` to run
+            // the cleanup at its end, so the row would otherwise stay in the table forever.
+            if let Some(mut session) = conn.session.lock().await.take() {
+                session.cleanup().await;
+            }
+        }
     }
     drop(admitted);
     tracing::debug!("SSH connection from {addr} closed");

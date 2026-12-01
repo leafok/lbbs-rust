@@ -40,6 +40,24 @@ fn fill(board: &mut Board, sid: i16, articles: &[Article]) {
 }
 
 #[test]
+fn a_duplicate_board_name_repoints_the_lookup_like_c() {
+    let mut board = board();
+
+    // The row for sid 3 reuses the name of sid 1. C repoints the name table at the newer board
+    // (`trie_dict.c:227-235`) and keeps both sections; the first one is still reachable by sid.
+    assert!(board.create_section(3, "test", "重名", "").is_some());
+    assert_eq!(board.sections.len(), 3);
+    assert_eq!(board.section(1).expect("the first board").stitle, "测试板");
+    let found = board.section_by_name("test").expect("the newer board");
+    assert_eq!(found.sid, 3);
+    assert_eq!(found.stitle, "重名");
+
+    // A different name is unaffected by the duplicate that preceded it.
+    assert!(board.create_section(4, "third", "第三板", "").is_some());
+    assert_eq!(board.section_by_name("third").unwrap().sid, 4);
+}
+
+#[test]
 fn a_page_breaks_at_the_twenty_first_visible_article() {
     let mut board = board();
     let articles: Vec<Article> = (100..121).map(|aid| post(aid, 1)).collect();

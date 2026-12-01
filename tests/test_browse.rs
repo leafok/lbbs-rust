@@ -175,7 +175,7 @@ fn a_sticky_list_can_span_the_page_break() {
     assert_eq!(page.page_count, 2);
 }
 
-/// `section_list_locate` (`section_list_display.c:101`): a position counted twenty to the
+/// `section_list_locate` (`section_list_display.c:125`): a position counted twenty to the
 /// page becomes the window's page and row, which is what `KEY_RESIZE` re-derives.
 #[test]
 fn a_twenty_row_index_position_maps_onto_the_window_grid() {
@@ -186,7 +186,7 @@ fn a_twenty_row_index_position_maps_onto_the_window_grid() {
     assert_eq!(view_position(3, 0, 10), (6, 0));
 }
 
-/// `section_list_display.c:854-879`: the first key read applies the transport's new size,
+/// `section_list_display.c:874-907`: the first key read applies the transport's new size,
 /// answers `KEY_RESIZE`, and the list repaints at the new grid — the page is rebuilt around
 /// the selected row, so a 30-row window shows 26 rows of the same page.
 #[tokio::test]
@@ -219,6 +219,177 @@ async fn a_window_change_rebuilds_the_board_page_at_the_new_grid() {
     assert_eq!(term.rows(), 30);
     // At 20 rows the first page ends at 119; the redraw at 26 rows brings 125 into view.
     assert!(drawn.contains("title 125"), "{drawn}");
+}
+
+/// The aids the listing currently holds, whether or not they match the pool any more: the rows
+/// are only refreshed by [`Listing::query`], which is what `section_list_resync_grid` decides.
+fn shown_aids(board: &Board, listing: &Listing) -> Vec<i32> {
+    listing
+        .rows
+        .iter()
+        .map(|&art| board.article(art).expect("row").aid)
+        .collect()
+}
+
+/// `section_list_display.c:874-907` with the helper answering `0` (`:105-108`): a window whose
+/// row count is the one the page was built for repaints its frame and leaves the rows alone —
+/// the re-read the old arm ran unconditionally is what C dropped.
+#[tokio::test]
+async fn a_wider_window_of_the_same_height_keeps_the_page_on_screen() {
+    use crate::term::{ByteIo, Pipe, Terminal};
+
+    let articles: Vec<Article> = (100..126).map(post).collect();
+    let board = board_with(&articles);
+    let page = page_of(&board, 0);
+    let mut listing = listing_on(&board, &page);
+
+    let mut session = crate::session::offline_session();
+    session.privs.g_priv |= S_LIST;
+    session.state.publish_roster(Roster::default());
+    *session.state.board_mut() = board;
+
+    // The loader hid the head post after the page was read. Re-reading the page would drop it;
+    // the rows on screen are the ones the listing was built with either way.
+    session
+        .state
+        .board_mut()
+        .set_article_visible(1, 100, false)
+        .expect("hide the head post");
+
+    let (mut client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    term.screen().set(24, 100);
+
+    let flow = tokio::time::timeout(
+        Duration::from_secs(5),
+        listing.dispatch(&mut term, &mut session, SelectCmd::RedrawScreen),
+    )
+    .await
+    .expect("the arm ends without a key")
+    .expect("dispatch");
+    assert_eq!(flow, Flow::Stay);
+    // Nothing in the arm reads a key, so the frame is still in the terminal's buffer.
+    let _ = term.flush().await;
+    let drawn = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    assert!(
+        drawn.contains("讨论区 [test]"),
+        "the frame is repainted: {drawn}"
+    );
+    assert_eq!(listing.page_size, 20, "the grid the page was queried on");
+    assert_eq!(
+        shown_aids(&session.state.board(), &listing).first(),
+        Some(&100),
+        "no query ran, so the hidden post is still on the page"
+    );
+}
+
+/// `section_list_display.c:1512-1524`: the prompt took a window resize, and since
+/// `section_list_locate` maps the match onto the window's grid (`:131`), a search that lands on
+/// the page number the cursor already holds still re-reads its rows — the page itself moved.
+#[tokio::test]
+async fn a_search_answered_in_a_taller_window_requeries_on_the_new_grid() {
+    use crate::term::{ByteIo, Pipe, Terminal};
+
+    let articles: Vec<Article> = (100..145).map(post).collect();
+    let board = board_with(&articles);
+    let section = board.section(1).unwrap();
+    let page = query_section(&board, section, 1, ROWS as i32).expect("page 1");
+    let mut listing = listing_on(&board, &page);
+    listing.page_id = 1;
+    listing.selected = 0;
+
+    let mut session = crate::session::offline_session();
+    session.privs.g_priv |= S_LIST;
+    session.state.publish_roster(Roster::default());
+    *session.state.board_mut() = board;
+
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    // The 30-row window the prompt absorbs: 26 list rows, where position 21 is on page 0.
+    term.screen().set(30, 100);
+    let typed = type_later(client, 250, b"121\r");
+
+    let flow = tokio::time::timeout(
+        Duration::from_secs(5),
+        listing.dispatch(
+            &mut term,
+            &mut session,
+            SelectCmd::ScanArticleForwardByTitle,
+        ),
+    )
+    .await
+    .expect("the scan ends on its key")
+    .expect("dispatch");
+    assert_eq!(flow, Flow::Stay);
+    let mut client = typed.await.unwrap();
+    let drawn = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    assert!(drawn.contains("↓搜寻标题: "), "the prompt: {drawn}");
+    assert_eq!((listing.page_id, listing.selected), (0, 21));
+    assert_eq!(listing.page_size, 26);
+    let shown = shown_aids(&session.state.board(), &listing);
+    assert_eq!(
+        shown.first(),
+        Some(&100),
+        "page 0 of the new grid: {shown:?}"
+    );
+    assert_eq!(shown.len(), 26);
+}
+
+/// `section_list_display.c:1538-1544`: the repaint follows the read, not the match, so a search
+/// cancelled at the prompt still puts the heading back over the notice the resize left there.
+#[tokio::test]
+async fn a_cancelled_search_repaints_the_heading_the_prompt_overwrote() {
+    use crate::term::{ByteIo, Pipe, Terminal};
+
+    let articles: Vec<Article> = (100..126).map(post).collect();
+    let board = board_with(&articles);
+    let page = page_of(&board, 0);
+    let mut listing = listing_on(&board, &page);
+
+    let mut session = crate::session::offline_session();
+    session.privs.g_priv |= S_LIST;
+    session.state.publish_roster(Roster::default());
+    *session.state.board_mut() = board;
+
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    term.screen().set(30, 100);
+    let typed = type_later(client, 250, b"\x1b");
+
+    let flow = tokio::time::timeout(
+        Duration::from_secs(5),
+        listing.dispatch(
+            &mut term,
+            &mut session,
+            SelectCmd::ScanArticleBackwardByTitle,
+        ),
+    )
+    .await
+    .expect("the cancelled prompt ends on its key")
+    .expect("dispatch");
+    assert_eq!(flow, Flow::Stay, "nothing was searched for");
+    let mut client = typed.await.unwrap();
+    // The repaint the fix adds is written after the prompt's last flush.
+    let _ = term.flush().await;
+    let drawn = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    let prompt = drawn.find("↑搜寻标题: ");
+    let heading = drawn.rfind("讨论区 [test]");
+    assert!(
+        matches!((prompt, heading), (Some(p), Some(h)) if h > p),
+        "the heading is repainted after the prompt: {drawn}"
+    );
+    assert!(
+        heading > prompt,
+        "the heading is repainted after the prompt: {drawn}"
+    );
+    assert_eq!(
+        shown_aids(&session.state.board(), &listing).first(),
+        Some(&100),
+        "the abandoned search re-read nothing"
+    );
 }
 
 /// `locate_article_in_section` with `direction == 0`, the page and visible row of a post.
@@ -1023,7 +1194,7 @@ fn type_later(client: Pipe, delay: u64, keys: &[u8]) -> tokio::task::JoinHandle<
     })
 }
 
-/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1062`
+/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1289`
 /// with `query_user_info_by_uid` answering 0).
 #[tokio::test]
 async fn the_author_key_of_a_row_no_roster_holds_says_so() {
@@ -1053,7 +1224,7 @@ async fn the_author_key_of_a_row_no_roster_holds_says_so() {
     assert!(drawn.contains("按任意键继续"), "{drawn}");
 }
 
-/// `u` (`section_list_display.c:1336`): the search screen prompts, and a prefix nothing
+/// `u` (`section_list_display.c:1589-1596`): the search screen prompts, and a prefix nothing
 /// starts with is answered where it was typed.
 #[tokio::test]
 async fn the_search_key_prompts_and_answers_a_prefix_nothing_matches() {
@@ -1153,7 +1324,7 @@ fn digest_session(name: &str) -> (Session, std::path::PathBuf) {
     (session, root)
 }
 
-/// `section_list_display.c:1392-1399`: a board the generator never stamped is not an empty
+/// `section_list_display.c:1645-1652`: a board the generator never stamped is not an empty
 /// digest tree — it is one line and a key press, and the menu never opens.
 #[tokio::test]
 async fn a_board_that_was_never_stamped_says_its_digest_is_closed() {
@@ -1219,10 +1390,10 @@ async fn a_digest_item_reads_its_post_and_hands_the_tree_back() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// `menu_proc.c:263-268`: the parameter is a board name, and a name the pool does not have is
+/// `menu_proc.c:288-293`: the parameter is a board name, and a name the pool does not have is
 /// the handler's `-1` — `menu_control` hands it to the caller's `NOREDRAW` arm, which leaves
 /// the menu that ran it untouched. A board that is there but whose menu never loaded is C's
-/// `-3`, which its caller logs and still answers `REDRAW` with (`:268-274`).
+/// `-3`, which its caller logs and still answers `REDRAW` with (`:295-300`).
 #[tokio::test]
 async fn a_missing_digest_board_redraws_nothing_and_a_broken_menu_does() {
     use crate::menu::Action;

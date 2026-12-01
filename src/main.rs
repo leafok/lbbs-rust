@@ -268,10 +268,10 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
     // main.c:363-369: every missing text file is a log line and nothing more.
     state.load_data_files(&root);
 
-    // main.c:372-416: the two user tables, the boards, the op watermark, all articles and the
+    // main.c:385-422: the two user tables, the boards, the op watermark, all articles and the
     // per-user counters, before the first client can be accepted. The `Arc` comes first because
     // the loader that does this pass is the one that carries on doing them: C's
-    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:395` had read
+    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:409` had read
     // — and a loader that starts a second one from scratch never replays an article change.
     let state = std::sync::Arc::new(state);
     let mut loader = Loader::new(std::sync::Arc::clone(&state), &root);

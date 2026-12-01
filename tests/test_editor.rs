@@ -924,6 +924,99 @@ fn pasting_into_a_full_document_keeps_it_at_the_limit() {
     assert_eq!(data.save(BIG).unwrap().len(), 131_230);
 }
 
+/// A document that ends on a line feed is loaded with an empty data line behind its last one,
+/// which is what lets `Ctrl-Y` clear "c\n" down to a zero-width row. An unterminated document
+/// has no such row: its last line takes the plain character delete, and once that has emptied
+/// it the next keystroke is refused at `:737` — the document never loses its last data line.
+#[test]
+fn the_last_data_line_of_an_unterminated_document_outlives_a_line_delete() {
+    let mut data = doc("a\nb\nc\n");
+    assert_eq!(data.total(), 4, "the newline at the end is its own row");
+    let (mut line, mut offset) = (2i64, 0i64);
+    let mut last_updated = 0i64;
+    assert_eq!(
+        data.delete(&mut line, &mut offset, &mut last_updated, true, false),
+        2
+    );
+    assert_eq!(saved(&data), b"a\nb\n");
+    assert_eq!(data.total(), 3);
+
+    let mut data = doc("a\nb\nc");
+    let (mut line, mut offset) = (2i64, 0i64);
+    let mut last_updated = 0i64;
+    assert_eq!(
+        data.delete(&mut line, &mut offset, &mut last_updated, true, false),
+        1,
+        "the unterminated last row has no terminator to reach, so it is a character cut"
+    );
+    assert_eq!(saved(&data), b"a\nb\n");
+
+    let (mut line, mut offset) = (1i64, 0i64);
+    let mut last_updated = 0i64;
+    assert_eq!(
+        data.delete(&mut line, &mut offset, &mut last_updated, true, false),
+        2,
+        "the terminated row above it still joins with the row behind it"
+    );
+    assert_eq!(saved(&data), b"a\n");
+    assert_eq!(data.total(), 2);
+
+    let (mut line, mut offset) = (1i64, 0i64);
+    let mut last_updated = 0i64;
+    assert_eq!(
+        data.delete(&mut line, &mut offset, &mut last_updated, true, false),
+        0,
+        "and the empty row that is left is the one C refuses to take away"
+    );
+    assert_eq!(saved(&data), b"a\n");
+    assert_eq!(data.total(), 2, "the empty row behind it is its own");
+
+    let (mut line, mut offset) = (0i64, 0i64);
+    let mut last_updated = 0i64;
+    assert_eq!(
+        data.delete(&mut line, &mut offset, &mut last_updated, true, false),
+        2
+    );
+    assert_eq!(saved(&data), b"");
+    let (mut line, mut offset) = (0i64, 0i64);
+    let mut last_updated = 0i64;
+    assert_eq!(
+        data.delete(&mut line, &mut offset, &mut last_updated, true, false),
+        0,
+        "an emptied document keeps its one data line"
+    );
+    assert_eq!(data.total(), 1);
+}
+
+/// A line feed typed into the end of the last line (`Ctrl-J` reaches [`EditorData::insert`] as
+/// text, not as the `'\r'` that breaks the line) leaves that line terminated with no empty row
+/// behind it. That is the one shape where the `:778-781` refusal bites, and the one where a
+/// whole-line delete would leave the document with no data line at all.
+#[test]
+fn a_terminated_last_line_without_its_own_row_survives_a_line_delete() {
+    let mut data = doc("a");
+    let (mut line, mut offset) = (0i64, 1i64);
+    let mut last_updated = 0i64;
+    data.insert(&mut line, &mut offset, b"\n", &mut last_updated)
+        .unwrap();
+    assert_eq!(saved(&data), b"a\n");
+    assert_eq!(
+        data.total(),
+        1,
+        "the re-split stops at the terminator, as C's does (`:639-642`)"
+    );
+
+    let (mut line, mut offset) = (0i64, 0i64);
+    let mut last_updated = 0i64;
+    assert_eq!(
+        data.delete(&mut line, &mut offset, &mut last_updated, true, false),
+        0,
+        "with no data line behind it there is nothing to merge into"
+    );
+    assert_eq!(saved(&data), b"a\n");
+    assert_eq!(data.total(), 1);
+}
+
 /// `:820`: a deletion re-splits with the rows its line already had, so the document gets
 /// no longer than the array C could show.
 #[test]
@@ -1761,7 +1854,7 @@ async fn the_exit_key_waits_for_the_row_just_typed() {
 
 /// Regression for the Enter or Delete that takes two presses: a sequence split across two
 /// reads used to answer an escape key and throw the rest of the buffer away, which ate both the
-/// key and the Enter typed behind it. `igetch` (`io.c:500-575`) consumes the buffer the same
+/// key and the Enter typed behind it. `igetch` (`io.c:1014-1520`) consumes the buffer the same
 /// way; the port waits briefly for the rest instead.
 #[tokio::test]
 async fn a_key_split_across_two_reads_still_edits() {

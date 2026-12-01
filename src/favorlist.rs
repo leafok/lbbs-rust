@@ -4,15 +4,15 @@
 //! Port of `src/article_favor_display.c` — the screen `article_favor_draw_screen` (`:38`),
 //! the rows `article_favor_draw_items` (`:69`), the key loop `article_favor_select`
 //! (`:154`) and the driver `article_favor_display` (`:308`) — reached from the top
-//! menu's `FAVOR_TOPIC` item (`menu_proc.c:372-380`), which is the name the C table gives it
+//! menu's `FAVOR_TOPIC` item (`menu_proc.c:408-416`), which is the name the C table gives it
 //! while the file it lives in says "favor articles".
 //!
 //! The star table is [`crate::favorlog`]; this module only reads it, plus the one write the
-//! `-` key makes. The page query is `query_favor_articles` (`article_favor.c:450-518`) with its
+//! `-` key makes. The page query is `query_favor_articles` (`article_favor.c:450-520`) with its
 //! flush-and-merge still at the front, which is what makes a removal permanent before the list
 //! is drawn again.
 //!
-//! A page is one screen tall: `article_favor_query_page` (`:61`) asks for `screen_list_rows()`
+//! A page is one screen tall: `article_favor_query_page` (`article_favor_display.c:61`) asks for `screen_list_rows()`
 //! rows, the row drawer wipes `clrline(4, screen_rows - 1)` (`:85`), and a window change between
 //! screens re-derives the page around the selected row — `KEY_RESIZE` returns `REDRAW_SCREEN`
 //! (`:276`), and both the loop top (`:347`) and that arm (`:421`) keep the selected article at
@@ -26,8 +26,8 @@
 //! * `static int display_sname` is [`Session::display_sname`]. C's static was per-fork, so it
 //!   already lasted across openings of the screen and across the boards it opened from; only its
 //!   lifetime is the port's, not its scope.
-//! * The `NULL` argument guards of `query_favor_articles` (`:456-461`) and the `-4` of a failed
-//!   `get_section_info` (`:509-512`, which is a shared-memory read lock) have no counterpart: the
+//! * The `NULL` argument guards of `query_favor_articles` (`article_favor.c:458-461`) and the `-4` of
+//!   a failed `get_section_info` (`:511-514`, which is a shared-memory read lock) have no counterpart: the
 //!   page is a `Vec` and the board name is a field. Every *lookup* failure is reproduced — the
 //!   `-3` of an aid no longer in the pool, and the `-1` of a page id the list no longer has.
 //! * C abandons the screen on either of those (`article_favor_display` `:331-336`, `:405-409`),
@@ -37,7 +37,7 @@
 //! * After `LOCATE_ARTICLE` C redraws only the list rows and the bottom row — no
 //!   `article_favor_draw_screen()`, unlike the help and `n` arms — so the board the reader came
 //!   back from leaves its own header and key line on the screen. Kept.
-//! * The doubled `\x1b[0;37m` after the `-` of the key line (`:43`) is C's, kept.
+//! * The doubled `\x1b[0;37m` after the `-` of the key line (`:44`) is C's, kept.
 //! * `user_online_update(NULL)` on each accepted key is [`Session::record_activity`], as
 //!   elsewhere in the port.
 
@@ -77,7 +77,7 @@ const KEY_LINE: &str = "返回[\x1b[1;32m←\x1b[0;37m,\x1b[1;32mESC\x1b[0;37m] 
 	定位[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mENTER\x1b[0;37m] 移除[\x1b[1;32m-\x1b[0;37m\x1b[0;37m] \
 	{column}[\x1b[1;32mn\x1b[0;37m] 帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m";
 
-/// Row 3, the two column titles (`:49` and `:53`), both padded to the same width.
+/// Row 3, the two column titles (`:50` and `:54`), both padded to the same width.
 const SNAME_TITLE: &str = "\x1b[44;37m  \x1b[1;37m 编  号   版块名称             日  期  文章标题                               \x1b[m";
 const USERNAME_TITLE: &str = "\x1b[44;37m  \x1b[1;37m 编  号   发 布 者     日  期  文章标题                                       \x1b[m";
 
@@ -448,7 +448,7 @@ fn row_line(
     )
 }
 
-/// `article_favor_display` (`:308`), reached as `favor_topic` (`menu_proc.c:372-380`), which
+/// `article_favor_display` (`:308`), reached as `favor_topic` (`menu_proc.c:408-416`), which
 /// drops the return code into a `log_error` and asks for a redraw either way. The `param` the
 /// menu hands the item is discarded by C and so by the port.
 pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {

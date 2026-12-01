@@ -8,7 +8,7 @@
 //! every key either moves that cursor, replaces the rows, or opens the article — which is the
 //! only place browsing marks a post read and the only place a thread gets starred. The page
 //! size is the window's height, so a `KEY_RESIZE` rebuilds the page grid around the selected
-//! article (`section_list_query_view` `:77`, `section_list_locate` `:101`).
+//! article (`section_list_query_view` `:77`, `section_list_locate` `:125`).
 //!
 //! # Deviations from C
 //!
@@ -34,7 +34,7 @@
 //!   calls have no counterparts here; every list query takes the guard and drops it before the
 //!   next `.await`.
 //! * `article_cache_load` failing means the child cannot show the post, and C leaves the
-//!   reader for it (`break` out of the do/while at `:781`). Nothing generates a missing cache
+//!   reader for it (`break` out of the do/while at `:945`). Nothing generates a missing cache
 //!   file on the browse path — that is the loader's job — so the port does the same.
 //! * `Ctrl-P`, `E`, `d`, `Ctrl-Q` and the reader's `r` reach the write and article-info
 //!   screens, which are not ported yet. The privilege tests each of them runs first are here,
@@ -97,7 +97,7 @@ pub const MSG_TOPIC: &str = "| 返回[\x1b[32m←\x1b[33m,\x1b[32mESC\x1b[33m] \
     切换[\x1b[32mp\x1b[33m] 回复[\x1b[32mr\x1b[33m] 帮助[\x1b[32mh\x1b[33m] |";
 
 /// …and for a post read out of a digest menu, whose pager offers neither the thread switch nor
-/// the reply: `display_ex_article_key_handler` (`menu_proc.c:203-216`).
+/// the reply: `display_ex_article_key_handler` (`menu_proc.c:204-217`).
 pub const MSG_EX: &str = "| 返回[\x1b[32m←\x1b[33m,\x1b[32mESC\x1b[33m] | \
     移动[\x1b[32m↑\x1b[33m/\x1b[32m↓\x1b[33m/\x1b[32mPgUp\x1b[33m/\x1b[32mPgDn\x1b[33m] | \
     帮助[\x1b[32mh\x1b[33m] |";
@@ -109,7 +109,7 @@ pub enum SelectCmd {
     ExitSection,
     ViewArticle,
     ChangePage,
-    /// `REDRAW_SCREEN` (`section_list_display.c:52`, returned for `KEY_RESIZE` at `:517-518`).
+    /// `REDRAW_SCREEN` (`section_list_display.c:52`, returned for `KEY_RESIZE` at `:541-542`).
     RedrawScreen,
     ShowHelp,
     ChangeNameDisplay,
@@ -137,14 +137,14 @@ pub enum SelectCmd {
 /// The negative returns of `section_list_display`, each of which C logs at the failing call.
 #[derive(Debug)]
 pub enum BrowseError {
-    /// `log_error("Section %s not found", sname)` (`:625`), and the same from a list query
+    /// `log_error("Section %s not found", sname)` (`:705`), and the same from a list query
     /// after the loader dropped the board out from under the listing.
     SectionNotFound,
-    /// `log_error("Forbid access to unauthorized section, sid=%d, uid=%d", …)` (`:631`).
+    /// `log_error("Forbid access to unauthorized section, sid=%d, uid=%d", …)` (`:711`).
     Forbidden { sid: i16, uid: i32 },
     /// `log_debug("Invalid page_id=%d, not in range [0, %d)")` (`section_list_loader.c:919`).
     OutOfRange { sid: i16, page_id: i32 },
-    /// `log_error("article_cache_load(aid=%d, cid=%d) error", …)` (`:776`).
+    /// `log_error("article_cache_load(aid=%d, cid=%d) error", …)` (`:943`).
     CacheLoad { aid: i32, cid: i32 },
 }
 
@@ -299,7 +299,7 @@ pub fn query_section(
     Ok(page)
 }
 
-/// `section_list_locate` (`section_list_display.c:101`): a 20-per-page location read back as
+/// `section_list_locate` (`section_list_display.c:125`): a 20-per-page location read back as
 /// the window-sized page grid — `page20 * 20 + offset20` is the article's absolute position in
 /// the visible list, and the grid is `page_size` rows per page.
 pub fn view_position(page20: i32, offset20: i32, page_size: i32) -> (i32, i32) {
@@ -427,7 +427,7 @@ pub fn locate_article(
     })
 }
 
-/// `last_article_in_section` (`:1068`): the newest post still on show, walked back from the
+/// `last_article_in_section` (`section_list_loader.c:1093`): the newest post still on show, walked back from the
 /// tail of the section list. `None` is C's `0`, a board whose every article is hidden.
 pub fn last_article(board: &Board, section: &Section) -> Option<Artp> {
     let articles = board.articles();
@@ -438,7 +438,7 @@ pub fn last_article(board: &Board, section: &Section) -> Option<Artp> {
     articles.get(art).filter(|a| a.visible).map(|_| art)
 }
 
-/// `scan_unread_article_in_section` (`:1110`): forward from `cur`, over the end of the list,
+/// `scan_unread_article_in_section` (`section_list_loader.c:1135`): forward from `cur`, over the end of the list,
 /// for the first post someone else wrote that this reader has not seen.
 pub fn scan_unread(board: &Board, cur: Artp, uid: i32, view_log: &ViewLog) -> Option<Artp> {
     let articles = board.articles();
@@ -453,13 +453,13 @@ pub fn scan_unread(board: &Board, cur: Artp, uid: i32, view_log: &ViewLog) -> Op
     None
 }
 
-/// `scan_article_in_section_by_uid` (`:1155`). `direction >= 0` walks the newer posts,
+/// `scan_article_in_section_by_uid` (`section_list_loader.c:1180`). `direction >= 0` walks the newer posts,
 /// `< 0` the older.
 pub fn scan_by_uid(board: &Board, cur: Artp, direction: i32, uid: i32) -> Option<Artp> {
     scan(board, cur, direction, |article| article.uid == uid)
 }
 
-/// `scan_article_in_section_by_username` (`:1215`), for an author that is not in the user list
+/// `scan_article_in_section_by_username` (`section_list_loader.c:1240`), for an author that is not in the user list
 /// any more: C's `strcasecmp`, which for the ASCII-only username buffer is a lower-case
 /// compare.
 pub fn scan_by_username(board: &Board, cur: Artp, direction: i32, username: &str) -> Option<Artp> {
@@ -469,7 +469,7 @@ pub fn scan_by_username(board: &Board, cur: Artp, direction: i32, username: &str
     })
 }
 
-/// `scan_article_in_section_by_title` (`:1275`): C's `strcasestr`, a case-insensitive
+/// `scan_article_in_section_by_title` (`section_list_loader.c:1300`): C's `strcasestr`, a case-insensitive
 /// substring of the title.
 pub fn scan_by_title(board: &Board, cur: Artp, direction: i32, title: &str) -> Option<Artp> {
     let needle = title.to_lowercase();
@@ -672,7 +672,7 @@ pub fn row_line(article: &Article, sticky: bool, env: &RowEnv) -> String {
 // The saved reading positions
 // ---------------------------------------------------------------------------
 
-/// `section_aid_locations_save` (`:1473`): one native `int32_t` pair per board of the pool, in
+/// `section_aid_locations_save` (`section_list_display.c:1726`): one native `int32_t` pair per board of the pool, in
 /// pool order. The port keeps an `i16` sid in memory and widens it here, so the file stays the
 /// shape the C daemon reads back.
 pub fn aid_locations_write(path: &Path, pairs: &[(i16, i32)]) -> io::Result<usize> {
@@ -685,7 +685,7 @@ pub fn aid_locations_write(path: &Path, pairs: &[(i16, i32)]) -> io::Result<usiz
     Ok(pairs.len())
 }
 
-/// `section_aid_locations_load` (`:1514`). A missing file is C's `return 0` — nothing saved,
+/// `section_aid_locations_load` (`section_list_display.c:1767`). A missing file is C's `return 0` — nothing saved,
 /// no error — and a pair cut short by the end of the file is dropped the way C's `feof` loop
 /// drops it.
 pub fn aid_locations_read(path: &Path) -> io::Result<Vec<(i32, i32)>> {
@@ -846,15 +846,27 @@ impl Listing {
         Ok(())
     }
 
-    /// The window changed; re-derive the page grid around the selected article, which is the
-    /// `pos = page_id * page_size + selected_index` block C runs at the top of the loop and
-    /// again in the `REDRAW_SCREEN` arm.
-    fn regrid(&mut self, session: &Session, rows: i32) -> Result<(), BrowseError> {
+    /// `section_list_resync_grid` (`section_list_display.c:102-122`): re-derive the page grid around the selected
+    /// article when a sub-screen absorbed a window resize while it owned the display.
+    ///
+    /// The answer is C's three-way code. `0` means the window is the one the page was built for,
+    /// so the caller leaves the page alone — which is why `F5` no longer re-reads the rows it used
+    /// to; `1` means the grid moved and the caller has to query the page it lands on; `-1` is C's
+    /// unusable window, which closes the list.
+    async fn resync(&mut self, term: &mut Terminal) -> i32 {
+        if term.list_rows() as i32 == self.page_size {
+            return 0;
+        }
+        if screen::screen_wait_min_size(term).await < 0 {
+            return -1;
+        }
+
+        let rows = term.list_rows() as i32;
         let pos = self.page_id * self.page_size + self.selected;
         self.page_id = pos / rows;
         self.selected = pos % rows;
         self.page_size = rows;
-        self.query(session)
+        1
     }
 
     /// The row the cursor is on, `p_articles[selected_index]`.
@@ -865,7 +877,7 @@ impl Listing {
         self.rows.get(self.selected as usize).copied()
     }
 
-    /// `section_list_draw_screen` (`:271`).
+    /// `section_list_draw_screen` (`section_list_display.c:295`).
     fn draw_screen(&self, term: &mut Terminal, session: &Session) {
         let master = if self.master_list.is_empty() {
             "诚征版主中".to_string()
@@ -900,7 +912,7 @@ impl Listing {
         });
     }
 
-    /// `section_list_draw_items` (`:123`). The rows are composed under the board lock and
+    /// `section_list_draw_items` (`section_list_display.c:147`). The rows are composed under the board lock and
     /// written after it is released, because nothing here may hold a lock across a key.
     fn draw_items(&self, term: &mut Terminal, session: &Session) {
         screen::clrline(term, FIRST_ROW, term.rows() - 1);
@@ -944,7 +956,7 @@ impl Listing {
         screen::show_bottom(term, &info, &session.username, session.login_tm);
     }
 
-    /// `section_list_select` (`:302`): the cursor, the key, and the movement rules with their
+    /// `section_list_select` (`section_list_display.c:326`): the cursor, the key, and the movement rules with their
     /// documented fall-throughs — `HOME` sets the page and then behaves like `PgUp`, which
     /// behaves like `k`.
     async fn select(&mut self, term: &mut Terminal, session: &mut Session) -> SelectCmd {
@@ -1034,7 +1046,7 @@ impl Listing {
                     if self.selected <= 0 {
                         if self.page_id > 0 {
                             self.page_id -= 1;
-                            // `section_list_display.c:412`: the last row of the page above, one screen tall.
+                            // `section_list_display.c:436`: the last row of the page above, one screen tall.
                             self.selected = term.list_rows() as i32 - 1;
                         } else if matches!(ch, KEY_UP | KEY_LOWER_K) {
                             // Rotate to the tail of the section list.
@@ -1144,7 +1156,7 @@ impl Listing {
         }
     }
 
-    /// `section_list_display` (`:641`) from its first screen on. `Ok(())` is C's `return 0`,
+    /// `section_list_display` (`section_list_display.c:665`) from its first screen on. `Ok(())` is C's `return 0`,
     /// reached both by the exit key and by the daemon shutting down; `Err` is one of the
     /// negative returns, whose message is already in the log.
     pub async fn run(
@@ -1175,12 +1187,11 @@ impl Listing {
 
         while !session.state.is_exiting() {
             // The window may have changed while a sub-screen (pager, editor, user info) owned
-            // the display; re-derive the page grid around the selected article.
-            if term.list_rows() as i32 != listing.page_size {
-                if screen::screen_wait_min_size(term).await < 0 {
-                    return Ok(());
-                }
-                listing.regrid(session, term.list_rows() as i32)?;
+            // the display; re-derive the page grid around the selected article (`:781-806`).
+            match listing.resync(term).await {
+                changed if changed < 0 => return Ok(()),
+                changed if changed > 0 => listing.query(session)?,
+                _ => {}
             }
 
             listing.draw_items(term, session);
@@ -1222,19 +1233,20 @@ impl Listing {
                 Ok(Flow::Stay)
             }
             SelectCmd::RedrawScreen => {
-                // `section_list_display.c:854-883`: wait for a usable window, draw the frame,
-                // then rebuild the page grid around the selected article.
+                // `section_list_display.c:874-907`: wait for a usable window, draw the frame,
+                // then re-derive the grid — and only re-read the rows when it moved.
                 if screen::screen_wait_min_size(term).await < 0 {
                     return Ok(Flow::Out);
                 }
                 self.draw_screen(term, session);
-                self.regrid(session, term.list_rows() as i32)?;
+                match self.resync(term).await {
+                    changed if changed < 0 => return Ok(Flow::Out),
+                    changed if changed > 0 => self.query(session)?,
+                    _ => {}
+                }
                 Ok(Flow::Stay)
             }
-            SelectCmd::ViewArticle => {
-                self.read_article(term, session).await?;
-                Ok(Flow::Redraw)
-            }
+            SelectCmd::ViewArticle => self.read_article(term, session).await,
             SelectCmd::ChangeNameDisplay => {
                 session.display_nickname = !session.display_nickname;
                 Ok(Flow::Redraw)
@@ -1265,13 +1277,13 @@ impl Listing {
                 } else {
                     1
                 };
-                let located = self.step(session, direction, ARTICLE_LIMIT_PER_SECTION)?;
+                let located = self.step(term, session, direction, ARTICLE_LIMIT_PER_SECTION)?;
                 self.jump(session, located).await
             }
             SelectCmd::LastSectionArticle => {
                 let art = self.newest_visible(session)?;
                 let located = match art {
-                    Some(art) => self.locate(session, art, 0, 0)?,
+                    Some(art) => self.locate(term, session, art, 0, 0)?,
                     None => None,
                 };
                 self.jump(session, located).await
@@ -1284,7 +1296,7 @@ impl Listing {
                         scan_unread(&board, cur, session.privs.uid, &session.view_log)
                     };
                     match found {
-                        Some(art) => self.locate(session, art, 0, 0)?,
+                        Some(art) => self.locate(term, session, art, 0, 0)?,
                         None => None,
                     }
                 };
@@ -1297,7 +1309,7 @@ impl Listing {
                     -1
                 };
                 let located = self.scan_author(term, session, direction).await?;
-                self.jump(session, located).await
+                self.jump_scanned(term, session, located).await
             }
             SelectCmd::ScanArticleBackwardByTitle | SelectCmd::ScanArticleForwardByTitle => {
                 let direction = if cmd == SelectCmd::ScanArticleForwardByTitle {
@@ -1306,7 +1318,7 @@ impl Listing {
                     -1
                 };
                 let located = self.scan_title(term, session, direction).await?;
-                self.jump(session, located).await
+                self.jump_scanned(term, session, located).await
             }
             SelectCmd::ViewExDir => {
                 self.view_ex_dir(term, session).await;
@@ -1324,12 +1336,18 @@ impl Listing {
                 if let Err(e) = session.online_update(Some("POST_ARTICLE")).await {
                     tracing::error!("user_online_update(POST_ARTICLE) error: {e}");
                 }
-                // C re-queries the page when the post returns 1; the arena still holds nothing
-                // new until the loader runs, so that is the same redraw as any other exit.
-                if let Err(e) =
-                    post::article_post(term, session, self.sid, &self.sname, &self.stitle).await
-                {
-                    tracing::error!("article_post(sid={}) error: {e}", self.sid);
+                // `section_list_display.c:1150-1188`: only a post that landed (`ret > 0`) re-reads
+                // the page, and it re-derives the grid first, because the editor may have
+                // absorbed a window resize. A cancelled post leaves both alone.
+                match post::article_post(term, session, self.sid, &self.sname, &self.stitle).await {
+                    Err(e) => tracing::error!("article_post(sid={}) error: {e}", self.sid),
+                    Ok(false) => {}
+                    Ok(true) => {
+                        if self.resync(term).await < 0 {
+                            return Ok(Flow::Out);
+                        }
+                        self.query(session)?;
+                    }
                 }
                 Ok(Flow::Redraw)
             }
@@ -1356,8 +1374,17 @@ impl Listing {
                     tracing::error!("user_online_update() error: {e}");
                 }
 
-                if let Err(e) = post::article_modify(term, session, aid, excerption).await {
-                    tracing::error!("article_modify(aid={aid}) error: {e}");
+                // `section_list_display.c:1205-1227`: the arm tests the `ret` the key handler
+                // left behind, which is `EDIT_ARTICLE` (7), not the modify result — so any modify
+                // that did not fail re-derives the grid and re-reads the page, cancelled or not.
+                match post::article_modify(term, session, aid, excerption).await {
+                    Err(e) => tracing::error!("article_modify(aid={aid}) error: {e}"),
+                    Ok(_) => {
+                        if self.resync(term).await < 0 {
+                            return Ok(Flow::Out);
+                        }
+                        self.query(session)?;
+                    }
                 }
                 Ok(Flow::Redraw)
             }
@@ -1392,7 +1419,7 @@ impl Listing {
                 Ok(Flow::Redraw)
             }
             SelectCmd::SetExcerptionArticle => {
-                // `section_list_display.c:1237-1247`: the gate is `S_POST | S_MAN_S`, and a user
+                // `section_list_display.c:1328-1338`: the gate is `S_POST | S_MAN_S`, and a user
                 // who fails it is refused in silence — no message, no beep, the list as it was.
                 if !session.privs.checkpriv(self.sid, S_POST | S_MAN_S) {
                     return Ok(Flow::Stay);
@@ -1474,10 +1501,11 @@ impl Listing {
         self.current().ok_or(BrowseError::SectionNotFound)
     }
 
-    /// [`locate_article`] for the row under the cursor, re-read on the screen's page grid —
+    /// [`locate_article`] for the row under the cursor, re-read on the window's page grid —
     /// `section_list_locate`, which is the shape every movement key of the list has.
     fn step(
         &self,
+        term: &Terminal,
         session: &Session,
         direction: i32,
         step: i32,
@@ -1487,12 +1515,14 @@ impl Listing {
             .section(self.sid)
             .ok_or(BrowseError::SectionNotFound)?;
         let cur = self.row_under_cursor()?;
-        Ok(locate_article(&board, section, cur, direction, step).map(|at| self.on_grid(at)))
+        Ok(locate_article(&board, section, cur, direction, step)
+            .map(|at| self.on_grid(at, term.list_rows() as i32)))
     }
 
     /// [`locate_article`] for an article the scan handed back.
     fn locate(
         &self,
+        term: &Terminal,
         session: &Session,
         art: Artp,
         direction: i32,
@@ -1502,12 +1532,16 @@ impl Listing {
         let section = board
             .section(self.sid)
             .ok_or(BrowseError::SectionNotFound)?;
-        Ok(locate_article(&board, section, art, direction, step).map(|at| self.on_grid(at)))
+        Ok(locate_article(&board, section, art, direction, step)
+            .map(|at| self.on_grid(at, term.list_rows() as i32)))
     }
 
-    /// A 20-per-page location written on the screen's grid (`section_list_locate`).
-    fn on_grid(&self, located: Located) -> Located {
-        let (page_id, offset) = view_position(located.page_id, located.offset, self.page_size);
+    /// A 20-per-page location written on the current window's grid: C's
+    /// `section_list_locate` reads `screen_list_rows()` (`:131`) rather than the `page_size`
+    /// the page in hand was built for, which is what lets a scan typed into a resized window
+    /// land in the grid the list is about to draw.
+    fn on_grid(&self, located: Located, page_size: i32) -> Located {
+        let (page_id, offset) = view_position(located.page_id, located.offset, page_size);
         Located {
             page_id,
             offset,
@@ -1516,7 +1550,7 @@ impl Listing {
     }
 
     /// `page_id_cur = page_id`, `locate`, then re-query only when the page moved — the sequence
-    /// the scans and the topic moves repeat verbatim.
+    /// the topic moves and the reader's own keys repeat verbatim.
     async fn jump(
         &mut self,
         session: &Session,
@@ -1534,6 +1568,30 @@ impl Listing {
         Ok(Flow::Stay)
     }
 
+    /// [`Self::jump`] as the two search arms changed it at `:1512-1524` and `:1573-1585`: the
+    /// prompt may have absorbed a window resize, and since [`Self::on_grid`] located the article
+    /// on the new grid, a page number that still matches the old one does not mean the rows can
+    /// stay. Adopting the window here is what keeps the loop top from re-deriving the same grid.
+    async fn jump_scanned(
+        &mut self,
+        term: &Terminal,
+        session: &Session,
+        located: Option<Located>,
+    ) -> Result<Flow, BrowseError> {
+        let Some(located) = located else {
+            return Ok(Flow::Stay);
+        };
+        let page_id_cur = self.page_id;
+        self.page_id = located.page_id;
+        self.selected = located.offset;
+        let rows = term.list_rows() as i32;
+        if self.page_id != page_id_cur || rows != self.page_size {
+            self.page_size = rows;
+            self.query(session)?;
+        }
+        Ok(Flow::Stay)
+    }
+
     /// [`last_article`] under its own lock.
     fn newest_visible(&self, session: &Session) -> Result<Option<Artp>, BrowseError> {
         let board = session.state.board();
@@ -1543,7 +1601,7 @@ impl Listing {
         Ok(last_article(&board, section))
     }
 
-    /// The `EXIT_SECTION` arm (`:726`): the row the cursor leaves on becomes the board's saved
+    /// The `EXIT_SECTION` arm (`section_list_display.c:831-857`): the row the cursor leaves on becomes the board's saved
     /// position, and a cursor on the sticky tail saves the newest readable post instead.
     fn save_aid_location(&mut self, session: &mut Session) -> Result<(), BrowseError> {
         if self.selected < 0 || self.selected >= self.count {
@@ -1571,7 +1629,7 @@ impl Listing {
         Ok(())
     }
 
-    /// The author scan (`:1197`): the prompt, whose default is the current post's author, the
+    /// The author scan (`section_list_display.c:1422-1527`): the prompt, whose default is the current post's author, the
     /// username format check, and the uid-or-name lookup that decides which of the two scans
     /// runs.
     async fn scan_author(
@@ -1608,6 +1666,10 @@ impl Listing {
         )
         .await;
 
+        // The prompt may have absorbed a window resize, whose too-small notice overwrote the
+        // heading; repaint it, as after any other sub-screen (`:1435-1441`).
+        self.draw_screen(term, session);
+
         let username = match typed {
             None => return Ok(None),
             Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -1636,12 +1698,12 @@ impl Listing {
         };
 
         Ok(match found {
-            Some(art) => self.locate(session, art, 0, 0)?,
+            Some(art) => self.locate(term, session, art, 0, 0)?,
             None => None,
         })
     }
 
-    /// The title scan (`:1289`), whose prompt pre-fills with the last title searched in this
+    /// The title scan (`section_list_display.c:1528-1588`), whose prompt pre-fills with the last title searched in this
     /// board because `title` is a frame local that `get_data` writes into.
     async fn scan_title(
         &mut self,
@@ -1669,6 +1731,9 @@ impl Listing {
         )
         .await;
 
+        // Repaint again for the same reason as the author scan (`:1538-1544`).
+        self.draw_screen(term, session);
+
         let title = match typed {
             None => return Ok(None),
             Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -1685,12 +1750,12 @@ impl Listing {
         };
 
         Ok(match found {
-            Some(art) => self.locate(session, art, 0, 0)?,
+            Some(art) => self.locate(term, session, art, 0, 0)?,
             None => None,
         })
     }
 
-    /// The `VIEW_EX_DIR` arm (`section_list_display.c:1487-1496`): the board's digest menu, and
+    /// The `VIEW_EX_DIR` arm (`section_list_display.c:1606-1616`): the board's digest menu, and
     /// C's `log_error` of a negative return — the list redraws either way, which the caller's
     /// [`Flow::Redraw`] is.
     async fn view_ex_dir(&self, term: &mut Terminal, session: &mut Session) {
@@ -1699,21 +1764,29 @@ impl Listing {
         }
     }
 
-    /// The `VIEW_ARTICLE` arm (`:884`): the reader, the keys its pager hands back, and the row
-    /// the cursor ends on. `loop` is C's `do … while (loop)`, which keeps the reader open after
-    /// a move that landed on another post.
+    /// The `VIEW_ARTICLE` arm (`:908-1141`): the reader, the keys its pager hands back, and the
+    /// row the cursor ends on. `loop` is C's `do … while (loop)`, which keeps the reader open
+    /// after a move that landed on another post.
     async fn read_article(
         &mut self,
         term: &mut Terminal,
         session: &mut Session,
-    ) -> Result<(), BrowseError> {
+    ) -> Result<Flow, BrowseError> {
         // C's `line_top` / `line_top_total`, kept across a resize so the reader reopens the
-        // wider bucket at the same relative position (`section_list_display.c:885-886`).
+        // wider bucket at the same relative position (`section_list_display.c:909-910`).
         let mut line_top: i64 = 0;
         let mut line_top_total: i64 = 1;
 
         loop {
             let mut again = false;
+
+            // The pager of the last pass may have absorbed a window resize; re-derive the grid
+            // before the article under the cursor is looked up again (`:915-938`).
+            match self.resync(term).await {
+                changed if changed < 0 => return Ok(Flow::Out),
+                changed if changed > 0 => self.query(session)?,
+                _ => {}
+            }
 
             let (cur, aid, cid) = {
                 let board = session.state.board();
@@ -1802,7 +1875,7 @@ impl Listing {
                 }
                 KEY_PGUP | KEY_PGDN => {
                     let direction = if ret == KEY_PGUP { -1 } else { 1 };
-                    if let Some(located) = self.locate(session, cur, direction, 1)? {
+                    if let Some(located) = self.locate(term, session, cur, direction, 1)? {
                         self.page_id = located.page_id;
                         self.selected = located.offset;
                         self.query(session)?;
@@ -1823,7 +1896,9 @@ impl Listing {
 
                     match quoted {
                         Some(target) => {
-                            if let Err(e) = post::article_reply(
+                            // `section_list_display.c:1079-1101`: like the modify arm this tests
+                            // the stale key `'r'`, so a reply that merely ended re-reads the page.
+                            match post::article_reply(
                                 term,
                                 session,
                                 self.sid,
@@ -1833,7 +1908,15 @@ impl Listing {
                             )
                             .await
                             {
-                                tracing::error!("article_reply(aid={aid}) error: {e}");
+                                Err(e) => {
+                                    tracing::error!("article_reply(aid={aid}) error: {e}")
+                                }
+                                Ok(_) => {
+                                    if self.resync(term).await < 0 {
+                                        return Ok(Flow::Out);
+                                    }
+                                    self.query(session)?;
+                                }
                             }
                         }
                         None => {
@@ -1847,7 +1930,7 @@ impl Listing {
                 KEY_EQUAL | KEY_BACKSLASH => {
                     let direction = if ret == KEY_EQUAL { -1 } else { 1 };
                     if let Some(located) =
-                        self.locate(session, cur, direction, ARTICLE_LIMIT_PER_SECTION)?
+                        self.locate(term, session, cur, direction, ARTICLE_LIMIT_PER_SECTION)?
                     {
                         // C only re-queries when the page moved, and always keeps reading.
                         self.jump(session, Some(located)).await?;
@@ -1871,7 +1954,7 @@ impl Listing {
             }
         }
 
-        Ok(())
+        Ok(Flow::Redraw)
     }
 
     /// The pager itself: `display_data_ex(cache.p_data, …, display_article_key_handler,
@@ -1902,7 +1985,7 @@ impl Listing {
     }
 }
 
-/// The username format `section_list_display.c:1349-1360` accepts: a letter first, then
+/// The username format `section_list_display.c:1448-1459` accepts: a letter first, then
 /// letters, digits and underscores, at most `BBS_username_max_len` of them.
 pub fn valid_username(username: &str) -> bool {
     let bytes = username.as_bytes();
@@ -1944,7 +2027,7 @@ impl PagerHooks for ReaderHooks<'_> {
     }
 }
 
-/// `display_article_key_handler` (`:503`). The `p` and `Ctrl-X` cases fall through to the one
+/// `display_article_key_handler` (`section_list_display.c:578`). The `p` and `Ctrl-X` cases fall through to the one
 /// that only writes the status bar, which is why switching modes does not leave the pager.
 pub fn article_key_handler(ch: &mut u32, ctx: &mut DisplayCtx, topic_mode: &mut bool) -> i32 {
     /// The `case 0:` of the C switch: write the status bar for the current mode and swallow
@@ -1996,7 +2079,7 @@ pub fn article_key_handler(ch: &mut u32, ctx: &mut DisplayCtx, topic_mode: &mut 
     }
 }
 
-/// `list_section` (`menu_proc.c:40`): the menu's `LIST_SECTION` item, whose parameter is the
+/// `list_section` (`menu_proc.c:41`): the menu's `LIST_SECTION` item, whose parameter is the
 /// board name and which always asks for a redraw afterwards.
 pub async fn list_section(term: &mut Terminal, session: &mut Session, sname: &str) {
     if let Err(e) = Listing::run(term, session, sname, 0).await {
@@ -2004,7 +2087,7 @@ pub async fn list_section(term: &mut Terminal, session: &mut Session, sname: &st
     }
 }
 
-/// `section_list_ex_dir_display` (`section_list_display.c:1514-1605`): the digest tree of one
+/// `section_list_ex_dir_display` (`section_list_display.c:1633-1724`): the digest tree of one
 /// board, walked by this session until it leaves it. `false` is one of the C negative returns —
 /// the board gone from the pool, or a menu the loader could not read — which every caller logs
 /// before going on as if the visit had succeeded.
@@ -2027,8 +2110,8 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
         return true;
     }
 
-    // `get_section_ex_menu_set` (`:1401-1405`) is the copy out of the pool that the board lock
-    // already gave us; `get_menu_shm_readonly` (`:1406-1410`) is attaching the tree, and the one
+    // `get_section_ex_menu_set` (`section_list_display.c:1654-1658`) is the copy out of the pool that the board lock
+    // already gave us; `get_menu_shm_readonly` (`:1659-1663`) is attaching the tree, and the one
     // way that fails here is the state a failed `load_menu` leaves — a timestamp and no menu.
     let Some(menus) = ex_menu_set else {
         tracing::error!("get_menu_shm_readonly(sid={sid}) error");
@@ -2043,7 +2126,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
     screen::clearscr(term);
     screen::show_bottom(term, "", &session.username, session.login_tm);
 
-    // `:1415`: `if (display_menu(&ex_menu_set) == 0)`. An empty digest tree pauses on one key
+    // `section_list_display.c:1668`: `if (display_menu(&ex_menu_set) == 0)`. An empty digest tree pauses on one key
     // press and C never opens the read loop — that press is the whole visit.
     if nav.draw(term, session).await != Draw::Show {
         return true;
@@ -2084,7 +2167,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
             MenuFlow::Run(action, param) => {
                 // The handler's return code reaches the same switch as `menu_control`'s own, and
                 // only `REDRAW` repaints. `nested` is `false`: the `static int show_top10` guard
-                // of `menu_proc.c:280-288` belongs to the top-ten loop, not to this one.
+                // of `menu_proc.c:305-312` belongs to the top-ten loop, not to this one.
                 if crate::bbs::bbs_do_choice(term, session, action, &param, false).await
                     == MenuReturn::Redraw
                 {
@@ -2100,7 +2183,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
     true
 }
 
-/// `list_ex_section` (`menu_proc.c:259-276`): a `LIST_EX_SECTION` item names a board, and the
+/// `list_ex_section` (`menu_proc.c:284-301`): a `LIST_EX_SECTION` item names a board, and the
 /// board's digest tree opens instead of its article list. `false` is C's `-1` — a board the pool
 /// does not have, which `menu_control` passes straight back and its caller treats as `NOREDRAW`;
 /// every other answer, including a menu that failed to open, asks for a redraw.
@@ -2122,7 +2205,7 @@ pub async fn list_ex_section(term: &mut Terminal, session: &mut Session, sname: 
     true
 }
 
-/// `view_ex_article` (`menu_proc.c:218-257`): a `VIEW_EX_ARTICLE` item carries the `AID` as its
+/// `view_ex_article` (`menu_proc.c:219-282`): a `VIEW_EX_ARTICLE` item carries the `AID` as its
 /// name, so the digest reader starts from an id rather than from a row of a list. `false` is C's
 /// `NOREDRAW`, which leaves the digest menu on the screen exactly as the reader left it.
 pub async fn view_ex_article(term: &mut Terminal, session: &mut Session, param: &str) -> bool {
@@ -2231,7 +2314,7 @@ impl PagerHooks for ExArticleHooks<'_> {
     }
 }
 
-/// `display_ex_article_key_handler` (`menu_proc.c:203-216`): only the `case 0` of the C switch,
+/// `display_ex_article_key_handler` (`menu_proc.c:204-217`): only the `case 0` of the C switch,
 /// which writes the status bar. Every key answers 0 and no key is rewritten, so the digest
 /// reader has no thread switch, no reply and no end-of-file exit; it leaves with the Esc and
 /// Left that [`screen::display_data`] handles itself, or with `h` into the help file.
@@ -2242,7 +2325,7 @@ pub fn ex_article_key_handler(ch: &mut u32, ctx: &mut DisplayCtx) -> i32 {
     0
 }
 
-/// `locate_article` (`menu_proc.c:350`): a `LOCATE_ARTICLE` item's `sname|aid` parameter,
+/// `locate_article` (`menu_proc.c:386`): a `LOCATE_ARTICLE` item's `sname|aid` parameter,
 /// which is how the top-ten menu opens a board on one post. `false` is C's `NOREDRAW` for a
 /// parameter that does not split.
 pub async fn locate_article_menu(term: &mut Terminal, session: &mut Session, param: &str) -> bool {

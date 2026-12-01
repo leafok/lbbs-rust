@@ -201,6 +201,15 @@ pub fn split_data_lines(
     loop {
         let rest = &buf[pos..];
         let split = split_line(rest, max_display_len, skip_ctrl_seq, fixed);
+        // `split_line` refuses to break a character wider than the budget, so a width smaller
+        // than every character in the buffer consumes nothing. C never asked for such a width
+        // (its caller's fixed array is what stops the loop, `:235-239`), but a caller that does
+        // must still terminate rather than append the same offset forever — with `max_lines` of
+        // `usize::MAX`, as `break_over_long_lines` asks, that would grow the offset table until
+        // memory ran out.
+        if split.bytes == 0 && !rest.is_empty() {
+            break;
+        }
         widths.push(split.display_len as u32);
 
         // `max_lines` counts display lines, `offsets` one more entry than that; the saturating

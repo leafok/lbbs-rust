@@ -159,7 +159,7 @@ fn the_flag_reads_the_digest_the_lock_and_the_view_log() {
     let unseen = ViewLog::anonymous();
     let seen = ViewLog::from_base(2, vec![12345]);
     let plain = post(12345, 1, "t");
-    // The reader's own post counts as read whatever the view log says (`:80-83`).
+    // The reader's own post counts as read whatever the view log says (`article_favor_display.c:89-91`).
     let mine = Article {
         uid: 2,
         ..plain.clone()

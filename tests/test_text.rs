@@ -79,6 +79,17 @@ fn wrapped_respects_line_cap() {
 }
 
 #[test]
+fn wrapped_terminates_when_no_character_fits_the_width() {
+    // A width narrower than the first character makes `split_line` consume nothing. The wrap
+    // must stop rather than append the same offset forever.
+    let s = "中".as_bytes();
+    let w = split_data_lines(s, 1, false, FIX, usize::MAX);
+    assert_eq!(w.count(), 0);
+    assert_eq!(w.offsets, vec![0]);
+    assert!(w.widths.is_empty());
+}
+
+#[test]
 fn wrapped_of_empty_buffer_is_one_empty_line() {
     // Same as the C do/while: an empty body still yields one (zero-width) line.
     let w = split_data_lines(b"", 80, false, FIX, 65536);

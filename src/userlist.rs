@@ -6,7 +6,7 @@
 //! `user_list_draw_items` (`:61-116`) and `user_online_list_draw_items` (`:119-199`), the page
 //! query `user_list_query_page` (`:203`), the key loop `user_list_select` (`:211-357`) and the
 //! driver `user_list_display` (`:361-522`). The same function serves both menu items,
-//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:382-400`). A page is
+//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:418-436`). A page is
 //! `screen_list_rows()` rows, and a `KEY_RESIZE` rebuilds the grid around the selected user.
 //!
 //! The queries are already ported: [`crate::roster::Roster::page`] and
@@ -20,7 +20,7 @@
 //!   its `-3` is a row drawer failing, which neither is: both `return 0` unconditionally.
 //!   [`crate::state::AppState::roster`] and [`crate::state::AppState::online`] are `Arc`s a
 //!   reader cannot fail to take and their rows come back owned, so the port has no failure of
-//!   either kind to report — and `menu_proc.c:382-400` drops the code into a `log_error` this
+//!   either kind to report — and `menu_proc.c:418-436` drops the code into a `log_error` this
 //!   module can never reach.
 //! * A `page_id` outside `[0, page_count)` is C's `-3` there, which abandons the screen in the
 //!   middle of its loop. The port reads it as no rows on the same page count
@@ -360,7 +360,7 @@ impl View {
 }
 
 /// `user_list_display` (`:361`), reached as `list_online_user` and `list_user`
-/// (`menu_proc.c:382-400`), which is the same call with the other flag. The `param` the menu
+/// (`menu_proc.c:418-436`), which is the same call with the other flag. The `param` the menu
 /// hands both items is discarded by C and so by the port.
 pub async fn user_list_display(term: &mut Terminal, session: &mut Session, online_user: bool) {
     let action = if online_user {

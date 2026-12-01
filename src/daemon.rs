@@ -250,7 +250,7 @@ pub fn enter_server_root(argv0: &str) -> Result<PathBuf, RootError> {
     Ok(root.canonicalize().unwrap_or(root))
 }
 
-/// `main.c:231-238`: the locale C installs, and refuses to start without. It is the locale
+/// `main.c:232-237`: the locale C installs, and refuses to start without. It is the locale
 /// libc's `strftime` writes an article cache header in, which is the one place the port hands a
 /// formatted string rather than a byte it copied.
 #[cfg(unix)]

@@ -179,6 +179,32 @@ fn the_online_list_counts_guests_and_drops_sessions_it_cannot_label() {
 }
 
 #[test]
+fn sessions_of_pages_from_a_table_index_not_a_run_offset() {
+    let roster = roster();
+    let rows = vec![
+        online_row("Telnet_Process_a", 10, "MENU"),
+        online_row("Telnet_Process_b", 11, "MENU"),
+        online_row("Telnet_Process_c", 11, "USER_ONLINE"),
+    ];
+    let online = OnlineList::load(&rows, &roster);
+
+    // uid 11's run happens to begin at table index 1, so `start_id` 1 is its whole run: C
+    // restarts its second search at `start_id` and the search lands on the user's first row.
+    assert_eq!(online.sessions_of(11, 0, 10).len(), 2);
+    let whole = online.sessions_of(11, 1, 10);
+    assert_eq!(whole.len(), 2);
+    assert_eq!(whole[0].session_id, "Telnet_Process_b");
+    // One index further into the table is one of this user's own sessions dropped, because the
+    // copy loop starts where the search left off.
+    let paged = online.sessions_of(11, 2, 10);
+    assert_eq!(paged.len(), 1);
+    assert_eq!(paged[0].session_id, "Telnet_Process_c");
+    // An index onto another user's row, or past the table, finds nothing.
+    assert!(online.sessions_of(10, 1, 10).is_empty());
+    assert!(online.sessions_of(11, 3, 10).is_empty());
+}
+
+#[test]
 fn online_sessions_of_a_user_are_paged_by_index() {
     let roster = roster();
     let rows = vec![

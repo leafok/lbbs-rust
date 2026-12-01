@@ -90,7 +90,7 @@ impl ScreenSize {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// `io_screen_set_size` (`io.c:86-122`). Returns whether the effective grid or the
+    /// `io_screen_set_size` (`io.c:91-128`). Returns whether the effective grid or the
     /// too-small flag will change — C's `changed`.
     ///
     /// A zero dimension is a size the client has not reported yet and is ignored. A report that
@@ -121,7 +121,7 @@ impl ScreenSize {
         }
     }
 
-    /// `io_screen_take_resize` (`io.c:124-146`): apply the pending size, if it differs from the
+    /// `io_screen_take_resize` (`io.c:129-152`): apply the pending size, if it differs from the
     /// one in effect, and say whether anything changed.
     pub fn take(&self) -> bool {
         let mut state = self.lock();
@@ -141,7 +141,7 @@ impl ScreenSize {
         }
     }
 
-    /// The `resize_seen` re-arm of `igetch_reset` (`io.c:1486-1492`): a resize taken while the
+    /// The `resize_seen` re-arm of `igetch_reset` (`io.c:1636-1640`): a resize taken while the
     /// flush discarded input must still reach the next reader.
     pub fn rearm(&self) {
         self.lock().resize_pending = true;
@@ -174,7 +174,7 @@ impl ScreenSize {
 /// gives up at the next `igetch` that finds it expired. The window is deliberately short — a
 /// stray prefix must not be able to swallow the keys typed after it.
 const KEY_SEQ_WAIT: Duration = Duration::from_millis(100);
-/// The hundred milliseconds `igetch_reset` and `igetch_t` poll with (`io.c:1219`).
+/// The hundred milliseconds `igetch_reset` and `igetch_t` poll with (`io.c:1609`, `:1626`).
 const POLL_MS: Duration = Duration::from_millis(100);
 
 /// Client character set, chosen by the `(U)UTF-8/(G)GBK` prompt.
@@ -298,7 +298,7 @@ enum TelnetState {
     SbIac,
 }
 
-/// `io_telnet_input_filter` (`io.c:159-245`): pull the telnet command stream out of what the
+/// `io_telnet_input_filter` (`io.c:164-286`): pull the telnet command stream out of what the
 /// client sent and turn an SB NAWS subnegotiation into a [`ScreenSize::set`] call.
 ///
 /// Only the telnet socket is filtered — C ran this on the child's stdin, while the SSH child's
@@ -429,8 +429,8 @@ impl Pipe {
 }
 
 /// `SYS_server_exit` as C's `io.c` reads it. A `select()` there was always cut short by the
-/// flag — `while (!SYS_server_exit && ch == KEY_TIMEOUT && …)` at `io.c:1220`, and the same test
-/// in the buffering loops at `:308`, `:456`, `:526` — because the parent's `kill(0, SIGTERM)`
+/// flag — `while (!SYS_server_exit && ch == KEY_TIMEOUT && …)` at `io.c:1610`, and the same test
+/// in the buffering loops at `:528`, `:591`, `:835`, `:914` — because the parent's `kill(0, SIGTERM)`
 /// reached every child and the handler only raised the flag. A task cannot be interrupted from
 /// outside, so the port raises the flag *and* wakes a waiter: the wait then answers as its own
 /// timeout, which is what lets the caller reach the exit test in its loop.
@@ -721,7 +721,7 @@ impl Terminal {
             self.clear_discard();
         }
 
-        // `igetch` (`io.c:812`) applies a size the transport recorded since the last key and
+        // `igetch` (`io.c:813-816`) applies a size the transport recorded since the last key and
         // reports it before reading anything: the grid behind the caller is already the new
         // one, so it redraws instead of decoding bytes for a screen that no longer exists.
         if self.size.take() {
@@ -923,7 +923,7 @@ impl Terminal {
                 tokio::pin!(read);
                 // `biased` so a key that lands together with the shutdown is still a key: C's
                 // `igetch` returned whatever the completed `select()` had read, and only tested
-                // `SYS_server_exit` around a wait that produced nothing (`io.c:1220`). Dropping a
+                // `SYS_server_exit` around a wait that produced nothing (`io.c:835`). Dropping a
                 // completed read here would swallow that byte, and the client would have to type
                 // the same key twice against a server that is going down anyway.
                 tokio::select! {
@@ -947,7 +947,7 @@ impl Terminal {
     }
 
     /// The telnet command filter over freshly read bytes, before any charset conversion —
-    /// the order of `io.c:866-874`. An SSH channel carries no telnet stream, so its pipe
+    /// the order of `io.c:946-997`. An SSH channel carries no telnet stream, so its pipe
     /// bytes pass through as they did in C.
     fn filter_telnet(&mut self, buf: &mut [u8], n: usize) -> usize {
         match &mut self.telnet {

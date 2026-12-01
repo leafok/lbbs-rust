@@ -131,7 +131,7 @@ impl Db {
 // Bulk load: `section_list_loader.c`
 // ---------------------------------------------------------------------------
 
-/// `load_section_config_from_db` (`:62`).
+/// `load_section_config_from_db` (`section_list_loader.c:63-68`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SectionRow {
     #[sqlx(rename = "SID")]
@@ -147,7 +147,7 @@ pub struct SectionRow {
     #[sqlx(rename = "write_user_level")]
     pub write_user_level: i16,
     /// `section_config.enable * section_class.enable`, which MySQL widens to `int unsigned`.
-    /// The original feeds it through `atoi` and only tests it for truth (`:156`), and the
+    /// The original feeds it through `atoi` and only tests it for truth (`:161`), and the
     /// product of two `tinyint unsigned` flags is 0 or 1, so it is read as a flag.
     #[sqlx(rename = "enable")]
     pub enable: bool,
@@ -155,7 +155,7 @@ pub struct SectionRow {
     pub ex_menu_tm: Option<i64>,
 }
 
-/// One row of the article bulk load (`:216`), content included.
+/// One row of the article bulk load (`:221-227`), content included.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ArticleRow {
     #[sqlx(rename = "AID")]
@@ -203,7 +203,7 @@ pub struct OpRow {
     pub kind: String,
 }
 
-/// The new CID and content of a modified article (`:516`); the CID change is what
+/// The new CID and content of a modified article (`:526`); the CID change is what
 /// invalidates the rendered file.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ContentRow {
@@ -215,7 +215,7 @@ pub struct ContentRow {
     pub content: Option<String>,
 }
 
-/// The one column of the section-master query (`:88`).
+/// The one column of the section-master query (`:90`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct MasterNameRow {
     #[sqlx(rename = "username")]
@@ -253,7 +253,7 @@ impl Db {
         .await
     }
 
-    /// The masters of one section, joined into the single string the board list shows (`:88`).
+    /// The masters of one section, joined into the single string the board list shows (`:89-94`).
     pub async fn section_masters(&self, sid: i16) -> Result<String, sqlx::Error> {
         let rows: Vec<MasterNameRow> = sqlx::query_as(
             "SELECT username FROM section_master INNER JOIN user_list ON section_master.UID = user_list.UID
@@ -264,7 +264,7 @@ impl Db {
         .fetch_all(&self.pool)
         .await?;
 
-        // `section_list_loader.c:108-113` appends `"<username> "` per row, each append bounded
+        // `section_list_loader.c:110-113` appends `"<username> "` per row, each append bounded
         // by the room left in the buffer, so a third long name is cut short and loses its
         // trailing space. `user_list.username` is `varchar(20)`, wider than the 12 the buffer
         // budgets, which is what makes the truncation reachable.
@@ -276,7 +276,7 @@ impl Db {
         Ok(list)
     }
 
-    /// Keyset pagination over `AID`, which is sparse (`:216`).
+    /// Keyset pagination over `AID`, which is sparse (`:226`).
     pub async fn articles_from(
         &self,
         from_aid: i32,
@@ -294,7 +294,7 @@ impl Db {
         .await
     }
 
-    /// The incremental watermark (`:375`).
+    /// The incremental watermark (`:383`).
     pub async fn last_op_id(&self) -> Result<Option<i32>, sqlx::Error> {
         sqlx::query("SELECT MID FROM bbs_article_op ORDER BY MID DESC LIMIT 1")
             .fetch_optional(&self.pool)
@@ -302,7 +302,7 @@ impl Db {
             .map(|row| row.and_then(|r| r.try_get("MID").ok()))
     }
 
-    /// Ops to replay (`:426`). `'A'` is excluded because new articles arrive through the
+    /// Ops to replay (`:433-437`). `'A'` is excluded because new articles arrive through the
     /// `AID` scan, and replaying it would insert them twice.
     pub async fn ops_after(&self, mid: i32, limit: i32) -> Result<Vec<OpRow>, sqlx::Error> {
         sqlx::query_as(
@@ -314,7 +314,7 @@ impl Db {
         .await
     }
 
-    /// Re-read for op `'M'` (`:516`).
+    /// Re-read for op `'M'` (`:526`).
     pub async fn article_content(&self, aid: i32) -> Result<Option<ContentRow>, sqlx::Error> {
         sqlx::query_as(
             "SELECT bbs.CID, sub_ip, bbs_content.content
@@ -325,7 +325,7 @@ impl Db {
         .await
     }
 
-    /// Re-read for op `'T'` (`:559`).
+    /// Re-read for op `'T'` (`:569`).
     pub async fn article_sid(&self, aid: i32) -> Result<Option<i16>, sqlx::Error> {
         sqlx::query("SELECT SID FROM bbs WHERE AID = ?")
             .bind(aid)
@@ -339,7 +339,7 @@ impl Db {
 // Users and presence: `user_list.c`, `login.c`
 // ---------------------------------------------------------------------------
 
-/// The enabled roster (`:170`). The username ordering is load-bearing: it fixes both the
+/// The enabled roster (`user_list.c:171-176`). The username ordering is load-bearing: it fixes both the
 /// display order and the index the binary search runs over.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct UserRow {
@@ -372,7 +372,7 @@ pub struct UserRow {
     pub introduction: Option<String>,
 }
 
-/// A row of `user_online` (`:275`).
+/// A row of `user_online` (`:276-278`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OnlineRow {
     #[sqlx(rename = "SID")]
@@ -389,7 +389,7 @@ pub struct OnlineRow {
     pub last_tm: Option<i64>,
 }
 
-/// `load_user_info` (`login.c:421`). All five columns answer `NULL` in the schema, which is what
+/// `load_user_info` (`login.c:422`). All five columns answer `NULL` in the schema, which is what
 /// the five `row[i] == NULL` tests of `login.c:439-448` are for.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PubInfoRow {
@@ -816,7 +816,7 @@ impl Db {
         Ok((inserted, deleted))
     }
 
-    /// `sign_1` … `sign_3` of `user_pubinfo` (`:258`), the three signature slots the C code
+    /// `sign_1` … `sign_3` of `user_pubinfo` (`:235`), the three signature slots the C code
     /// addresses as `sign_%d`. A column name cannot be a bind parameter, so the statements
     /// are spelled out per slot rather than interpolated.
     pub async fn signature(&self, uid: i32, slot: SignSlot) -> Result<Option<String>, sqlx::Error> {

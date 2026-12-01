@@ -132,7 +132,7 @@ pub enum Decoded {
 /// `KEY_SEQ_LEN_MAX` (`io.c:652`): the longest escape body C keeps for a continuation.
 const KEY_SEQ_LEN_MAX: usize = 8;
 
-/// `key_seq_is_final_byte` (`io.c:745-749`): the byte that closes a control sequence, known
+/// `key_seq_is_final_byte` (`io.c:746-750`): the byte that closes a control sequence, known
 /// or not.
 fn is_final_byte(c: u8) -> bool {
     (0x40..=0x7e).contains(&c)
@@ -210,7 +210,7 @@ fn esc_sequence(seq: &[u8]) -> Option<u32> {
             b'B' => Some(KEY_DOWN),
             b'C' => Some(KEY_RIGHT),
             b'D' => Some(KEY_LEFT),
-            // `io.c:766-857` maps no `H`/`F` here, so a terminal in the xterm-style encoding
+            // `io.c:1106-1130` maps no `H`/`F` here, so a terminal in the xterm-style encoding
             // loses its Home and End; the port reads them as the two editing keys they are.
             b'H' => Some(KEY_HOME),
             b'F' => Some(KEY_END),
@@ -363,7 +363,7 @@ fn tilde_key(rest: &[u8], leading: u8) -> Option<u32> {
     None
 }
 
-/// Decodes one key from the head of `buf`, following `igetch`'s byte loop (`io.c:751-1521`)
+/// Decodes one key from the head of `buf`, following `igetch`'s byte loop (`io.c:1014-1520`)
 /// in its order: a running discard first, then the `0xff` control lead, then the escape, then
 /// the body of an escape sequence, and only then the plain byte. `discard` is both read and
 /// written across calls, the way `key_seq_discard` survives from one `igetch` to the next.

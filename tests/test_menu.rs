@@ -1191,10 +1191,10 @@ fn parses_the_reference_menu_conf() {
     assert!(nav.display.iter().any(|d| *d));
 }
 
-/// The second set the daemon loads, which `main.c:355` also refuses to start without:
+/// The second set the daemon loads, which `main.c:369` also refuses to start without:
 /// `LBBS_REF_TOP10=<C tree>/var/bbs_top_menu.conf`. The generated file as shipped is a
 /// title, a screen, and no items at all, which is why `show_top10_menu`
-/// (`menu_proc.c:294`) only enters its loop when `display_menu` answers 0.
+/// (`menu_proc.c:319`) only enters its loop when `display_menu` answers 0.
 #[tokio::test]
 #[ignore = "needs the C tree's generated top-ten menu config"]
 async fn parses_the_reference_top10_menu_conf() {

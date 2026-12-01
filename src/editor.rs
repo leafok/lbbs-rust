@@ -156,7 +156,7 @@ pub struct EditorData {
 }
 
 impl EditorData {
-    /// `editor_data_load` (`:100-196`).
+    /// `editor_data_load_into` (`editor.c:100-196`).
     ///
     /// C wraps the whole buffer and packs the display lines back into 1024-byte data lines;
     /// the partition is the same as splitting the buffer after each `'\n'`, except that a
@@ -524,20 +524,11 @@ impl EditorData {
         let mut allowed = old_count;
         if reaches_end {
             if line + 1 >= self.lines.len() {
-                // Last line: if deleting the whole line, remove it; otherwise nothing to do.
-                if del_line && pos == 0 {
-                    self.lines.remove(line);
-                    if parallel {
-                        let rows = self.segments.remove(line).len();
-                        self.total -= rows;
-                    }
-                    if line >= self.lines.len() && !self.lines.is_empty() {
-                        *display_line -= 1;
-                    }
-                    self.recount_line(line.saturating_sub(1));
-                    *last_updated_line = self.last_display(line.saturating_sub(1));
-                    return str_len;
-                }
+                // `:778-781`: nothing to merge into the last data line, so the delete is refused
+                // and its text stands. A document ending in a line feed is loaded with an empty
+                // data line after its last one — and a merge keeps that shape — so a terminated
+                // line is never the last entry: this guard, like C's, is what stops the array
+                // from being emptied from under `locate`.
                 return 0;
             }
             let next_len = self.lines[line + 1].len();

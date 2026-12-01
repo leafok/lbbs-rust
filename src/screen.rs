@@ -34,13 +34,12 @@ const TOP_RIGHT_CELLS: usize = 40;
 
 const SCREEN_BEGIN_ROW: i32 = 1;
 
-/// `%*s` with a negative width prints nothing.
+/// `%*s` with an empty argument: the field's padding. C's `printf` takes a negative width as
+/// a `-` flag followed by the same positive width, so `-6` prints six spaces, exactly as
+/// [`crate::browse::padding`] already does for the board rows. The status rows, which C wraps
+/// in `MAX(0, …)`, clamp their own gaps where they call this.
 fn spaces(width: i64) -> String {
-    if width > 0 {
-        " ".repeat(width as usize)
-    } else {
-        String::new()
-    }
+    " ".repeat(width.unsigned_abs() as usize)
 }
 
 /// `clrline`.
@@ -135,7 +134,8 @@ pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str) {
 
     // At 80 columns the left half keeps its classic 44 columns and the right half the rest;
     // wider terminals scale the split so the date on the right stays near the edge
-    // (`screen.c:1036-1043`).
+    // (`screen.c:1036-1043`). Both gaps are `MAX(0, …)` there (`:1044-1045`), so an over-long
+    // field eats its own padding instead of pushing the next one off the row.
     let left_width = 44 * cols / 80;
 
     term.moveto(1, 0);
@@ -143,9 +143,9 @@ pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str) {
     term.print(&format!(
         "\x1b[1;44;33m{left}\x1b[37m{gap1}{middle}\x1b[33m{gap2}{right}\x1b[m",
         left = left_printed,
-        gap1 = spaces(left_width - left_len - middle_len),
+        gap1 = spaces((left_width - left_len - middle_len).max(0)),
         middle = middle_printed,
-        gap2 = spaces(cols - left_width - right_len),
+        gap2 = spaces((cols - left_width - right_len).max(0)),
         right = right_printed,
     ));
 }
@@ -185,7 +185,8 @@ pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64
     };
     let len_online = text::display_width(str_online.as_bytes(), true, fixed);
 
-    // The fixed decorations take 15 display columns: 时间[ ] 用户[ ][ ].
+    // The fixed decorations take 15 display columns: 时间[ ] 用户[ ][ ]. The gap is
+    // `MAX(0, …)` in C (`screen.c:1097-1098`), like the one in `show_top`.
     term.moveto(term.rows(), 0);
     term.clrtoeol();
     term.print(&format!(
@@ -193,11 +194,12 @@ pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64
         time = str_time,
         msg = msg_printed,
         gap = spaces(
-            (cols - 15)
+            ((cols - 15)
                 - len_str_time as i64
                 - len_msg as i64
                 - len_username as i64
-                - len_online as i64
+                - len_online as i64)
+                .max(0)
         ),
         user = username,
         online = str_online,
@@ -486,7 +488,7 @@ pub fn file_key_handler(ch: u32, ctx: &mut DisplayCtx) {
 }
 
 /// `display_file`: page an already-read text file with the file key handler
-/// (`screen.c:889-911`).
+/// (`screen.c:973-1009`, its handler `:958-972`).
 ///
 /// C took the pre-wrapped copy out of the shared-memory file cache; the port wraps the
 /// bytes in this session's width mode, which for the 80-column terminal the original
@@ -576,13 +578,13 @@ fn char_start(bytes: &[u8], index: usize) -> usize {
     i
 }
 
-/// `set_input_echo` (`screen.c:127-139`): tell the telnet client who is going to echo what the
+/// `set_input_echo` (`screen.c:155-168`): tell the telnet client who is going to echo what the
 /// user typed. `false` sends `IAC WILL ECHO, IAC WILL SGA`, after which a `NOECHO` prompt shows
 /// only this side's `*` mask; without it the client keeps its own echo and the password walks
 /// across the screen in clear text.
 ///
 /// The bytes ride the same buffer as C's `prints`, so they are transcoded like any other output —
-/// harmless only because the one caller (`bbs_main.c:355`) speaks before `bbs_charset_select` has
+/// harmless only because the one caller (`bbs_main.c:370`) speaks before `bbs_charset_select` has
 /// picked anything other than the default UTF-8.
 pub async fn set_input_echo(term: &mut Terminal, echo: bool) {
     if echo {
@@ -648,7 +650,9 @@ pub async fn str_input_ex(
                 offset -= 1;
                 if buffer[offset] >= 0x80 {
                     offset = char_start(&buffer, offset);
-                    display_len -= 1;
+                    // A zero-width sequence (a combining mark, say) was charged nothing when it
+                    // was typed, so nothing may be subtracted for it here either.
+                    display_len = display_len.saturating_sub(1);
                     term.print("\x1b[D \x1b[D");
                 }
                 buffer.truncate(offset);
@@ -771,14 +775,14 @@ pub async fn get_data(
                         cursor -= 1;
                     }
                     if multibyte_cells(&bytes[cursor..cursor + str_len], fixed) == 2 {
-                        display_len -= 1;
-                        col_cur -= 1;
+                        display_len = display_len.saturating_sub(1);
+                        col_cur = col_cur.saturating_sub(1);
                     }
                 }
                 bytes.drain(cursor..cursor + str_len);
                 len = bytes.len();
                 display_len = display_len.saturating_sub(1);
-                col_cur -= 1;
+                col_cur = col_cur.saturating_sub(1);
                 redraw(
                     term,
                     row,
@@ -793,7 +797,7 @@ pub async fn get_data(
                 let mut str_len = 1usize;
                 if bytes[cursor] & 0x80 != 0 {
                     str_len = key::utf8_seq_len(bytes[cursor]).min(len - cursor);
-                    display_len -= 1;
+                    display_len = display_len.saturating_sub(1);
                 }
                 bytes.drain(cursor..cursor + str_len);
                 len = bytes.len();
@@ -813,11 +817,11 @@ pub async fn get_data(
                 if bytes[cursor] >= 0x80 {
                     let start = char_start(&bytes, cursor);
                     if multibyte_cells(&bytes[start..cursor + 1], fixed) == 2 {
-                        col_cur -= 1;
+                        col_cur = col_cur.saturating_sub(1);
                     }
                     cursor = start;
                 }
-                col_cur -= 1;
+                col_cur = col_cur.saturating_sub(1);
                 term.moveto(row, col_cur);
             }
             KEY_RIGHT if cursor < len => {

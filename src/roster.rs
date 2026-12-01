@@ -340,16 +340,23 @@ impl OnlineList {
         usize::try_from(id).ok().and_then(|i| self.users.get(i))
     }
 
-    /// `query_user_online_info_by_uid` (`:1473`): the sessions of one user, starting at index
-    /// `start_id` so a screen can page through them.
+    /// `query_user_online_info_by_uid` (`:1474`): the sessions of one user, from the table index
+    /// `start_id` onward.
+    ///
+    /// `start_id` is C's lower bound of the binary search (`left = start_id`, `:1500` and again
+    /// after the run is found at `:1524`), a slot in the whole uid-ordered index rather than an
+    /// offset into this user's run: a value below the run is pulled up to its first row, and a
+    /// value inside the run is where the copy starts, dropping the sessions before it. C's only
+    /// caller passes 0 (`user_info_display.c:112`), so the paging is never exercised there.
     pub fn sessions_of(&self, uid: i32, start_id: i32, max: usize) -> Vec<&OnlineUser> {
         let Ok(start) = usize::try_from(start_id) else {
             return Vec::new();
         };
-        if start >= self.index_uid.len() {
+        // A start past the table leaves C comparing `index_uid[left]` outside it (`:1521`)
+        // before its copy loop gives up; the empty answer is what that loop would have returned.
+        let Some(rest) = self.index_uid.get(start..) else {
             return Vec::new();
-        }
-        let rest = &self.index_uid[start..];
+        };
         let first = rest.partition_point(|e| e.uid < uid);
         rest[first..]
             .iter()

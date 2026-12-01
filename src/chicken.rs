@@ -46,7 +46,7 @@
 //!   `bbs_delay` at a time. The port takes the timeout as the reader having gone and writes the egg
 //!   with the empty name it would have written on shutdown — the same record either way. The buffer
 //!   the loop re-asks with is `name_tmp` (`:174`, seeded at `:177`), which starts out holding `宝宝`: a nameless
-//!   Enter names the chicken 宝宝, and because `get_data` (`src/screen.c:326`) starts counting at
+//!   Enter names the chicken 宝宝, and because `get_data` (`src/screen.c:352-354`) starts counting at
 //!   that prefill and appends to it, a typed name rides on it too — `宝宝` then `新鸡` is accepted
 //!   as `宝宝新鸡`. A name the filter masked is emptied first (`:191`), so the second round opens
 //!   blank rather than offering the `***` back as an answer.

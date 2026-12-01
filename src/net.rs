@@ -22,12 +22,11 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Mutex;
 
 use crate::bbs;
 use crate::session::{clamp_bytes, sid_for};
@@ -49,8 +48,10 @@ const SID_MAX_LEN: usize = 32;
 /// The count is the total: [`Gateway::reserve_total`] both checks and reserves, so two
 /// connections arriving at once cannot both be told they are the last one. C had that race too —
 /// it read `SYS_child_process_count` in the parent, but only ever one accept ran at a time. The
-/// per-IP map is behind a [`Mutex`] for the same reason the counter was not atomic: it is two
-/// lookups and an update.
+/// per-IP map is behind a plain [`Mutex`] rather than an async one because neither its update nor
+/// the release of a finished session ever awaits while it is held; an async mutex would leave the
+/// `Drop` of [`Admitted`] unable to take it, and a `try_lock` that failed there used to leak the
+/// address's count until the daemon restarted.
 pub struct Gateway {
     pub state: Arc<AppState>,
     /// The directory `data/` and `var/` hang off, as in `main.c:217-229`.
@@ -92,6 +93,15 @@ impl Gateway {
         clamp_bytes(&sid_for(id), SID_MAX_LEN)
     }
 
+    /// The per-address table, with a poisoned lock reused rather than propagated: the counts are
+    /// the only state in it, and a task that panicked while incrementing one must not stop every
+    /// later connection from being accounted for.
+    fn per_ip(&self) -> MutexGuard<'_, PerIp> {
+        self.limits
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// `SYS_child_process_count - 1 < BBS_max_client`, checked and reserved in one compare-exchange
     /// so two connections cannot both take the last slot. The limit is the one the config reload
     /// published, which is the value C read on every accept; a semaphore sized at startup would
@@ -124,7 +134,7 @@ impl Gateway {
         }
 
         let same_ip = {
-            let mut per_ip = self.limits.lock().await;
+            let mut per_ip = self.per_ip();
             let same_ip = per_ip.by_addr.get(&addr.ip()).copied().unwrap_or(0);
             if same_ip >= max_per_ip {
                 // The C code refused this connection before it forked, so the slot taken for it
@@ -144,11 +154,14 @@ impl Gateway {
     }
 
     /// `hash_dict_inc(hash_dict_sockaddr_count, addr, -1)` on the child's exit.
+    ///
+    /// The address's count is given back even when another task is looking at the table: this is
+    /// the only place it ever decreases, so skipping it (as a failed `try_lock` did) would make
+    /// the address's entry grow by one for every session that ended during that window, and the
+    /// per-IP limit would refuse every later connection from it for the life of the process.
     fn release(&self, addr: IpAddr) {
-        let per_ip = self.limits.try_lock();
-        if let Ok(mut per_ip) = per_ip
-            && let Some(count) = per_ip.by_addr.get_mut(&addr)
-        {
+        let mut per_ip = self.per_ip();
+        if let Some(count) = per_ip.by_addr.get_mut(&addr) {
             *count = count.saturating_sub(1);
             if *count == 0 {
                 per_ip.by_addr.remove(&addr);

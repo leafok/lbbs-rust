@@ -2,8 +2,8 @@
 //! The two texts a reader edits about themselves: the introduction and one of three signatures.
 //!
 //! Port of `src/user_info_update.c` — `user_intro_edit` (`:38-199`) and `user_sign_edit`
-//! (`:201-374`) — reached from the toolbox of the top menu (`conf/menu.conf:155-156`), the only
-//! two items there that write to the database. C calls them from `menu_proc.c:402-420`, which
+//! (`:201-374`) — reached from the toolbox of the top menu (`conf/menu.conf:154-155`), the only
+//! two items there that write to the database. C calls them from `menu_proc.c:438-456`, which
 //! logs a negative return and redraws the menu whichever way they go; [`crate::bbs`] does the
 //! same.
 //!
@@ -80,7 +80,7 @@ enum Outcome {
     Cleanup(i32),
 }
 
-/// `user_intro_edit` (`:38-199`). The return is C's `ret`, because `menu_proc.c:404` tests it for
+/// `user_intro_edit` (`:38-199`). The return is C's `ret`, because `menu_proc.c:440` tests it for
 /// its `log_error`; the menu is redrawn either way.
 pub async fn user_intro_edit(term: &mut Terminal, session: &mut Session) -> i32 {
     let uid = session.privs.uid;

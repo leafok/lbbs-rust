@@ -2,16 +2,16 @@
 //! `sd_notify()` without libsystemd.
 //!
 //! The C parent tells systemd three things, each behind `#ifdef HAVE_SYSTEMD_SD_DAEMON_H`:
-//! `READY=1` once both listeners are bound (`net_server.c:695-701`), `RELOADING=1` and then
-//! `READY=1` around a configuration reload (`:813`, `:883`), and `STOPPING=1` as soon as the
-//! exit flag is raised (`:706-710`). The unit is `Type=notify`, so `systemctl start` waits for
+//! `READY=1` once both listeners are bound (`net_server.c:710-716`), `RELOADING=1` and then
+//! `READY=1` around a configuration reload (`:829`, `:898`), and `STOPPING=1` as soon as the
+//! exit flag is raised (`:720-726`). The unit is `Type=notify`, so `systemctl start` waits for
 //! the first of those and `systemctl reload` for the pair.
 //!
 //! All libsystemd does is write the state string as one unix datagram to the socket named by
 //! `NOTIFY_SOCKET`, so that is all this module does: no `systemd/sd-daemon.h`, no dependency,
 //! and the unit the C build installs serves this daemon unchanged.
 
-/// The payload of the startup `READY=1`, which `net_server.c:697-700` sent with the listening
+/// The payload of the startup `READY=1`, which `net_server.c:712-715` sent with the listening
 /// pair and the pid attached.
 fn ready_payload(status: &str) -> String {
     format!("READY=1\nSTATUS={status}\nMAINPID={}", std::process::id())

@@ -75,7 +75,7 @@ pub struct Article {
 }
 
 impl Default for Article {
-    /// What the loader starts from (`section_list_loader.c:250` memsets the whole struct).
+    /// What the loader starts from (`section_list_loader.c:251` memsets the whole struct).
     /// The four links are placeholders: [`Section::append_article`] overwrites all of them
     /// before the article can be reached, so an unlinked article's links are never read.
     fn default() -> Self {
@@ -165,7 +165,7 @@ pub struct Section {
     pub ontop: Vec<Artp>,
     /// `MENU_SET ex_menu_set` (`section_list.h:78`): the board's digest menu, the parsed
     /// `var/gen_ex/<sid>` that `section_list_loader.c:162-179` swaps in. C re-attached its shared
-    /// memory per reader (`section_list_display.c:1401-1410`); the port shares the parsed tree
+    /// memory per reader (`section_list_display.c:1654-1663`); the port shares the parsed tree
     /// behind an `Arc`. `None` with a non-zero [`Section::ex_menu_tm`] is a failed `load_menu`.
     pub ex_menu_set: Option<std::sync::Arc<crate::menu::MenuSet>>,
     pub ex_menu_tm: i64,
@@ -807,8 +807,11 @@ impl Board {
         self.by_name.get(sname).map(|&i| &self.sections[i])
     }
 
-    /// `section_list_create`, which the loader calls for every `bbs_section` row; the C
-    /// trie's uniqueness check on `sname` is the map insert.
+    /// `section_list_create`, which the loader calls for every loaded `section_config` row. C
+    /// lets two rows share an `sname`: `trie_dict_set` answers something other than 1 only when
+    /// the key already maps to *this* value, so a second row repoints the name at its own index
+    /// and both sections stay, the first reachable by `sid` alone (`trie_dict.c:210-236`,
+    /// `section_list.c:690-694`).
     pub fn create_section(
         &mut self,
         sid: i16,
@@ -820,14 +823,11 @@ impl Board {
             // `section_count reach limit %d`
             return None;
         }
-        if self
-            .by_name
-            .insert(sname.to_owned(), self.sections.len())
-            .is_some()
-        {
-            // `trie_dict_set` returns something other than 1 for an existing key.
-            return None;
-        }
+        // The map is written before the section is pushed, so it stores the index the section
+        // is about to have; a duplicate name simply moves the lookup to the newer row, exactly
+        // as the trie does. Every stored index still names a section, which is what
+        // `section_by_name` dereferences.
+        self.by_name.insert(sname.to_owned(), self.sections.len());
         self.sections
             .push(Section::new(sid, sname, stitle, master_list));
         Some(self.sections.last_mut().expect("just pushed"))
@@ -898,7 +898,7 @@ impl Board {
         self.sections[index].set_article_visible(&mut self.articles, aid, visible, &mut self.stats)
     }
 
-    /// `user_stat_update` (`user_list.c:1622`) and the map update it drives: widen the
+    /// `user_stat_update` (`user_list.c:1623`) and the map update it drives: widen the
     /// counters with the users the roster gained and fold in the articles the previous pass
     /// did not see.
     ///

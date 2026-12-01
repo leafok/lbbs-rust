@@ -370,7 +370,7 @@ async fn a_key_landing_with_the_exit_is_still_the_key() {
     assert_eq!(term.read_key(Duration::from_secs(1)).await, KEY_TIMEOUT);
 }
 
-/// `io_buf_conv` (`io.c:1666-1700`) hands a `0xff` and the byte after it to `igetch`
+/// `io_buf_conv` (`io.c:1667-1701`) hands a `0xff` and the byte after it to `igetch`
 /// without converting them, so the `IAC` triple with which a telnet client answers the
 /// session's negotiation is one unreadable key in either charset - and not, under GBK,
 /// replacement characters whose bytes the line editor completes with real keystrokes.
@@ -398,7 +398,7 @@ async fn a_control_escape_is_not_converted_as_text() {
     }
 }
 
-/// C keeps an unconsumed byte in `stdin_buf` for the next read (`io.c:1761-1764`), so a
+/// C keeps an unconsumed byte in `stdin_buf` for the next read (`io.c:1706-1718`), so a
 /// control escape split across packets is still one escape and not a lone `KEY_CONTROL`
 /// followed by an option byte read as text.
 #[tokio::test]

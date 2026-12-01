@@ -149,7 +149,7 @@ async fn a_tenth_line_is_the_empty_one_after_it() {
     );
 }
 
-/// `data_file_mgr.c:201` was the model for the guard `user_info_update.c:154-157` now has of
+/// `data_file_mgr.c:198-201` was the model for the guard `user_info_update.c:154-157` now has of
 /// its own. The loop itself still hands the last saved text out — the rejected over-length
 /// one, here — and it is the caller that no longer believes it.
 #[tokio::test]

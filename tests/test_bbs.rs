@@ -177,7 +177,7 @@ async fn the_roster_items_open_the_two_pages() {
     }
 }
 
-/// `@FAVOR_TOPIC` (`menu_proc.c:372-380`) passes its parameter to the screen, which ignores
+/// `@FAVOR_TOPIC` (`menu_proc.c:408-416`) passes its parameter to the screen, which ignores
 /// it, and redraws the menu whatever the list does on the way out. With nothing starred the
 /// page has only its header and key line to show.
 #[tokio::test]
@@ -228,7 +228,7 @@ async fn the_data_item_draws_the_list_it_asks_a_number_for() {
 
 /// `@EDIT_INTRO` and `@EDIT_SIGN` both begin with a query, so on a session with nothing behind
 /// it they fail before either screen is drawn — and the menu still comes back, which is C's
-/// `REDRAW` after the `log_error` of a negative return (`menu_proc.c:402-420`).
+/// `REDRAW` after the `log_error` of a negative return (`menu_proc.c:438-456`).
 #[tokio::test]
 async fn the_profile_items_give_the_menu_back_when_their_query_fails() {
     let (_client, server) = Pipe::new();
@@ -358,7 +358,7 @@ async fn an_empty_top10_menu_ends_with_the_press_it_asks_for() {
     assert!(painted.contains("没有可选项"), "{painted}");
 }
 
-/// The other half of `menu_proc.c:295-330`: a menu that *does* open a read loop closes it on
+/// The other half of `menu_proc.c:321-379`: a menu that *does* open a read loop closes it on
 /// the idle clock, exactly like `bbs_center` does. The timeout alone did not end the visit —
 /// only a timeout with `BBS_max_user_idle_time` gone by since the last key does — and a loop
 /// that never ends holds one of `MaxClient` slots with nobody at the keyboard.

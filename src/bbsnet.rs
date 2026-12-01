@@ -55,7 +55,7 @@
 //!   [`Terminal::print_bytes`] takes the station's output back in UTF-8 and lets [`Terminal`]
 //!   transcode it for the client. What C drops (`//IGNORE`), the station's encoder replaces, and
 //!   what C would copy through unchanged (`//TRANSLIT`, and any byte iconv rejects) becomes the
-//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:1367-1401`)
+//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:1667-1701`)
 //!   is not needed: ANSI sequences are ASCII, and both charsets carry those through untouched.
 //! * A station charset other than `UTF-8` or `GBK` takes C's `iconv_open() error` path.
 //! * `load_bbsnet_conf`'s `-1` (two `calloc` failures) and `-3` (an exhausted item pool, which
@@ -896,14 +896,27 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
     };
 
     // C's second loop (`:771-842`): the socket becomes writable when the answer arrives, and a
-    // bad answer leaves it writable but unconnected, which is why a refused station is only
-    // reported when the budget runs out.
+    // failed answer stays writable and unconnected until the budget runs out. `连接超时！` is what
+    // C shows then, from `connect_timeout`, so the port keeps the same wait: `clock.tick` below
+    // prints it and waits for a key. A failure only has to be remembered, because `take_error()`
+    // clears `SO_ERROR` and the next round would otherwise answer `None` and mark the station
+    // connected.
+    let mut connect_failed = false;
     while !connected && !session.state.is_exiting() && !clock.tick(term).await {
         let ready = tokio::time::timeout(POLL, stream.writable()).await;
         match ready {
             // `getsockopt(SO_ERROR)` (`:806-813`): what a non-blocking connect answered.
             Ok(Ok(())) => match stream.take_error() {
-                Ok(None) => connected = true,
+                Ok(None) if !connect_failed => connected = true,
+                // The socket is writable after a refused connect, but it is not connected:
+                // only a round that has seen no failure at all may set `connected`.
+                Ok(None) => {}
+                Ok(Some(err)) if !connect_pending(&err) => {
+                    if !connect_failed {
+                        connect_failed = true;
+                        tracing::debug!("connect(socket) error: {err}");
+                    }
+                }
                 Ok(Some(_)) => {}
                 Err(e) => {
                     tracing::error!("getsockopt() error: {e}");
@@ -923,6 +936,13 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
         }
         if ch == key::ctrl(b'C') || ch == KEY_ESC {
             return 0;
+        }
+
+        // A failed socket is immediately writable, so without this the wait for the budget
+        // would busy-loop the executor for up to ten seconds. A poll interval matches the
+        // granularity of the progress bar and leaves Ctrl-C responsive.
+        if connect_failed {
+            tokio::time::sleep(POLL).await;
         }
     }
     if !connected {

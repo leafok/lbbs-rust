@@ -6,7 +6,7 @@
 //! site root.
 //!
 //! An edit lands on the packaged file and, beside it, on a copy with `.user` on the end: the
-//! comment at `:252` says the second one exists so that the edit survives an upgrade. Neither
+//! comment at `data_file_mgr.c:252` says the second one exists so that the edit survives an upgrade. Neither
 //! is read back — the loader is [`crate::state::AppState::load_data_files`], run at startup and
 //! by `RELOADCONF`, which is what the closing lines of `:273-276` tells the reader.
 //!

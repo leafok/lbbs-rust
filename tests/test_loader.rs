@@ -418,6 +418,24 @@ fn a_config_load_renames_a_board_without_touching_its_articles() {
 }
 
 #[test]
+fn a_duplicate_board_name_loads_both_rows_and_repoints_the_lookup() {
+    let mut board = Board::default();
+    let rows = vec![
+        section_row(1, "same", "First"),
+        section_row(2, "same", "Second"),
+    ];
+    let masters = vec![String::new(), String::new()];
+    // A duplicate name is not a loader failure: C creates both boards and the name table points
+    // at the newer one, so the daemon still starts.
+    load_section_config_into(&mut board, &rows, &masters).unwrap();
+
+    assert_eq!(board.sections.len(), 2);
+    assert_eq!(board.section(1).unwrap().stitle, "First");
+    assert_eq!(board.section(2).unwrap().stitle, "Second");
+    assert_eq!(board.section_by_name("same").unwrap().sid, 2);
+}
+
+#[test]
 fn a_config_load_cuts_the_master_list_to_its_buffer() {
     let mut board = Board::default();
     let masters = vec!["user_one user_two user_three ".repeat(4)];
@@ -444,7 +462,7 @@ fn a_second_load_of_the_same_config_does_not_duplicate_boards() {
     assert_eq!(board.sections.len(), 2);
 }
 
-/// `section_list_loader.c:162-179`: the row's stamp decides, `enable` gates, and a menu that
+/// `section_list_loader.c:163-180`: the row's stamp decides, `enable` gates, and a menu that
 /// will not read leaves the board with no tree and its stamp behind, so the next pass retries.
 #[test]
 fn a_digest_menu_loads_when_its_stamp_moves_and_not_otherwise() {

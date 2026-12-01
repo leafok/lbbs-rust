@@ -86,6 +86,40 @@ async fn show_top_pads_against_the_whole_middle_field() {
 }
 
 #[tokio::test]
+async fn show_top_clamps_a_negative_gap() {
+    let (mut term, mut client) = pair();
+    // The middle field is measured whole but printed truncated, so a title wider than the
+    // left half makes its gap negative. C passes `MAX(0, …)` there, so nothing is padded and
+    // the right field keeps the room it had.
+    let middle = "a".repeat(50);
+    show_top(&mut term, "", &middle, "");
+    term.flush().await.unwrap();
+    assert_eq!(
+        String::from_utf8(client.take_available()).unwrap(),
+        format!(
+            "\x1b[1;0H\x1b[K\x1b[1;44;33m\x1b[37m{}\x1b[33m{}\x1b[m",
+            "a".repeat(20),
+            " ".repeat(36)
+        )
+    );
+}
+
+#[tokio::test]
+async fn show_bottom_clamps_a_negative_gap() {
+    let (mut term, mut client) = pair();
+    let now = chrono::Local::now().timestamp();
+    // Sixty cells of message against the twenty-three the field prints: the whole-string
+    // measurement C uses makes the gap negative, and `MAX(0, …)` leaves it unpadded.
+    show_bottom(&mut term, &"m".repeat(60), "tester", now - 120);
+    term.flush().await.unwrap();
+    let out = String::from_utf8(client.take_available()).unwrap();
+    assert!(
+        out.contains(&format!("{} \x1b[33m用户[", "m".repeat(23))),
+        "{out}"
+    );
+}
+
+#[tokio::test]
 async fn show_bottom_carries_time_message_and_user() {
     let (mut term, mut client) = pair();
     let now = chrono::Local::now().timestamp();
@@ -301,6 +335,22 @@ async fn the_client_is_told_to_stop_echoing() {
     set_input_echo(&mut term, true).await;
     // C's other arm is the bare byte 131 that no telnet option defines.
     assert_eq!(client.take_available(), vec![0x83]);
+}
+
+#[tokio::test]
+async fn get_data_deleting_a_zero_width_sequence_does_not_underflow() {
+    let (mut term, client) = pair();
+    // Variable-width mode charges a combining mark no cells, so the buffer starts with a
+    // non-empty text whose display width is zero. Deleting it must not subtract below zero.
+    term.set_fixed_width(false);
+    let task =
+        tokio::spawn(
+            async move { get_data(&mut term, 3, 0, "", "\u{301}".as_bytes(), 16, 6, 5).await },
+        );
+    tokio::time::sleep(AFTER_RESET).await;
+    // LEFT puts the cursor on the combining sequence, DEL removes it, Enter accepts the rest.
+    client.push(b"\x1b[D\x1b[3~\r");
+    assert_eq!(task.await.unwrap().unwrap(), Vec::<u8>::new());
 }
 
 #[tokio::test]
