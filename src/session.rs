@@ -208,7 +208,7 @@ impl Session {
         self.state.db.online_logout(self.privs.uid).await
     }
 
-    /// `user_online_update` (`login.c:592-632`). `None` is C's `NULL`: keep the current
+    /// `user_online_update` (`login.c:592-638`). `None` is C's `NULL`: keep the current
     /// action and only refresh the heartbeat. The return is C's `1` for "the row changed".
     pub async fn online_update(&mut self, action: Option<&str>) -> Result<bool, sqlx::Error> {
         let unchanged = match action {

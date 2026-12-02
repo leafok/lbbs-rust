@@ -51,7 +51,7 @@ pub const MAX_MENU_DEPTH: usize = 50;
 /// may run past `MAX_MENU_SCR_BUF_LENGTH` as long as the total holds.
 const SCREEN_BUF_CAPACITY: usize = MAX_MENU_SCR_BUF_LENGTH * MAX_MENUS;
 
-/// `MENU_CONF_DELIM_WITH_SPACE` and `MENU_CONF_DELIM_WITHOUT_SPACE` (`menu.c:50`). The second
+/// `MENU_CONF_DELIM_WITH_SPACE` and `MENU_CONF_DELIM_WITHOUT_SPACE` (`menu.c:50-51`). The second
 /// set is what lets a quoted text field keep spaces and commas.
 const DELIM_WITH_SPACE: [u8; 5] = [b' ', b',', b'\t', b'\r', b'\n'];
 const DELIM_WITHOUT_SPACE: [u8; 2] = [b'\r', b'\n'];
@@ -290,7 +290,7 @@ impl Menu {
 }
 
 /// The parsed tables: one per config file, shared by every session and swapped whole on a
-/// reload, which is what `net_server.c:847` does with `unload_menu` and `load_menu`.
+/// reload, which is what `net_server.c:887` does with `unload_menu` and `load_menu`.
 #[derive(Debug, Clone, Default)]
 pub struct MenuSet {
     pub menus: Vec<Menu>,

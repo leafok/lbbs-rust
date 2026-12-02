@@ -259,7 +259,7 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
     .await
 }
 
-/// `display_data_ex` (`screen.c:684-928`): the pager with an optional resume line.
+/// `display_data_ex` (`screen.c:681-956`): the pager with an optional resume line.
 ///
 /// On entry `line_start` names the line to put on top — C's `*p_line_start` — and a
 /// [`KEY_RESIZE`] leaves the line that was on top there before returning, so the caller can

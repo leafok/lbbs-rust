@@ -241,7 +241,7 @@ pub fn load_section_config_into(
 /// The `update_gen_ex` half of `load_section_config_from_db` (`:163-180`): the digest menu of
 /// every enabled board whose `section_config.ex_menu_tm` moved past the one the pool holds.
 ///
-/// C runs it only from `main.c:403` and the reload `net_server.c:886`, never from the article
+/// C runs it only from `main.c:403` and the reload `net_server.c:926`, never from the article
 /// loop's `section_list_loader.c:756`, which in the port is [`Loader::load_section_config`] — the
 /// only caller, for all three of those passes go through it.
 ///
@@ -322,10 +322,10 @@ pub const CACHE_FIXED_WIDTH: bool = true;
 /// same `username` / `nickname` / `title` / `sub_dt` the row carries, and the body column the
 /// arena has no place for is the one this function is for.
 ///
-/// `overwrite` is C's `0`, so a post that was cached at an earlier startup keeps its file: the
-/// name is the `CID`, and only a modify can change what those bytes should be — which is the
-/// `'M'` letter's job below. Returns the number of files written, so a caller can tell a batch
-/// that rendered from a batch that found everything already there.
+/// A post that was cached at an earlier startup keeps its file: the name is the `CID`, and only
+/// a modify can change what those bytes should be — which is the `'M'` letter's job below.
+/// Returns the number of files written, so a caller can tell a batch that rendered from a batch
+/// that found everything already there.
 pub fn generate_caches_from_rows(
     cache_dir: &str,
     bbs_name: &str,
@@ -447,7 +447,6 @@ fn render_cache(
         section,
         content.as_bytes(),
         &sub_ip,
-        false,
         CACHE_FIXED_WIDTH,
     ) {
         Ok(true) => true,
@@ -748,7 +747,7 @@ impl Loader {
     }
 
     /// `load_section_config_from_db(1)` (`section_list_loader.c:43`): the config rows and the digest menus together, as
-    /// `main.c:403` and `net_server.c:886` ask for it. The loader child's own refresh (`:751`)
+    /// `main.c:403` and `net_server.c:926` ask for it. The loader child's own refresh (`:751`)
     /// passes `0`, and the port has no second process to keep the halves apart, so one pass does
     /// what C's two did. The master names are read before the board lock; the C original runs the
     /// same query per board while holding that board's lock and breaks out with the boards it had

@@ -483,6 +483,10 @@ impl Db {
     }
 
     /// `user_online_update`: the current action doubles as the idle heartbeat.
+    ///
+    /// Most callers pass a section name, which is text a user picked when the section was
+    /// created, so C concatenates it into the statement and escapes it first
+    /// (`login.c:619-627`); a bound parameter is the same guarantee with no buffer to size.
     pub async fn online_action(&self, sid: &str, action: &str) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_online SET current_action = ?, last_tm = NOW() WHERE SID = ?")
             .bind(action)

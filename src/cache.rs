@@ -34,8 +34,8 @@
 //!   two sessions generate caches at the same time.
 //! * A negative `aid` cannot index the footer colour table out of bounds: the modulo is
 //!   Euclidean. C reads before the start of the array.
-//! * An unreadable cache file is one error here. C splits the `-2`s of `article_cache.c:250-277`
-//!   (open, `fstat`, `mmap`, close) from the `-3` of `:280-285` (the length inside the file does
+//! * An unreadable cache file is one error here. C splits the `-2`s of `article_cache.c:329-366`
+//!   (open, `fstat`, `mmap`, close) from the `-3` of `:368-373` (the length inside the file does
 //!   not describe it), and both of its callers branch on `< 0` and log one line, so the split
 //!   earns no second error type.
 
@@ -66,12 +66,12 @@ const FOOTER_COLORS: [&str; 7] = [
 const PREFIX_WORDS: usize = 5;
 const WORD: usize = 8;
 
-/// `ARTICLE_CACHE_WIDTHS` (`article_cache.h:27-33`): the buckets a cache can exist at. The
-/// classic 80-column file keeps the same name as before; a wider bucket is selected by the
-/// terminal and tells the header and the render how far a line may run.
-pub const ARTICLE_CACHE_WIDTHS: [usize; ARTICLE_CACHE_WIDTH_COUNT] = [80, 100, 120, 160, 200, 240];
+/// `ARTICLE_CACHE_WIDTHS` (`article_cache.c:46`, declared at `article_cache.h:40`): the buckets a
+/// cache can exist at, each one a directory of its own (`article_cache.h:21-22`). A screen wider
+/// than the last bucket reuses it, so the render only ever runs at these three widths.
+pub const ARTICLE_CACHE_WIDTHS: [usize; ARTICLE_CACHE_WIDTH_COUNT] = [80, 120, 160];
 /// `ARTICLE_CACHE_WIDTH_COUNT`.
-pub const ARTICLE_CACHE_WIDTH_COUNT: usize = 6;
+pub const ARTICLE_CACHE_WIDTH_COUNT: usize = 3;
 /// `ARTICLE_CACHE_WIDTH_DEFAULT`, the bucket every cache tree has.
 pub const ARTICLE_CACHE_WIDTH_DEFAULT: usize = 80;
 
@@ -214,7 +214,8 @@ fn truncate_bytes(bytes: &[u8], max: usize) -> Vec<u8> {
 }
 
 /// `article_cache_generate`: the classic 80-column bucket. `Ok(false)` is the C early return —
-/// the cache exists and `overwrite` was not asked for.
+/// the text of a content id never changes, so a cache that is already there is the document the
+/// caller would write.
 ///
 /// `fixed` is the `(V)变宽/(F)定宽` width mode used to measure the wrapped lines. C takes it
 /// from the `UTF8_fixed_width` global of whichever session posted the article; the port asks
@@ -227,7 +228,6 @@ pub fn generate(
     section: &Section,
     content: &[u8],
     sub_ip: &str,
-    overwrite: bool,
     fixed: bool,
 ) -> io::Result<bool> {
     generate_width(
@@ -238,7 +238,6 @@ pub fn generate(
         section,
         content,
         sub_ip,
-        overwrite,
         fixed,
         ARTICLE_CACHE_WIDTH_DEFAULT,
     )
@@ -254,7 +253,6 @@ pub fn generate_width(
     section: &Section,
     content: &[u8],
     sub_ip: &str,
-    overwrite: bool,
     fixed: bool,
     cols: usize,
 ) -> io::Result<bool> {
@@ -268,7 +266,7 @@ pub fn generate_width(
     let data_file = path(cache_dir, cols, article.cid);
     mkdir(cache_dir, cols)?;
 
-    if !overwrite && Path::new(&data_file).exists() {
+    if Path::new(&data_file).exists() {
         return Ok(false);
     }
 
@@ -381,14 +379,12 @@ pub fn generate_all(
     section: &Section,
     content: &[u8],
     sub_ip: &str,
-    overwrite: bool,
     fixed: bool,
 ) -> io::Result<bool> {
     let mut wrote = false;
     for cols in ARTICLE_CACHE_WIDTHS {
         match generate_width(
-            cache_dir, bbs_name, bbs_server, article, section, content, sub_ip, overwrite, fixed,
-            cols,
+            cache_dir, bbs_name, bbs_server, article, section, content, sub_ip, fixed, cols,
         ) {
             Ok(generated) => wrote |= generated,
             Err(err) => {
@@ -443,7 +439,7 @@ pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
 }
 
 /// `article_cache_load_width`. `Ok(None)` means the cache file is not there yet — C's `-2` out
-/// of `open(2)` (`article_cache.c:330-342`), and the caller's cue to generate it. A file that
+/// of `open(2)` (`article_cache.c:329-342`), and the caller's cue to generate it. A file that
 /// is there but is not a cache is an error: C's other `-2`s join its `-3`s in the one arm every
 /// caller takes (`menu_proc.c:246-249`, `section_list_display.c:942-946`).
 ///
@@ -514,7 +510,7 @@ fn load_file(data_file: &str) -> io::Result<Option<Cached>> {
     let line_total = word(4);
 
     if mmap_len != bytes.len() as i64 {
-        // `article_cache.c:280-285` (`29eb758`), which is what catches a file truncated by a crash
+        // `article_cache.c:368-373` (`29eb758`), which is what catches a file truncated by a crash
         // mid-write. Until that commit C named the caller's struct in the message, which is the
         // value this fills a few lines later, so both `%ld`s could print the same number; the
         // length read from the mapping is the one this prints.

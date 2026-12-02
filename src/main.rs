@@ -15,7 +15,7 @@
 //!   here that stops when the daemon does — and by the *same* loader the startup pass used,
 //!   because the forked child inherited the op-log cursor it had just read, and a periodic pass
 //!   without that cursor appends new articles but never replays a change.
-//! * The `SYS_conf_reload` branch of `net_server.c:809-885` — `log_restart`, `load_conf`,
+//! * The `SYS_conf_reload` branch of `net_server.c:864-939` — `log_restart`, `load_conf`,
 //!   `bwf_load`, the EULA `stat`, both menu trees, `load_file`, `load_section_config_from_db`,
 //!   then `kill(0, SIGUSR1)` so the children picked up the same — is [`reload_configuration`],
 //!   run by `SIGHUP`. The last step has no equivalent: there are no children to tell, and the
@@ -284,8 +284,8 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
     // session loops already turn into an end of session.
     spawn_signal_handlers(std::sync::Arc::clone(&state), sink.clone());
 
-    // net_server.c:604-660: bind both sockets, or the daemon does not start. The two addresses
-    // are kept because the startup `READY=1` of `net_server.c:697-700` reports them.
+    // net_server.c:620-695: bind both sockets, or the daemon does not start. The two addresses
+    // are kept because the startup `READY=1` of `net_server.c:730-736` reports them.
     let ports = state.config();
     let telnet_addr = listener_addr(&ports, ports.telnet_port);
     let ssh_addr = listener_addr(&ports, ports.ssh_port);
@@ -316,13 +316,13 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
         Front::Ssh(ssh_config),
     ));
 
-    // net_server.c:695-701, the line `Type=notify` makes `systemctl start` wait for. Both
+    // net_server.c:730-736, the line `Type=notify` makes `systemctl start` wait for. Both
     // listeners are bound and both accept loops are running, so nothing after it is startup.
     systemd::ready(&format!(
         "Listening at {telnet_addr} (Telnet) and {ssh_addr} (SSH2)"
     ));
 
-    // The parent loop of net_server.c:809-: every 100 ms either a reload pass or the exit flag.
+    // The parent loop of net_server.c:738-: every 100 ms either a reload pass or the exit flag.
     loop {
         tokio::select! {
             _ = state.shutdown() => break,
@@ -332,12 +332,12 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
         }
     }
 
-    // net_server.c:703-711: the flag alone earns the `STOPPING=1`, and it goes out before the
+    // net_server.c:738-746: the flag alone earns the `STOPPING=1`, and it goes out before the
     // children are told anything — here, before the sessions are drained.
     systemd::notify("STOPPING=1");
 
     tracing::info!("Main process exiting");
-    // net_server.c:771-807: notify, wait 15 s, then stop waiting 1 s later.
+    // net_server.c:806-861: notify, wait 15 s, then stop waiting 1 s later.
     gateway.drain().await;
     telnet_task.abort();
     ssh_task.abort();
@@ -392,7 +392,7 @@ async fn reload_configuration(state: &std::sync::Arc<AppState>, root: &Path, sin
         tracing::error!("load_section_config_from_db(1) error: {err}");
     }
 
-    // net_server.c:883: reloaded, however many of the loads above answered with an error line.
+    // net_server.c:938: reloaded, however many of the loads above answered with an error line.
     systemd::notify("READY=1");
 }
 
@@ -406,7 +406,7 @@ fn read_menu_file(root: &Path, path: &str, name: &str) -> Result<MenuSet, Startu
     })
 }
 
-/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:620`):
+/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:660`):
 /// an empty `bbs_ip`/`bbs_address` means every v4 address, not the local host.
 fn listener_addr(config: &Config, port: u16) -> String {
     if config.bbs_address.is_empty() {

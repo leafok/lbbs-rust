@@ -971,7 +971,7 @@ impl Terminal {
                 }
             }
             Charset::Gbk => {
-                // `io_buf_conv` (io.c:1264-1298) keeps a `0xff` and the byte behind it away
+                // `io_buf_conv` (`io.c:1667-1701`, `KEY_CONTROL = 0xff` at `io.h:29`) keeps a `0xff` and the byte behind it away
                 // from iconv, which is how the `IAC` triples with which a telnet client
                 // answers the session's negotiation reach `igetch` whole - as the wide code
                 // [`key::decode`] reads them. Converted as text they would come out as

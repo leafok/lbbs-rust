@@ -102,7 +102,7 @@ pub enum Account {
     Dead,
 }
 
-/// `user_update_agreement`'s return (`login.c:634`): `-1`, `0`, `1`.
+/// `user_update_agreement`'s return (`login.c:640`): `-1`, `0`, `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Agreement {
     Cancelled,
@@ -134,7 +134,7 @@ pub fn password_ok(password: &str) -> bool {
         && bytes.iter().all(u8::is_ascii_alphanumeric)
 }
 
-/// `BBS_eula_tm` (`main.c:275`): the agreement counts as updated when `data/eula.txt` is
+/// `BBS_eula_tm` (`main.c:276`): the agreement counts as updated when `data/eula.txt` is
 /// newer than the account's last login.
 pub fn eula_mtime(root: &Path) -> i64 {
     std::fs::metadata(root.join(DATA_EULA))
@@ -406,7 +406,7 @@ pub async fn load_guest_info(session: &mut Session) {
     session.last_access_tm = session.login_tm;
 }
 
-/// `user_update_agreement` (`login.c:634-709`).
+/// `user_update_agreement` (`login.c:640-715`).
 pub async fn update_agreement(term: &mut Terminal, session: &mut Session) -> Agreement {
     screen::clearscr(term);
     term.moveto(2, 0);

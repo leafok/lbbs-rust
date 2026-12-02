@@ -592,7 +592,7 @@ fn the_rows_a_pass_appended_get_a_cache_file() {
         2
     );
     // Each bucket is its own directory of files, all holding the same two posts.
-    assert_eq!(dir_entries(&dir), ["100", "120", "160", "200", "240", "80"]);
+    assert_eq!(dir_entries(&dir), ["120", "160", "80"]);
     for cols in cache::ARTICLE_CACHE_WIDTHS {
         assert_eq!(
             dir_entries(&format!("{dir}/{cols}")),

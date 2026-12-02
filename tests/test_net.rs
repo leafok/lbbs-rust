@@ -89,3 +89,103 @@ async fn a_per_ip_rejection_gives_the_total_slot_back() {
     drop(again);
     assert_eq!(gateway.live(), 0);
 }
+
+/// A session is listed under the number its `SID` is spelled from, the way C's child is entered
+/// in `hash_dict_pid_sockaddr` (`net_server.c:1027-1037`), and leaves the list on its own when it
+/// ends — which is what makes the drain's list the same set of sessions the count covers.
+#[tokio::test]
+async fn a_session_is_listed_while_it_runs_and_gone_when_it_ends() {
+    let session = crate::session::offline_session();
+    let state = session.state.clone();
+    state.publish_limits(5, 10);
+    let gateway = Gateway::new(state.clone(), std::path::PathBuf::from("/srv/lbbs"));
+
+    let admitted = accepted(gateway.admit(addr("10.0.0.1")).await);
+    assert_eq!(admitted.sid(), sid_for(admitted.id));
+
+    let id = admitted.id;
+    let task = tokio::spawn(async move {
+        let _admitted = admitted;
+    });
+    gateway.track(id, task.abort_handle());
+    assert_eq!(gateway.tasks().len(), 1, "listed while it runs");
+
+    task.await.unwrap();
+    for _ in 0..20 {
+        if gateway.tasks().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(gateway.tasks().is_empty(), "untracked when the task ends");
+    assert_eq!(gateway.live(), 0);
+}
+
+/// `net_server.c:838-848` walks the list and kills one pid at a time, and `:850-852` reports the
+/// walk as `Kill killed of the listed, unlisted counted is not listed`. The three numbers are
+/// only honest if a session that was counted but never listed, and one that finished without
+/// being reaped, are each counted in their own term.
+#[tokio::test]
+async fn the_drain_kills_each_listed_session_and_counts_the_rest() {
+    let session = crate::session::offline_session();
+    let state = session.state.clone();
+    state.publish_limits(5, 10);
+    let gateway = Gateway::new(state.clone(), std::path::PathBuf::from("/srv/lbbs"));
+
+    let mut running = Vec::new();
+    for ip in ["10.0.0.1", "10.0.0.2"] {
+        let admitted = accepted(gateway.admit(addr(ip)).await);
+        let id = admitted.id;
+        let task = tokio::spawn(async move {
+            let _admitted = admitted;
+            loop {
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        });
+        gateway.track(id, task.abort_handle());
+        running.push(task);
+    }
+    // A session the daemon has counted but never spawned a task for: C's parent had the same
+    // gap when a child exited before the `hash_dict_set` after its fork.
+    let unlisted = accepted(gateway.admit(addr("10.0.0.3")).await);
+
+    // And the mirror image of that gap: a session that ended before its entry was made, so the
+    // list holds a task that is already over. C's `kill()` answers that with `ESRCH` and leaves
+    // it out of the killed count (`net_server.c:841-847`).
+    let ghost = accepted(gateway.admit(addr("10.0.0.4")).await);
+    let ghost_id = ghost.id;
+    drop(ghost);
+    let finished = tokio::spawn(async {});
+    let stale = finished.abort_handle();
+    finished.await.unwrap();
+    gateway.track(ghost_id, stale);
+
+    let (killed, listed, missed) = gateway.kill_listed();
+    assert_eq!(
+        (killed, listed),
+        (2, 2),
+        "both listed sessions were running"
+    );
+    assert_eq!(
+        missed, 1,
+        "the counted session with no entry is the third number"
+    );
+
+    for task in running {
+        let err = task
+            .await
+            .expect_err("a cancelled task joins with an error, not a value");
+        assert!(err.is_cancelled(), "{err}");
+    }
+    // The cancelled tasks gave their slots back on the way out, the unlisted one keeps its.
+    assert_eq!(gateway.live(), 1);
+    drop(unlisted);
+    assert_eq!(gateway.live(), 0);
+
+    let (killed, listed, missed) = gateway.kill_listed();
+    assert_eq!(
+        (killed, listed, missed),
+        (0, 0, 0),
+        "with nothing listed there is nothing to kill and nothing to report"
+    );
+}

@@ -632,7 +632,7 @@ impl Outbound {
     /// `read(sock)` or `ssh_channel_read_nonblocking(outbound_channel, …, 0)`: an empty answer is
     /// end of stream, which is C's `0` and its `SSH_EOF`.
     ///
-    /// C also polls `ssh_channel_poll` before each `epoll_wait` (`bbs_net.c:1151-1159`) because a
+    /// C also polls `ssh_channel_poll` before each `epoll_wait` (`bbs_net.c:1151-1160`, the wait at `:1210`) because a
     /// libssh call such as `ssh_channel_write` may already have taken channel data out of the
     /// socket buffer. `read.wait()` is the channel's own queue, so there is no readiness flag to
     /// re-arm and no window in which data sits there unread.

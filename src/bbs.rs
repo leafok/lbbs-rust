@@ -39,7 +39,7 @@ use crate::term::key::{CR, KEY_NULL, KEY_TIMEOUT};
 use crate::user_info_update;
 use crate::userlist;
 
-/// `ACTIVE_BOARD_HEIGHT` (`screen.c:1007`'s window): the rows of `data/active_board.txt` the
+/// `ACTIVE_BOARD_HEIGHT` (`screen.c:35`): the rows of `data/active_board.txt` the
 /// center menu keeps open below the header.
 pub const ACTIVE_BOARD_HEIGHT: usize = 8;
 

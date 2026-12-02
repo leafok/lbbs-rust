@@ -21,6 +21,20 @@
 //! * `exec` and `subsystem` are refused in the way C's `exec_request` refused them: log
 //!   `Forbid exec /bin/sh -c <command>)` and let the request succeed without running anything
 //!   (`net_server.c:207`, `219`).
+//! * Nothing here can sit in the key exchange. C's `ssh_bind_set_blocking()` only covered the
+//!   listening socket, so the accepted session was still blocking and the child could hold
+//!   `ssh_handle_key_exchange()` for `SSH_OPTIONS_TIMEOUT` with no `SYS_server_exit` checkpoint to
+//!   return on; the reference fixes that by putting the session in nonblocking mode before its
+//!   first exchange call and carrying the exchange on in the same 0.1 s shards as the
+//!   authentication (`net_server.c:401-418`). russh awaits the exchange on the runtime instead, so
+//!   no thread is held and the exchange simply ends when the connection does — which on a stopping
+//!   daemon is [`crate::net::Gateway::drain`] cancelling the task.
+//!
+//! A client that authenticates but never opens a channel is the one path C had to add a word
+//! about (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:437-443`), because its shard
+//! loop also ends on the deadline and on the exit flag. russh has no such loop — [`serve`] only
+//! reaches `bbs_main` when a channel arrived — so the port logs the same fact in the same terms
+//! where it notices the absence.
 //!
 //! The difference worth knowing about: there is no 60-second auth clock. russh's
 //! `inactivity_timeout` counts packets, so reusing C's `SSH_AUTH_MAX_DURATION` for it would drop
@@ -76,7 +90,7 @@ impl std::fmt::Display for HostKeyError {
 
 impl std::error::Error for HostKeyError {}
 
-/// `net_server.c:560-592`: the three packaged key types, in the order libssh was offered them.
+/// `net_server.c:580-612`: the three packaged key types, in the order libssh was offered them.
 ///
 /// A key that is not there is logged and skipped, exactly as a failed
 /// `ssh_bind_options_set()` was; only an empty set is fatal, because a server that cannot sign
@@ -99,7 +113,7 @@ pub fn load_host_keys(root: &Path) -> Result<Vec<russh::keys::PrivateKey>, HostK
     Ok(keys)
 }
 
-/// The `sshbind` options of `net_server.c:560-602` plus the child's session options.
+/// The `sshbind` options of `net_server.c:580-622` plus the child's session options.
 ///
 /// The host key algorithms are the same list C appended with `+ssh-ed25519,ecdsa-sha2-nistp256,
 /// ssh-rsa`: `Config::preferred` takes `Cow`ed algorithm lists, and the default already offers
@@ -116,7 +130,8 @@ pub fn config(keys: Vec<russh::keys::PrivateKey>) -> Arc<server::Config> {
         max_auth_attempts: LOGIN_RETRY_TIMES as usize,
         inactivity_timeout: None,
         // A terminal session dies on buffered output, and C's child never buffered either:
-        // `ssh_set_blocking(SSH_session, 0)` was the last option it set.
+        // the reference now sets `ssh_set_blocking(SSH_session, 0)` ahead of the key exchange
+        // (`net_server.c:406`) and leaves no option behind it.
         nodelay: true,
         ..server::Config::default()
     })
@@ -152,7 +167,7 @@ impl Connection {
         let session = Session::new(
             Arc::clone(&gateway.state),
             gateway.root.clone(),
-            gateway.next_sid(),
+            admitted.sid(),
             addr.ip().to_string(),
             addr.port(),
             true,
@@ -389,8 +404,10 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `channel_data_function` (`net_server.c:230-262`): the bytes went to the child's stdin,
-    /// and here they go to the terminal's input queue.
+    /// The channel's bytes. C registered no data callback — `channel_cb` (`net_server.c:328-334`)
+    /// covers the pty requests, the shell and the exec — and the child pulled the bytes itself with
+    /// `ssh_channel_read_nonblocking(…, 0)` inside its key loop (`io.c:912-930`), into what
+    /// `bbs_main()` then read as stdin. russh delivers them here, and they go to the input queue.
     async fn data(
         &mut self,
         _channel: ChannelId,
@@ -482,6 +499,8 @@ fn mute_terminal() -> Terminal {
 pub(crate) async fn serve(admitted: Admitted, stream: TcpStream, config: Arc<server::Config>) {
     let addr: SocketAddr = admitted.addr;
     let conn = Connection::new(&admitted);
+    let started = std::time::Instant::now();
+    let exiting = admitted.gateway.state.exit_watch().clone();
 
     if config.nodelay && stream.set_nodelay(true).is_err() {
         // libssh set the same option on the same socket and only logged the failure.
@@ -509,7 +528,13 @@ pub(crate) async fn serve(admitted: Admitted, stream: TcpStream, config: Arc<ser
         Err(russh::Error::IO(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => {
             tracing::debug!("SSH connection from {addr} ended: {err}");
         }
-        Err(err) => tracing::error!("ssh event loop error: {err}"),
+        Err(err) => {
+            // russh folds C's two `ssh_event_dopoll()` shards into its own loop, and the reference
+            // made both of them troubleshooting lines rather than faults (`net_server.c:426`
+            // during authentication, `:449-457` once the channel exists): a client that vanishes
+            // mid-exchange leaves libssh having closed the socket itself.
+            tracing::debug!("ssh_event_dopoll() error: {err}");
+        }
         Ok(()) => {}
     }
 
@@ -522,6 +547,16 @@ pub(crate) async fn serve(admitted: Admitted, stream: TcpStream, config: Arc<ser
             let _ = task.await;
         }
         None => {
+            // The shard loops in C also end on their deadline and on `SYS_server_exit`, not only
+            // when a channel arrives, and a session with no channel "has nothing for the BBS
+            // process to talk over" — so the reference prints which of the two it gave up on
+            // (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:437-443`). No session
+            // task means no channel ever opened here either.
+            tracing::debug!(
+                "SSH channel never opened ({} ms, exit={})",
+                started.elapsed().as_millis(),
+                exiting.is_exiting() as i32,
+            );
             // `check_user`/`load_guest_info` already wrote this session's `user_online` row during
             // authentication. If the client never opened a channel there is no `bbs_main` to run
             // the cleanup at its end, so the row would otherwise stay in the table forever.

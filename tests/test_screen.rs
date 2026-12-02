@@ -194,7 +194,7 @@ async fn pager_draws_a_page_then_the_status_row() {
 }
 
 /// The file pager measures a row by its cells and not its bytes. The C loader wraps the
-/// file with `skip_ctrl_seq` (`file_loader.c:87`), which is what keeps a row of
+/// file with `skip_ctrl_seq` on (`file_loader.c:87`, where the argument is the literal `1`), which is what keeps a row of
 /// `data/welcome.txt` that spends 15 of its 79 bytes on colour sequences on one screen
 /// row; counted as bytes it breaks in the middle and the logo arrives in fragments.
 #[tokio::test]

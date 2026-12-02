@@ -4,18 +4,27 @@
 //! C listens on one socket (or two: telnet and SSH behind the same `epoll`), and for every
 //! connection that passes the two limits it `fork_server()`s a child that serves exactly one
 //! user and then exits. The accounting that `SYS_child_process_count` and the
-//! `hash_dict_sockaddr_count` did is [`Limits`] here, and `fork` is `tokio::spawn`, which
-//! leaves three differences worth naming:
+//! `hash_dict_sockaddr_count` did is [`Gateway`] here, and `fork` is `tokio::spawn`, which
+//! leaves four differences worth naming:
 //!
 //! * A child counted itself, so `SYS_child_process_count - 1` was the number of *user*
-//!   processes. [`Limits::entered`] returns that number directly and the comparison reads the
-//!   same as the original's.
+//!   processes. [`Gateway::admit`] reserves the slot for that number directly and the comparison
+//!   reads the same as the original's.
 //! * C closes the accepted socket without a word when it refuses it. The port does the same,
 //!   because a client that has been refused gets the same RST either way.
-//! * On exit C signals every child and then `waitpid`s until the count drops, escalating to
-//!   `SIGKILL` after 15 s and giving up 1 s later. The port waits on the same two clocks
-//!   ([`Limits::drain`]) but has nothing to kill: a task whose client stopped reading is
-//!   dropped, not reaped, which is why the second timeout logs without a `kill(-1, SIGKILL)`.
+//! * On exit C signals every child and then `waitpid`s until the count drops, escalating to a
+//!   `kill(pid, SIGKILL)` for each pid in `hash_dict_pid_sockaddr` after 15 s and giving up 1 s
+//!   later (`net_server.c:806-861`). The port runs the same three clocks
+//!   ([`Gateway::drain`]) against the same list of live sessions ([`Gateway::tasks`]), where
+//!   [`tokio::task::AbortHandle`] stands for the signal: it stops a task that never noticed the
+//!   exit flag, and the future's `Drop` still gives both accept counts back.
+//! * That kill loop walks the dict with `hash_dict_iter_first`/`hash_dict_iter_next`
+//!   (`hash_dict.h:41-48`, `hash_dict.c:266-326`), an iterator the reference grew for it. The
+//!   port iterates a [`HashMap`] instead, and its walk is safer than C's for one reason and more
+//!   awkward for another: C's slots never move, so only the item removed under the walk goes bad
+//!   (`hash_dict.h:39-40`) and it kills in place; here the borrow of the list lasts the whole
+//!   walk and an aborted task removes its own entry, so the handles are copied out first
+//!   ([`Gateway::kill_listed`]).
 //!
 //! The reload and exit signals are the daemon's ([`crate::state::AppState`]); the listeners
 //! only ever stop for them.
@@ -27,6 +36,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::AbortHandle;
 
 use crate::bbs;
 use crate::session::{clamp_bytes, sid_for};
@@ -62,6 +72,10 @@ pub struct Gateway {
     live: Arc<AtomicUsize>,
     /// The `user_online.SID` sequence: `getpid()` for C, a counter per process here.
     next_sid: AtomicU64,
+    /// `hash_dict_pid_sockaddr`: the live session tasks, under the number their `SID` was made
+    /// from, so the drain can stop them one at a time like the pids C walks at
+    /// `net_server.c:838-848`.
+    tasks: Mutex<HashMap<u64, AbortHandle>>,
 }
 
 /// `hash_dict_sockaddr_count`, plus the count the dictionary's value held.
@@ -74,6 +88,7 @@ impl Gateway {
     pub fn new(state: Arc<AppState>, root: std::path::PathBuf) -> Arc<Self> {
         Arc::new(Gateway {
             limits: Mutex::new(PerIp::default()),
+            tasks: Mutex::new(HashMap::new()),
             live: Arc::new(AtomicUsize::new(0)),
             next_sid: AtomicU64::new(1),
             state,
@@ -87,10 +102,10 @@ impl Gateway {
     }
 
     /// The `user_online.SID` of the next session. C used `getpid()`, which is unique among the
-    /// live children; a counter is unique among the live tasks.
-    pub(crate) fn next_sid(&self) -> String {
-        let id = self.next_sid.fetch_add(1, Ordering::Relaxed);
-        clamp_bytes(&sid_for(id), SID_MAX_LEN)
+    /// live children; the counter is unique among the live tasks and doubles as the key the
+    /// session is listed under in [`Gateway::tasks`].
+    fn next_sid(&self) -> u64 {
+        self.next_sid.fetch_add(1, Ordering::Relaxed)
     }
 
     /// The per-address table, with a poisoned lock reused rather than propagated: the counts are
@@ -100,6 +115,52 @@ impl Gateway {
         self.limits
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The session-task list, with the same poisoned-lock policy: a task that panicked on its way
+    /// in must not stop the drain from listing the ones that are still running.
+    fn tasks(&self) -> MutexGuard<'_, HashMap<u64, AbortHandle>> {
+        self.tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The `hash_dict_set(hash_dict_pid_sockaddr, pid, addr)` the parent runs on the pid the
+    /// moment `fork_server()` returns (`net_server.c:1027-1037`), and the reason the drain has a
+    /// list to walk instead of a broadcast to kill.
+    fn track(&self, id: u64, handle: AbortHandle) {
+        self.tasks().insert(id, handle);
+    }
+
+    /// C's `kill((pid_t)p_child->key, SIGKILL)` for every entry of `hash_dict_pid_sockaddr`, and
+    /// the `Kill %d of the %d child process listed for this pid` count beside it
+    /// (`net_server.c:834-852`). `AbortHandle::abort` stands for the signal: the task's `Drop`
+    /// still runs, so the two accept counts go back the way a reaped child's did.
+    ///
+    /// The handles are cloned out of the list before any of them is cancelled, because an aborted
+    /// task takes its own entry back out and the lock must not be held across that. A task that
+    /// finished between the spawn and [`Gateway::track`] stays listed with nowhere to go, exactly
+    /// as a child that exited before the parent reached its `hash_dict_set`, so finished handles
+    /// are dropped before the survivors are counted.
+    ///
+    /// Returns the cancellations that found a running task, the size of the list afterwards, and
+    /// the counted sessions the list never held.
+    fn kill_listed(&self) -> (usize, usize, usize) {
+        let handles: Vec<AbortHandle> = {
+            let mut tasks = self.tasks();
+            tasks.retain(|_, handle| !handle.is_finished());
+            tasks.values().cloned().collect()
+        };
+        let killed = handles
+            .iter()
+            .filter(|handle| {
+                let running = !handle.is_finished();
+                handle.abort();
+                running
+            })
+            .count();
+        let listed = self.tasks().len();
+        (killed, listed, self.live().saturating_sub(listed))
     }
 
     /// `SYS_child_process_count - 1 < BBS_max_client`, checked and reserved in one compare-exchange
@@ -150,32 +211,38 @@ impl Gateway {
             gateway: Arc::clone(self),
             addr,
             same_ip,
+            id: self.next_sid(),
         })
     }
 
-    /// `hash_dict_inc(hash_dict_sockaddr_count, addr, -1)` on the child's exit.
+    /// `hash_dict_inc(hash_dict_sockaddr_count, addr, -1)` on the child's exit, together with the
+    /// `hash_dict_del(hash_dict_pid_sockaddr, pid)` of `net_server.c:785-791` that takes the
+    /// session off the drain's list.
     ///
     /// The address's count is given back even when another task is looking at the table: this is
     /// the only place it ever decreases, so skipping it (as a failed `try_lock` did) would make
     /// the address's entry grow by one for every session that ended during that window, and the
     /// per-IP limit would refuse every later connection from it for the life of the process.
-    fn release(&self, addr: IpAddr) {
-        let mut per_ip = self.per_ip();
-        if let Some(count) = per_ip.by_addr.get_mut(&addr) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                per_ip.by_addr.remove(&addr);
+    fn release(&self, admitted: &Admitted) {
+        {
+            let mut per_ip = self.per_ip();
+            if let Some(count) = per_ip.by_addr.get_mut(&admitted.addr.ip()) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    per_ip.by_addr.remove(&admitted.addr.ip());
+                }
             }
         }
+        self.tasks().remove(&admitted.id);
         self.live.fetch_sub(1, Ordering::Release);
     }
 
-    /// `while (!SYS_server_exit || SYS_child_process_count > 0)` in the parent: the two
-    /// escalation clocks of `net_server.c:771-807`.
+    /// `while (!SYS_server_exit || SYS_child_process_count > 0)` in the parent: the three
+    /// escalation clocks of `net_server.c:806-861`.
     ///
-    /// Returns once no session is left or the second timeout expired, in which case the
-    /// sessions are still running and the caller leaves them as `kill(-1, SIGKILL)` left the
-    /// children — nothing waits for them again.
+    /// Returns once no session is left or the second timeout expired, in which case the caller
+    /// stops waiting exactly where C's `notify_child_exit = 2` branch stopped it — the sessions
+    /// that are still running are on their own, and nothing counts them again.
     pub async fn drain(&self) {
         let started = match self.live() {
             0 => return,
@@ -200,9 +267,10 @@ impl Gateway {
                     stage_at = now;
                 }
                 1 if now - stage_at >= DRAIN_TIMEOUT => {
-                    // There is no way to stop a task from outside, so this is where C sent
-                    // SIGKILL and the port simply starts ignoring the stragglers.
-                    tracing::error!("Give up waiting for {} sessions", self.live());
+                    let (killed, listed, unlisted) = self.kill_listed();
+                    tracing::error!(
+                        "Kill {killed} of the {listed} sessions listed for this process, {unlisted} sessions counted are not listed"
+                    );
                     stage = 2;
                     stage_at = now;
                 }
@@ -241,11 +309,21 @@ pub(crate) struct Admitted {
     pub(crate) addr: SocketAddr,
     /// `j`, the number from the same address before this one.
     same_ip: usize,
+    /// The pid of C's child, here the number this session's `SID` is spelled from and the key it
+    /// is listed under in [`Gateway::tasks`].
+    id: u64,
+}
+
+impl Admitted {
+    /// The `user_online.SID` string for this session.
+    pub(crate) fn sid(&self) -> String {
+        clamp_bytes(&sid_for(self.id), SID_MAX_LEN)
+    }
 }
 
 impl Drop for Admitted {
     fn drop(&mut self) {
-        self.gateway.release(self.addr.ip());
+        self.gateway.release(self);
     }
 }
 
@@ -270,7 +348,7 @@ impl Front {
     }
 }
 
-/// `net_server.c:996-1010`: the second connection from one address says how many were already
+/// `net_server.c:1039-1054`: the second connection from one address says how many were already
 /// counted, the first says nothing of the kind.
 fn log_accept(admitted: &Admitted, kind: &str) {
     if admitted.same_ip == 0 {
@@ -291,7 +369,7 @@ async fn serve_one(admitted: Admitted, stream: TcpStream) {
     let mut terminal = Terminal::with_size(ByteIo::Tcp(stream), crate::term::ScreenSize::new());
     terminal.set_exit_watch(gateway.state.exit_watch());
 
-    // `net_server.c:470-477`: ask the client to report its window size and every later change
+    // `net_server.c:490-497`: ask the client to report its window size and every later change
     // (RFC 1073), before `io_init()` and before any charset selection can transcode the bytes.
     terminal.print_bytes(&[0xff, 0xfd, 0x1f]);
     if let Err(err) = terminal.flush().await {
@@ -300,7 +378,7 @@ async fn serve_one(admitted: Admitted, stream: TcpStream) {
     let mut session = crate::session::Session::new(
         Arc::clone(&gateway.state),
         gateway.root.clone(),
-        gateway.next_sid(),
+        admitted.sid(),
         addr.ip().to_string(),
         addr.port(),
         false,
@@ -342,18 +420,16 @@ pub async fn listen(gateway: Arc<Gateway>, listener: TcpListener, front: Front) 
                 match gateway.admit(peer).await {
                     Admission::Accepted(admitted) => {
                         log_accept(&admitted, kind);
-                        match &front {
-                            Front::Telnet => {
-                                tokio::spawn(serve_one(admitted, stream));
-                            }
-                            Front::Ssh(config) => {
-                                tokio::spawn(crate::ssh::serve(
-                                    admitted,
-                                    stream,
-                                    Arc::clone(config),
-                                ));
-                            }
-                        }
+                        let id = admitted.id;
+                        let task = match &front {
+                            Front::Telnet => tokio::spawn(serve_one(admitted, stream)),
+                            Front::Ssh(config) => tokio::spawn(crate::ssh::serve(
+                                admitted,
+                                stream,
+                                Arc::clone(config),
+                            )),
+                        };
+                        gateway.track(id, task.abort_handle());
                     }
                     Admission::Rejected(Reject::Total(live, max)) => {
                         tracing::error!("Rejected {kind} connection from {peer} over limit ({live} >= {max})")
@@ -367,7 +443,7 @@ pub async fn listen(gateway: Arc<Gateway>, listener: TcpListener, front: Front) 
     }
 }
 
-/// Bind one address, which is `net_server.c:600-660`'s `socket()`+`bind()`+`listen()` and the
+/// Bind one address, which is `net_server.c:620-695`'s `socket()`+`bind()`+`listen()` and the
 /// reason the daemon's exit code is `-1` when it fails.
 pub async fn bind(addr: &str) -> Result<TcpListener, BindError> {
     let listener = TcpListener::bind(addr).await.map_err(|err| BindError {

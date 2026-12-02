@@ -41,7 +41,7 @@ fn temp_dir(name: &str) -> String {
 fn paths_match_the_c_naming() {
     // `"%s/%d/%d"` (`article_cache.c:79-90`): the width is a directory of its own.
     assert_eq!(path("var/articles", 80, 1234), "var/articles/80/1234");
-    assert_eq!(path("var/articles", 240, 1234), "var/articles/240/1234");
+    assert_eq!(path("var/articles", 160, 1234), "var/articles/160/1234");
 }
 
 /// The failure [`path`] guards: a directory with no trailing separator still has to hold the
@@ -59,7 +59,6 @@ fn a_generated_cache_lands_inside_the_directory() {
         &section(),
         &content,
         "203.0.113.7",
-        true,
         false,
     )
     .unwrap();
@@ -208,7 +207,6 @@ fn generates_the_same_bytes_the_c_generator_does() {
                 &section(),
                 &content,
                 "203.0.113.7",
-                true,
                 false,
             )
             .unwrap(),
@@ -235,7 +233,7 @@ fn generates_the_same_bytes_the_c_generator_does() {
 }
 
 #[test]
-fn an_existing_cache_is_kept_unless_overwritten() {
+fn an_existing_cache_is_left_as_it_is() {
     let dir = temp_dir("keep");
     let article = article(4242, 1);
 
@@ -247,7 +245,6 @@ fn an_existing_cache_is_kept_unless_overwritten() {
         &section(),
         b"first",
         "10.0.0.1",
-        true,
         true,
     )
     .unwrap();
@@ -262,32 +259,35 @@ fn an_existing_cache_is_kept_unless_overwritten() {
             &section(),
             b"second",
             "10.0.0.1",
-            false,
             true
         )
         .unwrap()
     );
     assert_eq!(std::fs::read(&file).unwrap(), before);
+
+    let cache = load(&dir, 4242).unwrap().unwrap();
+    let body = String::from_utf8_lossy(&cache.data);
+    assert!(body.contains("first"));
+    assert!(!body.contains("second"));
     assert!(
-        generate(
+        !generate(
             &dir,
             "MyBBS",
             "www.bbs.test",
             &article,
             &section(),
-            b"second",
+            b"a longer body than the one the file holds",
             "10.0.0.1",
-            true,
             true
         )
-        .unwrap()
+        .unwrap(),
+        "article_cache_generate() over a cache that is already there"
     );
-    assert_ne!(std::fs::read(&file).unwrap(), before);
-
-    let cache = load(&dir, 4242).unwrap().unwrap();
-    let body = String::from_utf8_lossy(&cache.data);
-    assert!(body.contains("second"));
-    assert!(!body.contains("first"));
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        before,
+        "a cache that is already there is left as it is"
+    );
 
     std::fs::remove_file(path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 4242)).unwrap();
     assert!(load(&dir, 4242).unwrap().is_none());
@@ -304,7 +304,6 @@ fn the_page_index_slices_a_generated_file() {
         &section(),
         b"one\ntwo\n",
         "10.0.0.2",
-        true,
         true,
     )
     .unwrap();
@@ -332,7 +331,6 @@ fn a_body_beyond_the_line_limit_is_cut_not_corrupted() {
         &section(),
         content.as_bytes(),
         "10.0.0.3",
-        true,
         true,
     )
     .unwrap();
@@ -390,7 +388,7 @@ const REGION_FOOTER: usize = 2;
 /// `FILE_BUF_LEN`: the longest file the reference reads back with its own code.
 const REF_FILE_BUF_LEN: usize = 1 << 20;
 
-/// `footer_colors[]` (`test_article_cache.c:110`), the reference's copy of the table.
+/// `footer_colors[]` (`test_article_cache.c:106-114`), the reference's copy of the table.
 const REF_FOOTER_COLORS: [&str; 7] = [
     "\x1b[31m", "\x1b[32m", "\x1b[33m", "\x1b[34m", "\x1b[35m", "\x1b[36m", "\x1b[37m",
 ];
@@ -654,7 +652,7 @@ impl Expected {
     }
 }
 
-/// `verify_cache` up to the point of writing the file (`test_article_cache.c:633-718`).
+/// `verify_cache` up to the point of writing the file (`test_article_cache.c:633-719`).
 /// `body_spans` states the body's display lines by hand, the way `check_with_body_lines`
 /// (`test_article_cache.c:760`) does; where they are not stated, they are what this reader of a
 /// terminal makes of the render.
@@ -852,13 +850,12 @@ fn verify(
     let section = section();
     let exp = expected(what, article, &section, content, sub_ip, body_spans);
 
-    assert!(
-        generate(
-            cache_dir, SITE, SERVER, article, &section, content, sub_ip, true, false
-        )
-        .unwrap(),
-        "{what}: article_cache_generate() wrote nothing"
-    );
+    // The call may find the bucket already written, which is the reuse rule rather than a
+    // failure; the byte comparison below is what says what a viewer would read.
+    generate(
+        cache_dir, SITE, SERVER, article, &section, content, sub_ip, false,
+    )
+    .unwrap_or_else(|e| panic!("{what}: article_cache_generate() failed: {e}"));
     let raw = read_raw(cache_dir, article.cid)
         .unwrap_or_else(|| panic!("{what}: the generated cache file cannot be read back"));
 
@@ -885,7 +882,6 @@ fn a_refused_call_leaves_no_cache_file() {
         &section(),
         b"body",
         SUB_IP,
-        true,
         false,
     )
     .expect_err("article_cache_generate() into a directory that is not there");
@@ -1109,9 +1105,9 @@ fn a_rendered_document_indexes_what_the_render_made() {
 }
 
 /// #5 of the reference (`test_article_cache.c:956`): the file is named for the content id, and
-/// an existing cache is rewritten only when the caller asks for it.
+/// an existing cache is left as it is whatever document the caller holds.
 #[test]
-fn a_cache_is_named_by_its_content_id_and_rewritten_only_on_request() {
+fn a_cache_is_named_by_its_content_id_and_kept_once_written() {
     let dir = temp_dir("ref-naming");
     let article = posted(5001, 77, "Named");
 
@@ -1159,7 +1155,6 @@ fn a_cache_is_named_by_its_content_id_and_rewritten_only_on_request() {
             &section(),
             longer.as_bytes(),
             SUB_IP,
-            false,
             false
         )
         .unwrap(),
@@ -1170,38 +1165,17 @@ fn a_cache_is_named_by_its_content_id_and_rewritten_only_on_request() {
         before,
         "a cache that is already there is left as it is"
     );
-    assert!(
-        generate(
-            &dir,
-            SITE,
-            SERVER,
-            &renamed,
-            &section(),
-            longer.as_bytes(),
-            SUB_IP,
-            true,
-            false
-        )
-        .unwrap(),
-        "article_cache_generate() over a cache the caller wants rewritten"
-    );
-    assert_ne!(
-        file_size(&file),
-        before,
-        "a cache is rewritten when the caller asks for it"
-    );
-
     verify(
-        "the rewritten cache",
+        "the cache that was left alone",
         &dir,
         &renamed,
-        longer.as_bytes(),
+        b"body\n",
         SUB_IP,
         None,
     );
 }
 
-/// #6 of the reference (`test_article_cache.c:1008`): the footer cycles through the seven
+/// #6 of the reference (`test_article_cache.c:1000`): the footer cycles through the seven
 /// colours with the article number, twice around.
 #[test]
 fn the_footer_colour_cycles_with_the_article_number() {
@@ -1228,7 +1202,7 @@ fn the_footer_colour_cycles_with_the_article_number() {
     }
 }
 
-/// #7 of the reference (`test_article_cache.c:1038`): a source address long enough to bring the
+/// #7 of the reference (`test_article_cache.c:1030`): a source address long enough to bring the
 /// footer to the edge of the screen, where it makes a difference that the colour codes are
 /// drawn in no room at all.
 #[test]
@@ -1259,7 +1233,7 @@ fn a_footer_at_the_edge_of_the_screen_is_indexed_as_it_is_drawn() {
     );
 }
 
-/// #8 of the reference (`test_article_cache.c:1094`): the loader is checked against the bytes,
+/// #8 of the reference (`test_article_cache.c:1086`): the loader is checked against the bytes,
 /// not against the writer that just produced them.
 #[test]
 fn the_loader_agrees_with_the_bytes_on_disk() {
@@ -1361,7 +1335,7 @@ fn a_file_that_is_not_a_cache_is_refused() {
     );
 }
 
-/// #10 of the reference (`test_article_cache.c:1234`): a document longer than the index has
+/// #10 of the reference (`test_article_cache.c:1237`): a document longer than the index has
 /// places for. No entry is left for the footer, so the footer is cut short and never written,
 /// and the last lines of the body go with it.
 #[test]
@@ -1379,7 +1353,6 @@ fn a_document_past_the_index_ends_on_its_body() {
             &section(),
             content.as_bytes(),
             SUB_IP,
-            true,
             false
         )
         .unwrap(),
@@ -1456,27 +1429,26 @@ fn a_document_past_the_index_ends_on_its_body() {
     );
 }
 
-/// #12 of the reference (`test_article_cache.c:1361-1480`): the width buckets. Each bucket is a
+/// #12 of the reference (`test_article_cache.c:1352-1463`): the width buckets. Each bucket is a
 /// document of its own, generated and loaded at its width, and a missing wider bucket is
 /// answered from the classic one.
 #[test]
 fn every_width_bucket_holds_its_own_cache() {
-    // The bucket of a terminal width: the largest one that fits, never below the classic 80.
+    // The bucket of a terminal width: the largest one that fits, never below the classic 80,
+    // and the widest one for anything wider than it.
     for (cols, bucket) in [
         (0usize, 80usize),
         (79, 80),
         (80, 80),
         (99, 80),
-        (100, 100),
-        (119, 100),
+        (100, 80),
+        (119, 80),
         (120, 120),
         (159, 120),
         (160, 160),
         (199, 160),
-        (200, 200),
-        (239, 200),
-        (240, 240),
-        (400, 240),
+        (240, 160),
+        (400, 160),
     ] {
         assert_eq!(width_select(cols), bucket, "the bucket of {cols} columns");
     }
@@ -1493,7 +1465,6 @@ fn every_width_bucket_holds_its_own_cache() {
         &section(),
         b"body\n",
         SUB_IP,
-        true,
         false,
         90,
     )
@@ -1516,7 +1487,6 @@ fn every_width_bucket_holds_its_own_cache() {
         &section(),
         b"body\n",
         SUB_IP,
-        true,
         false,
     )
     .expect_err("generate_all() into a directory that is not there");
@@ -1533,7 +1503,6 @@ fn every_width_bucket_holds_its_own_cache() {
             &section(),
             content.as_bytes(),
             SUB_IP,
-            true,
             false,
         )
         .unwrap(),
