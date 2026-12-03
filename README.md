@@ -16,7 +16,7 @@ The sections build on each other, so reading top to bottom works.
 | --- | --- |
 | Name | LBBS (Leaflet BBS Daemon) |
 | Version | 1.10.0 |
-| Language | C (43,840 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 29,865 of them the server, the rest its own test programs) |
+| Language | C (46,222 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 30,051 of them the server, the rest its own test programs) |
 | License | GPL-3.0-or-later |
 | Author | Leaflet &lt;leaflet@leafok.com&gt; |
 | Reference copy, alongside this repo | `../lbbs` — the C checkout every `file.c:NNN` citation points into; when a round has to change it, the change is committed there |
@@ -170,11 +170,11 @@ differently from C, read the deviations section first — the reason is written 
 | [src/term/mod.rs](src/term/mod.rs) | 1099 | `src/io.c` | byte pipes, GBK transcoding, `prints`/`iflush`, `igetch`, the client's window size, and the argument a bare `ESC` hands the next key | done |
 | [src/term/key.rs](src/term/key.rs) | 493 | `src/io.c` | turns ESC sequences into key codes, and drops a sequence whose payload never arrives | done |
 | [src/screen.rs](src/screen.rs) | 910 | `src/screen.c` | clearing, the echo handoff `set_input_echo`, line input `str_input`, pager `display_data`, the minimum-size page | done |
-| [src/db.rs](src/db.rs) | 1401 | `src/database.c` etc. | MySQL queries through sqlx | done |
+| [src/db.rs](src/db.rs) | 1414 | `src/database.c` etc. | MySQL queries through sqlx | done |
 | [src/board.rs](src/board.rs) | 1150 | `src/section_list_loader.c` | in-memory pools of sections, articles, users | done |
 | [src/browse.rs](src/browse.rs) | 2346 | `src/section_list_display.c`, `src/section_list_loader.c`, `src/menu_proc.c` (the two digest items) | the article list, its keys, reading a post, the saved reading position, and a board's digest tree | done |
 | [src/editor.rs](src/editor.rs) | 1872 | `src/editor.c` | the full-screen editor: rows, window, status row, key handling, the ESC colour assistant, the reload after a window change | done |
-| [src/post.rs](src/post.rs) | 1090 | `src/article_post.c`, `src/article_del.c`, `src/article_op.c` | post, reply, modify, delete, the 精华 toggle, the article's web link, and the transaction each write runs in | done |
+| [src/post.rs](src/post.rs) | 1088 | `src/article_post.c`, `src/article_del.c`, `src/article_op.c` | post, reply, modify, delete, the 精华 toggle, the article's web link, and the transaction each write runs in | done |
 | [src/viewlog.rs](src/viewlog.rs) | 210 | `src/article_view_log.c` | which posts this user has read | done |
 | [src/favorlog.rs](src/favorlog.rs) | 266 | `src/article_favor.c` | which posts this user starred | done |
 | [src/favorlist.rs](src/favorlist.rs) | 550 | `src/article_favor_display.c`, `src/article_favor.c` (the page query), `src/menu_proc.c` (the `FAVOR_TOPIC` item) | the 我收藏的主题 list: two name columns, the star removed in place, the board each row opens, and a page that follows a window change | done |
@@ -182,7 +182,7 @@ differently from C, read the deviations section first — the reason is written 
 | [src/userinfo.rs](src/userinfo.rs) | 486 | `src/user_info_display.c`, `src/user_list_display.c` (the search), `src/bbs.c` (the level and sign tables) | one user's profile page, and the name search that reaches it | done |
 | [src/user_info_update.rs](src/user_info_update.rs) | 325 | `src/user_info_update.c`, `src/menu_proc.c` (the two profile items) | the 说明档 and 签名档 editors: one `user_pubinfo` column through the editor, masked, counted and written back | done |
 | [src/userlist.rs](src/userlist.rs) | 528 | `src/user_list_display.c`, `src/menu_proc.c` (the two roster items) | the 线上使用者 and 已注册用户 pages: titles, columns, screen-sized paging, and the keys between them | done |
-| [src/loader.rs](src/loader.rs) | 910 | `src/section_list_loader.c` | the incremental refresh task, the article cache files it writes, and each board's digest menu | done |
+| [src/loader.rs](src/loader.rs) | 1011 | `src/section_list_loader.c` | the incremental refresh task, the article cache files it writes, each board's digest menu, and the relaunch a dead loader gets | done |
 | [src/state.rs](src/state.rs) | 304 | the shared-memory segments | what the loader publishes and a session reads | done |
 | [src/cache.rs](src/cache.rs) | 552 | `src/article_cache.c` | render and load `var/articles/<cols>/<CID>` at three widths, with its line index | done |
 | [src/data_file_mgr.rs](src/data_file_mgr.rs) | 267 | `src/data_file_mgr.c`, `src/bbs_cmd.c` (the `DATAMGR` entry) | the `@DATAMGR` list: pick one of the eight site texts by number, edit it, preview it, and write the result to both the packaged file and its `.user` copy | done |
@@ -197,9 +197,9 @@ differently from C, read the deviations section first — the reason is written 
 | [src/chicken.rs](src/chicken.rs) | 1083 | `utils/game/chicken.c` | 电子小鸡: one line of fourteen numbers and a name, the naming prompt, the nine things you do with a chicken, single-key input, the resize repaint, and the death that hatches the next egg | done |
 | [src/money.rs](src/money.rs) | 188 | `utils/game/money.c` | 糖糖: the balance a session caches, the deposit that stops at the cap, and the withdrawal that is all or nothing | done |
 | [src/bbs.rs](src/bbs.rs) | 668 | `src/bbs_main.c`, `src/bbs_cmd.c` | the session's own order of events, echo handoff included, `bbs_center` and its window-change redraw | menu loop done, and every action `conf/menu.conf` binds has a handler (the favourites filter is a menu filter, not an action) |
-| [src/net.rs](src/net.rs) | 474 | `src/net_server.c` | accept, connection limits, the listed-session kill in the graceful drain | done |
+| [src/net.rs](src/net.rs) | 504 | `src/net_server.c` | accept, connection limits, the notify and kill waves over the listed sessions in the graceful drain | done |
 | [src/ssh.rs](src/ssh.rs) | 570 | `src/net_server.c` (the libssh half) | host keys, password auth, the session channel, the pty window the client asks for and later resizes | done |
-| [src/main.rs](src/main.rs) | 515 | `src/main.c`, `src/net_server.c` | startup order, signal handling, `SIGHUP` reload, shutdown | done |
+| [src/main.rs](src/main.rs) | 522 | `src/main.c`, `src/net_server.c` | startup order, signal handling, `SIGHUP` reload, shutdown | done |
 | [src/batch.rs](src/batch.rs) | 264 | `utils/lib/db_open.inc.php` + the lines the three scripts repeat | one generator's life: arguments, server root, `conf/bbsd.conf`, database, the PHP's own stdout text and exit bytes | done |
 | [src/section_list.rs](src/section_list.rs) | 149 | `utils/lib/section_list.inc.php` | the class/board hierarchy the generators walk, with the caller's per-board values | done |
 | [src/gen_top.rs](src/gen_top.rs) | 158 | `utils/bin/gen_top.php` | `var/bbs_top.txt` and `var/bbs_top_menu.conf`: the ten hottest posts of the week | done |
@@ -207,10 +207,10 @@ differently from C, read the deviations section first — the reason is written 
 | [src/gen_ex_list.rs](src/gen_ex_list.rs) | 286 | `utils/bin/gen_ex_list.php` | one `var/gen_ex/<SID>` digest tree per board the daemon flagged | done |
 | [src/bin/gen_top.rs](src/bin/gen_top.rs), [gen_section_menu.rs](src/bin/gen_section_menu.rs), [gen_ex_list.rs](src/bin/gen_ex_list.rs) | 30 | the `php utils/bin/*.php` cron lines | three binaries that call the three generators and return the script's exit byte | done |
 
-26 889 lines of server code in `src/`, plus 18 626 lines of tests in `tests/test_<module>.rs` — one file per
-module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 45 515 in total. Each test
+27 038 lines of server code in `src/`, plus 18 717 lines of tests in `tests/test_<module>.rs` — one file per
+module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 45 755 in total. Each test
 file is pulled back into the module it tests by `#[cfg(test)] #[path = "../tests/test_<module>.rs"] mod tests;`,
-so it still sees that module's private items. There are 686 tests: 680 in the library and 6 in the binary. 672
+so it still sees that module's private items. There are 688 tests: 682 in the library and 6 in the binary. 674
 of them need nothing but the checked-out tree; the other 14 are ignored because they read the real database and
 files.
 
@@ -261,11 +261,15 @@ that does not run is described as if it did.
     read-only live test of §7.2.
 12. **The server body**: `conf/bbsd.conf` → shared state → the loader task → both listeners, with C's command
     line, `--foreground`/`--display-log`, the `fork()` before the runtime exists, the two log files and
-    `log_restart()`, `SIGHUP` reload, `SIGTERM` drain with a 15-second grace and a 1-second escalation. The
-    [`net`](src/net.rs) tests pin the two accept gates and the drain's walk over the listed sessions; the
+    `log_restart()`, `SIGHUP` reload, and the `SIGTERM` drain with its two clocks — 15 s of grace, then 5 s more
+    before the parent stops waiting (`net_server.c:73-74`). The
+    [`net`](src/net.rs) tests pin the two accept gates, the drain's walk over the listed sessions and the three
+    numbers its notify stage reports; the
     two clocks and the reload are checked by hand
     against a running daemon (§6.2). The periodic task is the very loader that finished the startup pass, which
-    is what the fork gave the C child: `last_article_op_log_mid` is the cursor a pass needs to reach
+    is what the fork gave the C child, and [`loader::supervise`](src/loader.rs) relaunches it the way the parent's
+    reap loop does — from the startup cursor, not from the head of the log. `last_article_op_log_mid` is the cursor
+    a pass needs to reach
     `bbs_article_op` at all, so a loop started from a fresh one keeps appending new articles while every change
     to an old one goes unseen.
 13. **Connection limits**: total `bbs_max_client` and per-IP `bbs_max_client_per_ip`, counted the way the C
@@ -482,13 +486,13 @@ that does not run is described as if it did.
     [`log::format_line`](src/log.rs) and the test that pins it.
 34. **Two limits that follow their configuration** — the accept gate compares the live session count with the
     `bbs_max_client` the reload just published ([`net::Gateway::reserve_total`](src/net.rs)), which is what
-    `SYS_child_process_count - 1 < BBS_max_client` (`net_server.c:1016`) does on every accept; a connection refused
+    `SYS_child_process_count < BBS_max_client` (`net_server.c:1093`) does on every accept; a connection refused
     for its address hands the total slot back rather than leaking one per rejection. And a reply's title buffer is
     the size C's array is ([`post::TITLE_REPLY_BUF_LEN`](src/post.rs)): `BBS_article_title_max_len + sizeof("Re: ")`
-    counts the terminator twice over (`article_post.c:761`), so 165 bytes, not the 161 of a new post (`:44`).
+    counts the terminator twice over (`article_post.c:763`), so 165 bytes, not the 161 of a new post (`:44`).
 35. **The client's window size, as state** — no screen is laid out for a fixed 80x24 any more. A telnet
     client's `NAWS` answer is read out of the byte stream (the `IAC`/`SB` envelope never reaches the GBK
-    converter, and the session offers `DO NAWS` before the first screen, `net_server.c:490-497`), an SSH
+    converter, and the session offers `DO NAWS` before the first screen, `net_server.c:491-498`), an SSH
     client's `pty_request` and every later `window-change` arrive through russh, and both land in one
     [`ScreenSize`](src/term/mod.rs)
     shared between the session and its transport — the port's stand-in for C's two process globals. `set`
@@ -573,7 +577,7 @@ wired and unit-tested". The first account that really posts should do it against
 ```bash
 cd lbbs-rust
 cargo build            # compile the library and the binary
-cargo test             # 672 tests that need no database (14 more are opt-in, see 7.2)
+cargo test             # 674 tests that need no database (14 more are opt-in, see 7.2)
 cargo fmt              # the tree is rustfmt-clean; run it before you commit
 ```
 
@@ -916,19 +920,22 @@ The cells that are still ⬜ are the screens behind those keys — see §6.3.
 | process-global `BBS_*` | `Session` / `AppState` fields | state must be explicit once many sessions share a process |
 | POSIX shared memory + semaphores + `mprotect` | `Arc<RwLock<...>>` | same reason |
 | the screen grid as process globals, `screen_rows`/`screen_cols` (`io.c:65-66`), with `io_screen_set_size` only recording a request and `io_screen_take_resize` applying it (`io.c:91-152`) | one `Arc<ScreenSize>` per session, handed to its transport as well ([`term::ScreenSize`](src/term/mod.rs)) | C's two steps have to stay — a resize arrives from another thread while a reader still holds positions computed for the old grid — and keeping the grid per session rather than per process is what lets two clients at different sizes share one daemon |
-| `mysql_real_escape_string` + `sprintf` SQL | sqlx **bound parameters** | removes the SQL-injection class of bugs at the root |
+| `db_escape_string` (`database.c:38-48`) + `sprintf` SQL | sqlx **bound parameters** | removes the SQL-injection class of bugs at the root |
 | transactions left open until `mysql_close` | explicit `commit` / `rollback` on every path | a pooled connection handed back with an open transaction corrupts the next user |
+| `db_open()` gives every handle the waits of `db_set_timeouts()` — `connect_timeout` 3 s and both the read and the write timeout 10 s (`database.h:23-24`, `database.c:50-67`, applied at `database.c:88-94`) | the 10 s figure becomes the pool's `acquire_timeout` ([`db.rs`](src/db.rs)) | sqlx exposes no socket-level read, write or connect timeout for a MySQL connection, so the port bounds the one wait it can name. A task parked in a socket read is what the `SIGKILL` wave of the drain counts (`net_server.c:915-925`), and aborting it is the only way the port has to pre-empt that read. |
 | `setenv("TZ", ...)` + `tzset()` | stored in `Session::user_tz` | mutating the process environment would leak into other sessions |
-| `kill(0, SIGUSR1)` at the end of a reload (`net_server.c:932`) so the children re-read what the parent just loaded | [`reload_configuration`](src/main.rs) publishes new `Arc` snapshots and every session draws from them | there is nobody to signal. The refresh of the resident tables is a **timer** either way — the loader loops on `BBS_section_list_load_interval` (`bbs.c:38`, `section_list_loader.c:843-845`, copied by [`Loader::run`](src/loader.rs)) — and `SIGUSR1` in C only reopens the log files (`bbs_main.c:41-47`), which the parent ignores (`main.c:457-462`) |
-| On exit, C walks `hash_dict_pid_sockaddr` and kills one child at a time (`kill((pid_t)p_child->key, SIGKILL)`, `net_server.c:838-848`), then reports `Kill %d of the %d child process listed for this pid, %d process counted is not listed` (`:850-852`) | [`Gateway::kill_listed`](src/net.rs) aborts each session [`Gateway::track`](src/net.rs) listed, and [`Gateway::drain`](src/net.rs) prints the same three numbers in the same order | There is no per-session pid to signal, and an abort still runs the task's `Drop`, so the two accept counts unwind the way a reaped child's did. The sessions C had to kill are the ones here that never noticed the exit flag: a task parked on the database or on a client that stopped reading. A task that finished before the drain looks is dropped from the list instead of counted, which is C's `kill()` answering `ESRCH` and skipping `killed++` (`:841-847`). |
+| `kill(0, SIGUSR1)` at the end of a reload (`net_server.c:1009`) so the children re-read what the parent just loaded | [`reload_configuration`](src/main.rs) publishes new `Arc` snapshots and every session draws from them | there is nobody to signal. The refresh of the resident tables is a **timer** either way — the loader loops on `BBS_section_list_load_interval` (`bbs.c:38`, `section_list_loader.c:843-845`, copied by [`Loader::run`](src/loader.rs)) — and `SIGUSR1` in C only reopens the log files (`bbs_main.c:41-47`), which the parent ignores (`main.c:466-471`) |
+| On exit, C walks `hash_dict_pid_sockaddr` and kills one child at a time (`kill((pid_t)p_child->key, SIGKILL)`, `net_server.c:915-925`), then reports `Kill %d of the %d child process listed for this pid, %d process counted is not listed` (`:927-929`) | [`Gateway::kill_listed`](src/net.rs) aborts each session [`Gateway::track`](src/net.rs) listed, and [`Gateway::drain`](src/net.rs) prints the same three numbers in the same order | There is no per-session pid to signal, and an abort still runs the task's `Drop`, so the two accept counts unwind the way a reaped child's did. The sessions C had to kill are the ones here that never noticed the exit flag: a task parked on the database or on a client that stopped reading. A task that finished before the drain looks is dropped from the list instead of counted, which is C's `kill()` answering `ESRCH` and skipping `killed++` (`:918-924`). |
+| The same walk one stage earlier: `SIGTERM` to each listed pid (`net_server.c:881-891`), reported as `Notify %d of the %d child process listed for this pid, %d process counted is not listed` (`:893-895`), with 15 s (`WAIT_CHILD_PROCESS_EXIT_TIMEOUT`, `:73`) before the `SIGKILL` wave and 5 s (`WAIT_CHILD_PROCESS_KILL_TIMEOUT`, `:74`) before the parent stops waiting (`:934-938`) | [`Gateway::drain`](src/net.rs) opens with the same report, built by [`Gateway::listed_running`](src/net.rs), and keeps the same two clocks | C's first number counts the `kill()` calls that succeeded, so a child that had already left the process table is in the middle number and not in the first. The port asks everyone at once through one shared flag, so its first number counts the listed tasks that are *still running* — the same set the wave is meant to reach, and the reason the port has no `ESRCH` case here. |
+| A loader process that dies is reaped by the parent's own loop (`net_server.c:766-803`) and relaunched, unless it died within `LOADER_PROCESS_RESTART_INTERVAL` of the last launch (`:75`) — then the daemon calls it fatal and exits (`:787-792`). It gets its own counter, `SYS_loader_process_count` (`common.c:98`), which the accept gate at `net_server.c:1093` never reads (`section_list_loader.c:701`, `:711`) | [`loader::supervise`](src/loader.rs) restarts the task through the same rule, and the drain ends with the bounded wait of `main.c:485-541` — 10 s for an orderly exit and 5 s more before the abort (`main.c:75-76`) | The restarted task is a new `Loader` carrying the cursor the daemon started with, which is what the fork inherited in C: the point of the relaunch is to re-read the tables, not to resume mid-pass. The first death of a daemon's life always restarts, because the reference clock is zeroed (`net_server.c:594`) rather than unset. |
 
 | `editor.c` re-splits only the data line an edit touched, then slides the display-pointer array | the same, per line ([`EditorData::recount_line`](src/editor.rs)) | the first port re-wrapped the **whole document** after every character, so a pasted article cost quadratically more work and pinned one CPU core while C stayed nearly idle |
 | `srand((unsigned) time(NULL))` then `rand() % 3` inside every game of 猜拳 (`chicken.c:798-799`) | [`chicken::opponent`](src/chicken.rs) mixes the same one-second seed | glibc's additive-feedback generator is a property of libc, not of this game, and a port that replayed it would be a second libm to keep in step. The seed still changes once per second and still has three answers, so two guesses inside one second are still the same hand — which is the part the player sees. |
 | The chicken record is read with `fscanf` of fourteen `%d` and one `%s` (`chicken.c:119-120`) | [`Chicken::parse`](src/chicken.rs) splits the line and reads each field with [`c_atoi`](src/config.rs) | the count C tested against `15` is the count reported here, and a field C leaves unread reads as `0` — the two agree on every line `save_chicken` and `create_a_egg` wrote |
 | An edit into a document that already fills the [`MAX_EDITOR_DATA_LINES`](src/paths.rs) rows loses whatever needs a row the array has not got: the touched line is cut short with a `'\n'` glued to its last kept row (`editor.c:580-598`) and, for an edit further up, the row at the very end of the array is trimmed to one cell short (`:657-669`) | same, at the cap | the first port refused the edit instead, so a full article accepted nothing more; a real edit there now silently truncates the tail exactly as C does. One case is not reproduced: deleting the last row of a full array leaves C counting one row more than the document has — a tail entry it no longer maintains, which paints blank where the port paints the row that is really there. The saved bytes agree either way. |
-| `SO_REUSEADDR` **and** `SO_REUSEPORT` on every listening socket (`net_server.c:669-680`) | `SO_REUSEADDR` only ([`net::bind`](src/net.rs)) | the second option exists so several processes can bind one port and have the kernel split the connections between them; with `fork()` gone there is exactly one listener, so setting it would only turn "another `bbsd` is still running" from a refused bind into two daemons quietly sharing the port. A restart fails loudly instead. |
-| A parent that counts its children in `SYS_child_process_count` and compares it to `BBS_max_client` on each accept (`net_server.c:1016`) | [`net::Gateway::reserve_total`](src/net.rs) compares the live task count to the limit the reload published | the first port sized a semaphore once at startup, which is the number the C process could never be: raise or lower `bbs_max_client` and the gate now moves on the next accept, as C's does. |
-| `arg_usage()` prints the literal `bbsd` (`main.c:82-84`) | the same literal ([`daemon::PROG_NAME`](src/daemon.rs)) | `argv[0]` is what the shell typed, so a start through a path or a symlink would print a usage line the C server never prints; the server root still comes from `argv[0]`, as `main.c:218` has it. |
+| `SO_REUSEADDR` **and** `SO_REUSEPORT` on every listening socket (`net_server.c:672-683`) | `SO_REUSEADDR` only ([`net::bind`](src/net.rs)) | the second option exists so several processes can bind one port and have the kernel split the connections between them; with `fork()` gone there is exactly one listener, so setting it would only turn "another `bbsd` is still running" from a refused bind into two daemons quietly sharing the port. A restart fails loudly instead. |
+| A parent that counts its children in `SYS_child_process_count` and compares it to `BBS_max_client` on each accept (`net_server.c:1093`) | [`net::Gateway::reserve_total`](src/net.rs) compares the live task count to the limit the reload published | the first port sized a semaphore once at startup, which is the number the C process could never be: raise or lower `bbs_max_client` and the gate now moves on the next accept, as C's does. |
+| `arg_usage()` prints the literal `bbsd` (`main.c:88-90`) | the same literal ([`daemon::PROG_NAME`](src/daemon.rs)) | `argv[0]` is what the shell typed, so a start through a path or a symlink would print a usage line the C server never prints; the server root still comes from `argv[0]`, as `main.c:227` has it. |
 | A pending partial sequence is answered `KEY_TIMEOUT` on every call, and each answer re-stashes it with a fresh deadline (`io.c:1531-1545`), so a client that has already hung up is never seen while it is there | [`Terminal::read_key`](src/term/mod.rs#L344) drops the kept bytes and answers `KEY_NULL` when the transport reports end of stream | C's sequence would never expire, because the re-stash refreshes it on every call |
 | `ssh_channel_poll` re-arms `sock_read_wait` before `epoll_wait` (`bbs_net.c:1151-1160`), because a libssh call such as `ssh_channel_write` may already have taken channel data out of the socket buffer | [`Outbound::read`](src/bbsnet.rs) awaits the channel's own message queue | russh's session task delivers inbound data to that queue itself, so there is no readiness flag to re-arm and no window in which data sits unread |
 | `ESC [ H` and `ESC [ F` are in neither of C's two-byte tables (`io.c:1106-1222`), so they reach the editor as text and paint a star | [`key::decode`](src/term/key.rs) reads them as Home and End | xterm-style clients send exactly these bytes for those two keys |

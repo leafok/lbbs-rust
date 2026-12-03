@@ -14,8 +14,10 @@
 //!   second for the whole life of the daemon. [`Loader::tick`] is that body, driven by a task
 //!   here that stops when the daemon does — and by the *same* loader the startup pass used,
 //!   because the forked child inherited the op-log cursor it had just read, and a periodic pass
-//!   without that cursor appends new articles but never replays a change.
-//! * The `SYS_conf_reload` branch of `net_server.c:864-939` — `log_restart`, `load_conf`,
+//!   without that cursor appends new articles but never replays a change. A loader task that dies
+//!   with the daemon still serving is relaunched under [`crate::loader::supervise`], which is
+//!   the reap-and-relaunch branch of `net_server.c:766-803`.
+//! * The `SYS_conf_reload` branch of `net_server.c:941-1016` — `log_restart`, `load_conf`,
 //!   `bwf_load`, the EULA `stat`, both menu trees, `load_file`, `load_section_config_from_db`,
 //!   then `kill(0, SIGUSR1)` so the children picked up the same — is [`reload_configuration`],
 //!   run by `SIGHUP`. The last step has no equivalent: there are no children to tell, and the
@@ -27,11 +29,11 @@
 //!   is still a `fork()`: a runtime built before it would leave its worker threads nonexistent
 //!   in the process that goes on serving.
 //! * Every startup failure leaves with a non-zero status. C's `goto cleanup` path unloads the
-//!   shared-memory pools and returns `0` (`main.c:460-533`), which tells a supervisor that a
+//!   shared-memory pools and returns `0` (`main.c:483-586`), which tells a supervisor that a
 //!   daemon which never bound a socket exited happily; there is nothing to unload here, so the
 //!   failure is what the status reports. The codes still match the original where it had a
 //!   distinct one: `1` for a bad argument, `255` for `-1`, `254` for `-2`.
-//! * The four `var/*.shm` files `main.c:294-317` truncates are the SysV segment backing files
+//! * The four `var/*.shm` files `main.c:303-326` truncates are the SysV segment backing files
 //!   and are not created at all. `trie_dict_init`, `article_block_init`, `section_list_init` and
 //!   `lml_init` need no startup step either, since the pools are ordinary memory.
 
@@ -43,7 +45,7 @@ use lbbs::bwf::Badwords;
 use lbbs::config::{self, Config};
 use lbbs::daemon::{self, Args};
 use lbbs::db::Db;
-use lbbs::loader::Loader;
+use lbbs::loader::{self, Loader};
 use lbbs::log::{self, LogSink};
 use lbbs::menu::MenuSet;
 use lbbs::net::{self, Front, Gateway};
@@ -59,9 +61,9 @@ use lbbs::systemd;
 const EXIT_OK: u8 = 0;
 /// `arg_error()`'s `exit(1)`.
 const EXIT_USAGE: u8 = 1;
-/// The `-1` returns of `main.c:223`, `:228`, `:243` and `net_server()`'s own failures.
+/// The `-1` returns of `main.c:232`, `:228`, `:243` and `net_server()`'s own failures.
 const EXIT_STARTUP: u8 = 255;
-/// `load_conf()` or `bwf_load()` failing, which `main.c:260`/`:266` answered with `-2`.
+/// `load_conf()` or `bwf_load()` failing, which `main.c:269`/`:266` answered with `-2`.
 const EXIT_CONFIG: u8 = 254;
 
 fn main() -> ExitCode {
@@ -71,7 +73,7 @@ fn main() -> ExitCode {
         .cloned()
         .unwrap_or_else(|| daemon::PROG_NAME.to_string());
 
-    // main.c:188-208, handlers applied in argument order, so the first printing option wins.
+    // main.c:197-217, handlers applied in argument order, so the first printing option wins.
     let flags = match daemon::parse(&argv) {
         Args::Help => {
             daemon::print_stderr(&daemon::usage(daemon::PROG_NAME));
@@ -97,7 +99,7 @@ fn main() -> ExitCode {
         Args::Run(flags) => flags,
     };
 
-    // main.c:211-214. C ignored the code of init_daemon() and carried on as a foreground
+    // main.c:220-223. C ignored the code of init_daemon() and carried on as a foreground
     // process; detaching is the point of the option, so the port stops instead.
     if !flags.foreground {
         if let Err(err) = daemon::init_daemon() {
@@ -106,7 +108,7 @@ fn main() -> ExitCode {
         }
     }
 
-    // main.c:217-229: chdir(dirname(argv[0])) and then chdir("..").
+    // main.c:226-238: chdir(dirname(argv[0])) and then chdir("..").
     let root = match daemon::enter_server_root(&argv0) {
         Ok(root) => root,
         Err(err) => {
@@ -115,7 +117,7 @@ fn main() -> ExitCode {
         }
     };
 
-    // main.c:231-238: the locale is part of the article cache header's format, so a server
+    // main.c:240-247: the locale is part of the article cache header's format, so a server
     // without it writes different bytes than the C one. APP_INFO is printed where the C one was.
     if let Err(err) = daemon::apply_locale() {
         daemon::print_stderr(&format!("{err}\n"));
@@ -123,7 +125,7 @@ fn main() -> ExitCode {
     }
     daemon::print_stderr(&format!("{}\n", daemon::app_info()));
 
-    // main.c:241-253.
+    // main.c:250-262.
     let sink = match log::begin(&root) {
         Ok(sink) => sink,
         Err(err) => {
@@ -145,7 +147,7 @@ fn main() -> ExitCode {
     }
     tracing::info!("Starting {}", daemon::app_info());
 
-    // main.c:258-267, both of which answer -2.
+    // main.c:267-276, both of which answer -2.
     let config = match config::load(CONF_BBSD) {
         Ok(config) => config,
         Err(err) => {
@@ -162,7 +164,7 @@ fn main() -> ExitCode {
         }
     };
 
-    // main.c:270-291: the EULA timestamp and the two directories the article cache uses.
+    // main.c:279-300: the EULA timestamp and the two directories the article cache uses.
     let eula_tm = match file_mtime(&root.join(DATA_EULA)) {
         Some(tm) => tm,
         None => {
@@ -174,7 +176,7 @@ fn main() -> ExitCode {
         tracing::error!("mkdir({VAR_ARTICLE_CACHE_DIR}) error: {err}");
         return code(EXIT_STARTUP);
     }
-    // main.c:286-295: one directory per cache width under the base one.
+    // main.c:295-304: one directory per cache width under the base one.
     for cols in lbbs::cache::ARTICLE_CACHE_WIDTHS {
         let dir = format!("{VAR_ARTICLE_CACHE_DIR}/{cols}");
         if let Err(err) = create_dir(&root.join(&dir)) {
@@ -193,7 +195,7 @@ fn main() -> ExitCode {
         return code(EXIT_STARTUP);
     }
 
-    // main.c:350-360 and :363-369 need no database, so they run before the runtime is built;
+    // main.c:359-369 and :363-369 need no database, so they run before the runtime is built;
     // the menus are read from disk by read_menu_file below.
 
     // The tokio runtime, built after the daemonize so no worker thread is ever forked.
@@ -259,19 +261,19 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
     state.publish_badwords(badwords);
     state.set_eula_tm(eula_tm);
 
-    // main.c:350-360, then the reload path's copy of the same two loads.
+    // main.c:359-369, then the reload path's copy of the same two loads.
     let menus = read_menu_file(&root, CONF_MENU, "bbs_menu")?;
     state.publish_menus(menus);
     let top10 = read_menu_file(&root, CONF_TOP10_MENU, "top10_menu")?;
     state.publish_top10(top10);
 
-    // main.c:363-369: every missing text file is a log line and nothing more.
+    // main.c:372-378: every missing text file is a log line and nothing more.
     state.load_data_files(&root);
 
-    // main.c:385-422: the two user tables, the boards, the op watermark, all articles and the
+    // main.c:394-431: the two user tables, the boards, the op watermark, all articles and the
     // per-user counters, before the first client can be accepted. The `Arc` comes first because
     // the loader that does this pass is the one that carries on doing them: C's
-    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:409` had read
+    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:418` had read
     // — and a loader that starts a second one from scratch never replays an article change.
     let state = std::sync::Arc::new(state);
     let mut loader = Loader::new(std::sync::Arc::clone(&state), &root);
@@ -279,13 +281,13 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
         message: format!("initial load error: {err}"),
     })?;
 
-    // main.c:418-448: SIGHUP reloads, SIGTERM exits, SIGUSR1 reopens the logs, SIGPIPE is
+    // main.c:427-457: SIGHUP reloads, SIGTERM exits, SIGUSR1 reopens the logs, SIGPIPE is
     // ignored. The port's `SIGPIPE` equivalent is that a failed write is an `io::Error` the
     // session loops already turn into an end of session.
     spawn_signal_handlers(std::sync::Arc::clone(&state), sink.clone());
 
-    // net_server.c:620-695: bind both sockets, or the daemon does not start. The two addresses
-    // are kept because the startup `READY=1` of `net_server.c:730-736` reports them.
+    // net_server.c:623-698: bind both sockets, or the daemon does not start. The two addresses
+    // are kept because the startup `READY=1` of `net_server.c:733-739` reports them.
     let ports = state.config();
     let telnet_addr = listener_addr(&ports, ports.telnet_port);
     let ssh_addr = listener_addr(&ports, ports.ssh_port);
@@ -300,9 +302,10 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
     let gateway = Gateway::new(std::sync::Arc::clone(&state), root.clone());
 
     // section_list_loader_launch(), as a task that stops when the daemon does — the same loader,
-    // so the pass order starts from the cursor the startup pass left behind. Its own `select!`
-    // waits on the shutdown the accept loop below breaks on, so nothing has to abort it.
-    tokio::spawn(loader.run());
+    // so the pass order starts from the cursor the startup pass left behind. Supervised: a loader
+    // that dies while the daemon serves is relaunched, and the daemon stops with it if the
+    // relaunch dies too quickly ([`crate::loader::supervise`]).
+    let loader_task = tokio::spawn(loader::supervise(loader, root.clone()));
 
     // The two accept loops, which in C were the same epoll over two sockets.
     let telnet_task = tokio::spawn(net::listen(
@@ -316,13 +319,13 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
         Front::Ssh(ssh_config),
     ));
 
-    // net_server.c:730-736, the line `Type=notify` makes `systemctl start` wait for. Both
+    // net_server.c:733-739, the line `Type=notify` makes `systemctl start` wait for. Both
     // listeners are bound and both accept loops are running, so nothing after it is startup.
     systemd::ready(&format!(
         "Listening at {telnet_addr} (Telnet) and {ssh_addr} (SSH2)"
     ));
 
-    // The parent loop of net_server.c:738-: every 100 ms either a reload pass or the exit flag.
+    // The parent loop of net_server.c:741-: every 100 ms either a reload pass or the exit flag.
     loop {
         tokio::select! {
             _ = state.shutdown() => break,
@@ -332,15 +335,19 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
         }
     }
 
-    // net_server.c:738-746: the flag alone earns the `STOPPING=1`, and it goes out before the
+    // net_server.c:741-749: the flag alone earns the `STOPPING=1`, and it goes out before the
     // children are told anything — here, before the sessions are drained.
     systemd::notify("STOPPING=1");
 
     tracing::info!("Main process exiting");
-    // net_server.c:806-861: notify, wait 15 s, then stop waiting 1 s later.
+    // net_server.c:865-938: notify, wait 15 s, then stop waiting 5 s later.
     gateway.drain().await;
     telnet_task.abort();
     ssh_task.abort();
+    // main.c:485-541 in the other order: C cleans the loader up on every exit path, including a
+    // startup failure, and the port's only exit path is this one. The supervisor keeps the
+    // loader's own two clocks, so this await is bounded whether or not the pass finished.
+    let _ = loader_task.await;
 
     tracing::info!("Main process exit normally");
     Ok(())
@@ -392,7 +399,7 @@ async fn reload_configuration(state: &std::sync::Arc<AppState>, root: &Path, sin
         tracing::error!("load_section_config_from_db(1) error: {err}");
     }
 
-    // net_server.c:938: reloaded, however many of the loads above answered with an error line.
+    // net_server.c:1015: reloaded, however many of the loads above answered with an error line.
     systemd::notify("READY=1");
 }
 
@@ -406,7 +413,7 @@ fn read_menu_file(root: &Path, path: &str, name: &str) -> Result<MenuSet, Startu
     })
 }
 
-/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:660`):
+/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:663`):
 /// an empty `bbs_ip`/`bbs_address` means every v4 address, not the local host.
 fn listener_addr(config: &Config, port: u16) -> String {
     if config.bbs_address.is_empty() {
@@ -416,7 +423,7 @@ fn listener_addr(config: &Config, port: u16) -> String {
     }
 }
 
-/// `stat(path).st_mtim.tv_sec`, which `main.c:270` and the reload branch both read.
+/// `stat(path).st_mtim.tv_sec`, which `main.c:279` and the reload branch both read.
 fn file_mtime(path: &Path) -> Option<i64> {
     let tm = std::fs::metadata(path)
         .ok()?
@@ -445,7 +452,7 @@ fn create_dir(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The `sigaction` table of `main.c:418-448`, as tasks.
+/// The `sigaction` table of `main.c:427-457`, as tasks.
 fn spawn_signal_handlers(state: std::sync::Arc<AppState>, sink: LogSink) {
     #[cfg(unix)]
     tokio::spawn(async move {

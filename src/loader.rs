@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! The background loader, ported from `src/section_list_loader.c`.
 //!
-//! The C original keeps the pools current in a dedicated child process: `main.c:385-422`
+//! The C original keeps the pools current in a dedicated child process: `main.c:394-431`
 //! fills them once at startup, then `section_list_loader_launch` (`section_list_loader.c:688`) forks a loop that
 //! re-reads the board config, appends new articles, replays `bbs_article_op`, and reloads the
 //! two user tables on their own timers, while every client process reaches a board through
@@ -57,6 +57,16 @@ pub const SECTION_LIST_INTERVAL: Duration = Duration::from_secs(1);
 pub const USER_LIST_INTERVAL: Duration = Duration::from_secs(60);
 /// `BBS_user_online_list_load_interval` (`bbs.c:42`).
 pub const USER_ONLINE_INTERVAL: Duration = Duration::from_secs(5);
+
+/// `LOADER_PROCESS_RESTART_INTERVAL` (`net_server.c:75`): how long a relaunched loader has to
+/// stay up before its next death counts as a new fault instead of the same one.
+pub const LOADER_RESTART_INTERVAL: Duration = Duration::from_secs(10);
+/// `WAIT_LOADER_PROCESS_EXIT_TIMEOUT` (`main.c:75`): how long the daemon gives the loader after
+/// it has asked it to stop.
+pub const LOADER_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
+/// `WAIT_LOADER_PROCESS_KILL_TIMEOUT` (`main.c:76`): how long it then waits for a loader it
+/// stopped by force, before exiting without it.
+pub const LOADER_KILL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Why a pass stopped before the end of its rows. Each variant is a `break` out of the C
 /// `while`, so none of them means the loader is broken — they say how soon a retry can help.
@@ -241,7 +251,7 @@ pub fn load_section_config_into(
 /// The `update_gen_ex` half of `load_section_config_from_db` (`:163-180`): the digest menu of
 /// every enabled board whose `section_config.ex_menu_tm` moved past the one the pool holds.
 ///
-/// C runs it only from `main.c:403` and the reload `net_server.c:926`, never from the article
+/// C runs it only from `main.c:412` and the reload `net_server.c:1003`, never from the article
 /// loop's `section_list_loader.c:756`, which in the port is [`Loader::load_section_config`] — the
 /// only caller, for all three of those passes go through it.
 ///
@@ -611,7 +621,7 @@ impl Loader {
         }
     }
 
-    /// `main.c:385-422`: both user tables, the board config, the op watermark, every article,
+    /// `main.c:394-431`: both user tables, the board config, the op watermark, every article,
     /// then the per-user counters.
     pub async fn initial_load(&mut self) -> Result<(), LoaderError> {
         self.reload_roster().await?;
@@ -685,10 +695,15 @@ impl Loader {
         }
     }
 
-    /// `section_list_loader_launch` (`section_list_loader.c:688`) minus the `fork()`, which is also why the daemon
-    /// gives this task the loader that ran [`Loader::initial_load`]: the C child inherited the
-    /// parent's `last_article_op_log_mid` along with the rest of its memory, and the cursor is
-    /// what lets a pass reach the op log at all.
+    /// `section_list_loader_launch` (`section_list_loader.c:688`) minus the `fork()`, which is
+    /// also why the daemon gives this task the loader that ran [`Loader::initial_load`]: the C
+    /// child inherited the parent's `last_article_op_log_mid` along with the rest of its memory,
+    /// and the cursor is what lets a pass reach the op log at all.
+    ///
+    /// Launching is guarded by `SYS_loader_process_count > 0` (`section_list_loader.c:701`) and
+    /// sets that count instead of the children's (`:711`), so the loader is never one of the
+    /// sessions the accept gate counts. [`supervise`] relaunches through this same rule, which is
+    /// why a restart carries the startup cursor rather than the head of the log.
     ///
     /// The C child wakes once a second until the interval has passed since the top of its loop;
     /// the task sleeps for whatever is left of [`SECTION_LIST_INTERVAL`], which gives the same
@@ -747,7 +762,7 @@ impl Loader {
     }
 
     /// `load_section_config_from_db(1)` (`section_list_loader.c:43`): the config rows and the digest menus together, as
-    /// `main.c:403` and `net_server.c:926` ask for it. The loader child's own refresh (`:751`)
+    /// `main.c:412` and `net_server.c:1003` ask for it. The loader child's own refresh (`:751`)
     /// passes `0`, and the port has no second process to keep the halves apart, so one pass does
     /// what C's two did. The master names are read before the board lock; the C original runs the
     /// same query per board while holding that board's lock and breaks out with the boards it had
@@ -900,6 +915,92 @@ impl Loader {
                     tracing::debug!("article op replay stopped at mid {mid}: {stop}");
                     return Ok(total);
                 }
+            }
+        }
+    }
+}
+
+/// What the daemon does with a loader that stopped on its own
+/// (`net_server.c:766-803`, the branch that reaps the loader pid).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoaderStop {
+    /// The daemon is exiting, so the loader was asked to stop and nothing is missing.
+    Asked,
+    /// Relaunch it: the board list would go stale otherwise.
+    Restart,
+    /// It died again inside [`LOADER_RESTART_INTERVAL`], so the fault is in the loader and the
+    /// daemon goes down rather than relaunching it forever.
+    Fatal,
+}
+
+/// The rule beside C's `section_list_loader process (%d) exited, status=%d` lines. `since_restart`
+/// is how long the loader that just died had been running since it was last relaunched; `None` is
+/// the state `net_server.c:594` seeds `tm_loader_restart` with, which makes every comparison
+/// against [`LOADER_RESTART_INTERVAL`] pass — the first death of the daemon's life is always old
+/// enough to repair, because the process had its whole uptime to prove itself.
+pub fn loader_stop_action(exiting: bool, since_restart: Option<Duration>) -> LoaderStop {
+    if exiting {
+        LoaderStop::Asked
+    } else if since_restart.is_some_and(|up| up < LOADER_RESTART_INTERVAL) {
+        LoaderStop::Fatal
+    } else {
+        LoaderStop::Restart
+    }
+}
+
+/// [`Loader::run`] under the reap-and-relaunch rule of `net_server.c:766-803` and the exit wait of
+/// `main.c:485-541`, as one supervising task.
+///
+/// A loader task that ends on its own has seen the daemon's exit flag, which is C's
+/// `SYS_server_exit` guard and means nothing needs doing. One that panics is the process death C
+/// reaps: the daemon relaunches it, and the new loader carries the watermark the startup pass
+/// read — `fork()` gave C's replacement the parent's cursor, and starting from the current head
+/// instead would leave every article change between the two unreplayed.
+pub async fn supervise(loader: Loader, root: PathBuf) {
+    let state = std::sync::Arc::clone(&loader.state);
+    let startup_watermark = loader.watermark;
+    let mut last_restart: Option<Instant> = None;
+    let mut running = tokio::spawn(loader.run());
+
+    loop {
+        let ended = tokio::select! {
+            ended = &mut running => Some(ended),
+            _ = state.shutdown() => None,
+        };
+
+        let Some(ended) = ended else {
+            // `main.c:485-541`: the exit flag is the SIGTERM, and a loader stuck in a database
+            // call is the process that has to be killed. An aborted task runs the `Drop` of its
+            // future, so the board write lock it held is handed back the way a dead child's
+            // `flock` was released by the kernel.
+            if tokio::time::timeout(LOADER_EXIT_TIMEOUT, &mut running)
+                .await
+                .is_err()
+            {
+                tracing::error!("Force kill section_list_loader task");
+                running.abort();
+                let _ = tokio::time::timeout(LOADER_KILL_TIMEOUT, &mut running).await;
+            }
+            return;
+        };
+
+        if ended.is_ok() {
+            return;
+        }
+
+        match loader_stop_action(state.is_exiting(), last_restart.map(|at| at.elapsed())) {
+            LoaderStop::Asked => return,
+            LoaderStop::Fatal => {
+                tracing::error!("section_list_loader task exited too quickly. Exiting...");
+                state.exit();
+                return;
+            }
+            LoaderStop::Restart => {
+                tracing::error!("section_list_loader task exited unexpectedly. Try restarting...");
+                last_restart = Some(Instant::now());
+                let mut next = Loader::new(std::sync::Arc::clone(&state), &root);
+                next.watermark = startup_watermark;
+                running = tokio::spawn(next.run());
             }
         }
     }

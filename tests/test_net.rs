@@ -17,9 +17,9 @@ fn accepted(admission: Admission) -> Admitted {
     }
 }
 
-/// `SYS_child_process_count - 1 < BBS_max_client`, read against the limit the config holds
-/// now: raising `bbs_max_client` opens a slot immediately, which a gate sized at startup
-/// would not.
+/// `SYS_child_process_count < BBS_max_client` (`net_server.c:1093`), read against the limit the
+/// config holds now: raising `bbs_max_client` opens a slot immediately, which a gate sized at
+/// startup would not.
 #[tokio::test]
 async fn the_total_gate_follows_the_reloaded_limit() {
     let session = crate::session::offline_session();
@@ -91,7 +91,7 @@ async fn a_per_ip_rejection_gives_the_total_slot_back() {
 }
 
 /// A session is listed under the number its `SID` is spelled from, the way C's child is entered
-/// in `hash_dict_pid_sockaddr` (`net_server.c:1027-1037`), and leaves the list on its own when it
+/// in `hash_dict_pid_sockaddr` (`net_server.c:1104-1114`), and leaves the list on its own when it
 /// ends — which is what makes the drain's list the same set of sessions the count covers.
 #[tokio::test]
 async fn a_session_is_listed_while_it_runs_and_gone_when_it_ends() {
@@ -121,7 +121,7 @@ async fn a_session_is_listed_while_it_runs_and_gone_when_it_ends() {
     assert_eq!(gateway.live(), 0);
 }
 
-/// `net_server.c:838-848` walks the list and kills one pid at a time, and `:850-852` reports the
+/// `net_server.c:915-925` walks the list and kills one pid at a time, and `:927-929` reports the
 /// walk as `Kill killed of the listed, unlisted counted is not listed`. The three numbers are
 /// only honest if a session that was counted but never listed, and one that finished without
 /// being reaped, are each counted in their own term.
@@ -151,7 +151,7 @@ async fn the_drain_kills_each_listed_session_and_counts_the_rest() {
 
     // And the mirror image of that gap: a session that ended before its entry was made, so the
     // list holds a task that is already over. C's `kill()` answers that with `ESRCH` and leaves
-    // it out of the killed count (`net_server.c:841-847`).
+    // it out of the killed count (`net_server.c:918-924`).
     let ghost = accepted(gateway.admit(addr("10.0.0.4")).await);
     let ghost_id = ghost.id;
     drop(ghost);
@@ -188,4 +188,63 @@ async fn the_drain_kills_each_listed_session_and_counts_the_rest() {
         (0, 0, 0),
         "with nothing listed there is nothing to kill and nothing to report"
     );
+}
+
+/// `net_server.c:881-895` asks for the exit one pid at a time and reports the walk as `Notify %d
+/// of the %d child process listed for this pid, %d process counted is not listed`. Unlike the
+/// `SIGKILL` wave, this one deletes nothing, so an entry whose session is already over stays in
+/// the middle number while the first counts only the ones still running.
+#[tokio::test]
+async fn the_notify_stage_counts_what_the_first_wave_leaves_behind() {
+    let session = crate::session::offline_session();
+    let state = session.state.clone();
+    state.publish_limits(5, 10);
+    let gateway = Gateway::new(state.clone(), std::path::PathBuf::from("/srv/lbbs"));
+
+    let mut running = Vec::new();
+    for ip in ["10.0.0.1", "10.0.0.2"] {
+        let admitted = accepted(gateway.admit(addr(ip)).await);
+        let id = admitted.id;
+        let task = tokio::spawn(async move {
+            let _admitted = admitted;
+            loop {
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        });
+        gateway.track(id, task.abort_handle());
+        running.push(task);
+    }
+
+    let ended = accepted(gateway.admit(addr("10.0.0.3")).await);
+    let ended_id = ended.id;
+    drop(ended);
+    let finished = tokio::spawn(async {});
+    let stale = finished.abort_handle();
+    finished.await.unwrap();
+    gateway.track(ended_id, stale);
+
+    // C's parent forked the child and never reached the `hash_dict_set` after it.
+    let stray = accepted(gateway.admit(addr("10.0.0.4")).await);
+
+    assert_eq!(
+        gateway.listed_running(),
+        (2, 3, 0),
+        "the running two were asked, the third is listed but over, and the stray still holds its slot"
+    );
+    assert_eq!(gateway.live(), 3, "the ended session gave its slot back");
+
+    // The second wave does prune, so once the aborted sessions have released their permits the
+    // list is empty and the stray is the whole of the last number.
+    let (killed, listed, missed) = gateway.kill_listed();
+    assert_eq!(
+        (killed, listed, missed),
+        (2, 2, 1),
+        "the stale entry is pruned before the survivors are counted"
+    );
+    for task in running {
+        assert!(task.await.expect_err("aborted").is_cancelled());
+    }
+    assert_eq!(gateway.listed_running(), (0, 0, 1));
+    drop(stray);
+    assert_eq!(gateway.listed_running(), (0, 0, 0));
 }

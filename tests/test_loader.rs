@@ -249,6 +249,38 @@ async fn a_loader_without_a_cursor_never_reaches_the_op_log() {
     );
 }
 
+/// `net_server.c:785-795`, in the order the parent read it: `SYS_server_exit` first, so a loader
+/// that stopped because the daemon asked is never the fault; then the ten seconds of
+/// `LOADER_PROCESS_RESTART_INTERVAL` (`:75`), measured with `<` so a loader that lasted exactly
+/// the interval is repairable; and only a reload of the same clock can make the next death fatal.
+#[test]
+fn only_a_loader_that_died_twice_quickly_takes_the_daemon_down() {
+    assert_eq!(
+        loader_stop_action(true, Some(Duration::ZERO)),
+        LoaderStop::Asked,
+        "an exit flag turns a quick death into the ask C would have logged"
+    );
+    assert_eq!(loader_stop_action(true, None), LoaderStop::Asked);
+
+    assert_eq!(
+        loader_stop_action(false, Some(LOADER_RESTART_INTERVAL)),
+        LoaderStop::Restart,
+        "the comparison at `:787` is strict"
+    );
+    assert_eq!(
+        loader_stop_action(
+            false,
+            Some(LOADER_RESTART_INTERVAL - Duration::from_millis(1))
+        ),
+        LoaderStop::Fatal
+    );
+    assert_eq!(
+        loader_stop_action(false, None),
+        LoaderStop::Restart,
+        "the first death has no restart clock behind it, as `:594` leaves `tm_loader_restart` zeroed"
+    );
+}
+
 #[test]
 fn flag_letters_apply_to_the_board_the_article_is_loaded_in() {
     let mut board = board();

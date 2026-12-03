@@ -3,17 +3,17 @@
 //! The C daemon keeps this in process globals — `BBS_username`, `BBS_nickname`,
 //! `BBS_user_exp`, `BBS_user_tz`, `BBS_priv`, `BBS_current_action`, `BBS_login_tm`,
 //! `BBS_last_access_tm`, `hostaddr_client`, `port_client`, `SSH_v2`, `BBS_update_eula` —
-//! which is safe only because `net_server.c:342` forks a process per connection. Here each
+//! which is safe only because `net_server.c:343` forks a process per connection. Here each
 //! connection task owns one [`Session`], so the same fields are struct members and nothing
 //! has to be reset between clients.
 //!
 //! # Deviations from C
 //!
 //! * `user_online.SID` is `Telnet_Process_<n>` with a per-connection number instead of
-//!   `getpid()` (`login.c:544`), because one process serves every session. The prefix stays
+//!   `getpid()` (`login.c:546`), because one process serves every session. The prefix stays
 //!   so the web application's online list keeps recognising the row.
 //! * `check_user` pushes the user's timezone into the process with `setenv("TZ", …)` plus
-//!   `tzset()` (`login.c:389-403`). That is a process-wide mutation, so the port records
+//!   `tzset()` (`login.c:391-405`). That is a process-wide mutation, so the port records
 //!   [`Session::user_tz`] and leaves the environment alone; timestamps keep coming out in
 //!   the server's zone.
 //! * `BBS_update_eula` was a global set in two places and read in one. It is a field here,
@@ -73,7 +73,7 @@ pub struct Session {
     pub state: Arc<AppState>,
     /// The `BBS_*` snapshot this session prints from, refreshed at [`Session::refresh_config`].
     pub config: Arc<crate::config::Config>,
-    /// The directory `data/`, `var/` and `conf/` hang off, as in `main.c:217-229`.
+    /// The directory `data/`, `var/` and `conf/` hang off, as in `main.c:226-238`.
     pub root: PathBuf,
     pub sid: String,
     pub hostaddr: String,
@@ -173,13 +173,13 @@ impl Session {
         self.username == "guest"
     }
 
-    /// The SSH-only staff rule (`login.c:340`): at or above [`P_MAN_S`], telnet is refused.
+    /// The SSH-only staff rule (`login.c:342`): at or above [`P_MAN_S`], telnet is refused.
     pub fn is_staff(&self) -> bool {
         self.privs.checklevel2(P_MAN_S)
     }
 
     /// The username, nickname, experience and timezone `check_user` copies out of the row
-    /// (`login.c:442-448`), each clamped to its column width.
+    /// (`login.c:444-450`), each clamped to its column width.
     pub fn set_identity(&mut self, username: &str, nickname: &str, exp: i32, user_tz: &str) {
         self.username = clamp_bytes(username, USERNAME_MAX_LEN);
         self.nickname = clamp_bytes(nickname, NICKNAME_MAX_LEN);
@@ -187,7 +187,7 @@ impl Session {
         self.user_tz = clamp_bytes(user_tz, USER_TZ_MAX_LEN);
     }
 
-    /// `user_online_add` (`login.c:524-553`): the visit row, then this session's online row
+    /// `user_online_add` (`login.c:526-555`): the visit row, then this session's online row
     /// replacing whatever an earlier connection of the same id left behind.
     pub async fn online_add(&mut self) -> Result<(), sqlx::Error> {
         self.state.db.visit_log(&self.hostaddr).await?;
@@ -198,17 +198,17 @@ impl Session {
             .await
     }
 
-    /// `user_online_del` (`login.c:555-569`).
+    /// `user_online_del` (`login.c:557-571`).
     pub async fn online_delete(&mut self) -> Result<(), sqlx::Error> {
         self.state.db.online_delete(&self.sid).await
     }
 
-    /// `user_online_exp` (`login.c:571-590`), the time-online allowance paid at logout.
+    /// `user_online_exp` (`login.c:573-592`), the time-online allowance paid at logout.
     pub async fn online_exp(&mut self) -> Result<(), sqlx::Error> {
         self.state.db.online_logout(self.privs.uid).await
     }
 
-    /// `user_online_update` (`login.c:592-638`). `None` is C's `NULL`: keep the current
+    /// `user_online_update` (`login.c:594-640`). `None` is C's `NULL`: keep the current
     /// action and only refresh the heartbeat. The return is C's `1` for "the row changed".
     pub async fn online_update(&mut self, action: Option<&str>) -> Result<bool, sqlx::Error> {
         let unchanged = match action {

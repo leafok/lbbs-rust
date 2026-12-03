@@ -34,9 +34,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// What `arg_usage()` prints as the program name (`main.c:83`): the literal string, not
+/// What `arg_usage()` prints as the program name (`main.c:89`): the literal string, not
 /// `argv[0]`, so a call through a path or a symlink still reads the way the C help does. The
-/// server root, by contrast, really is derived from `argv[0]` (`main.c:217`).
+/// server root, by contrast, really is derived from `argv[0]` (`main.c:226`).
 pub const PROG_NAME: &str = "bbsd";
 
 /// `arg_options` (`main.c:60-67`), in order and with the same descriptions.
@@ -83,7 +83,7 @@ impl Args {
     }
 }
 
-/// `main.c:188-208`: the two nested scans, with the handlers applied as they are matched.
+/// `main.c:197-217`: the two nested scans, with the handlers applied as they are matched.
 pub fn parse(argv: &[String]) -> Args {
     let mut flags = Flags::default();
 
@@ -202,7 +202,7 @@ fn flag_line(key: &str, value: &str) -> String {
     out
 }
 
-/// `main.c:217-229`: `chdir(dirname(argv[0]))` and then `chdir("..")`.
+/// `main.c:226-238`: `chdir(dirname(argv[0]))` and then `chdir("..")`.
 ///
 /// The daemon loads every path relative to the server root, which the C executable assumes is
 /// one level above the directory it was started from.
@@ -250,7 +250,7 @@ pub fn enter_server_root(argv0: &str) -> Result<PathBuf, RootError> {
     Ok(root.canonicalize().unwrap_or(root))
 }
 
-/// `main.c:232-237`: the locale C installs, and refuses to start without. It is the locale
+/// `main.c:241-246`: the locale C installs, and refuses to start without. It is the locale
 /// libc's `strftime` writes an article cache header in, which is the one place the port hands a
 /// formatted string rather than a byte it copied.
 #[cfg(unix)]

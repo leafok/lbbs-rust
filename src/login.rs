@@ -14,11 +14,11 @@
 //! * `SET autocommit=0` is issued per transaction by sqlx rather than on the connection, so
 //!   the statements after `COMMIT` (`mark_login`, the online rows) are individually
 //!   committed exactly as in the original.
-//! * `load_user_info` (`login.c:439-448`) tests every one of its five columns against `NULL`
+//! * `load_user_info` (`login.c:441-450`) tests every one of its five columns against `NULL`
 //!   since `d373719`, reading `life`, `exp` and `last_login_dt` as `0` and `user_timezone` and
 //!   `nickname` as empty — the same five defaults the port has always used.
 //! * The user's timezone is stored on the session instead of being pushed into the process
-//!   with `setenv("TZ", …)` (`login.c:389-403`), which a shared process cannot do. The
+//!   with `setenv("TZ", …)` (`login.c:391-405`), which a shared process cannot do. The
 //!   original also applied it only after the dead-account check, so no ordering is lost.
 //! * The EULA exchange returns its verdict to the caller. C logged it and discarded it
 //!   (`bbs_main.c:391`), ending the session either way.
@@ -50,7 +50,7 @@ pub const ALLOWED_FAILURES_WITHIN_INTERVAL: i64 = 10;
 pub const FAILURES_COUNT_INTERVAL_MINUTES: i64 = 10;
 /// `BBS_allowed_login_failures_per_account` (`login.c:36`).
 pub const ALLOWED_FAILURES_PER_ACCOUNT: i64 = 3;
-/// The `life` values that never expire (`login.c:459`). 365 is in the list, so a "one year"
+/// The `life` values that never expire (`login.c:461`). 365 is in the list, so a "one year"
 /// lifetime means immortal.
 pub const IMMORTAL_LIFE: [i16; 4] = [333, 365, 666, 999];
 
@@ -90,7 +90,7 @@ pub enum Auth {
     Error,
 }
 
-/// `load_user_info`'s return (`login.c:412`): `0`, `-1`, `-2`, `-3`.
+/// `load_user_info`'s return (`login.c:414`): `0`, `-1`, `-2`, `-3`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Account {
     Active,
@@ -102,7 +102,7 @@ pub enum Account {
     Dead,
 }
 
-/// `user_update_agreement`'s return (`login.c:640`): `-1`, `0`, `1`.
+/// `user_update_agreement`'s return (`login.c:642`): `-1`, `0`, `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Agreement {
     Cancelled,
@@ -134,7 +134,7 @@ pub fn password_ok(password: &str) -> bool {
         && bytes.iter().all(u8::is_ascii_alphanumeric)
 }
 
-/// `BBS_eula_tm` (`main.c:276`): the agreement counts as updated when `data/eula.txt` is
+/// `BBS_eula_tm` (`main.c:285`): the agreement counts as updated when `data/eula.txt` is
 /// newer than the account's last login.
 pub fn eula_mtime(root: &Path) -> i64 {
     std::fs::metadata(root.join(DATA_EULA))
@@ -273,7 +273,7 @@ pub async fn check_user(
     };
 
     db::record_login(&mut tx, account.uid, &session.hostaddr).await?;
-    // `login.c:284` commits before it tests `p_login`, so a refused account still counts
+    // `login.c:286` commits before it tests `p_login`, so a refused account still counts
     // as a visit on the front page — and still writes no failure row.
     tx.commit().await?;
 
@@ -318,7 +318,7 @@ pub async fn check_user(
     if loaded == Account::Active {
         db.mark_login(account.uid).await?;
         if session.online_add().await.is_err() {
-            // `login.c:380` turns any online-row failure into `ret = -1` after the
+            // `login.c:382` turns any online-row failure into `ret = -1` after the
             // credentials have already been accepted.
             return Ok(Auth::Error);
         }
@@ -329,7 +329,7 @@ pub async fn check_user(
     Ok(Auth::Success)
 }
 
-/// The rule shared by `login.c:340` and `:352`: a board master or an administrator has to
+/// The rule shared by `login.c:342` and `:352`: a board master or an administrator has to
 /// arrive over SSH. Returns `true` when the session was refused.
 async fn staff_must_use_ssh(term: &mut Terminal, session: &Session) -> bool {
     if session.is_ssh || !session.is_staff() {
@@ -339,7 +339,7 @@ async fn staff_must_use_ssh(term: &mut Terminal, session: &Session) -> bool {
     true
 }
 
-/// `login.c:458-460`: an account is dead once it has been away longer than its own `life`
+/// `login.c:460-462`: an account is dead once it has been away longer than its own `life`
 /// (in days), unless `life` is one of the immortal sentinels in [`IMMORTAL_LIFE`] and unless it
 /// has a last login at all — `last_login_dt == 0` is the account that never signed in, which has
 /// no deadline to miss.
@@ -349,7 +349,7 @@ pub fn is_dead(life: i16, last_login: i64, at: i64) -> bool {
         && at - last_login > 60 * 60 * 24 * life as i64
 }
 
-/// `load_user_info` (`login.c:412-482`).
+/// `load_user_info` (`login.c:414-484`).
 pub async fn load_user_info(db: &Db, session: &mut Session, uid: i32) -> Account {
     let Ok(Some(row)) = db.pub_info(uid).await else {
         return Account::Unreadable;
@@ -382,7 +382,7 @@ pub async fn load_user_info(db: &Db, session: &mut Session, uid: i32) -> Account
     Account::Active
 }
 
-/// `load_guest_info` (`login.c:484-522`). Its C return value is ignored by the caller, so a
+/// `load_guest_info` (`login.c:486-524`). Its C return value is ignored by the caller, so a
 /// database that cannot be reached still admits the guest — with the zeroed privileges the
 /// original would have run on.
 pub async fn load_guest_info(session: &mut Session) {
@@ -406,7 +406,7 @@ pub async fn load_guest_info(session: &mut Session) {
     session.last_access_tm = session.login_tm;
 }
 
-/// `user_update_agreement` (`login.c:640-715`).
+/// `user_update_agreement` (`login.c:642-717`).
 pub async fn update_agreement(term: &mut Terminal, session: &mut Session) -> Agreement {
     screen::clearscr(term);
     term.moveto(2, 0);

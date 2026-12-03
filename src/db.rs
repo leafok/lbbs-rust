@@ -3,13 +3,21 @@
 //!
 //! Deliberate differences from the C original:
 //!
-//! * Values that were spliced into the SQL after `mysql_real_escape_string` are bound as
-//!   parameters instead. The escape and MySQL's unescaping cancelled out, so the stored
-//!   bytes are identical. The exceptions are the `LIKE` patterns and the `sign_N` column
-//!   name, which cannot be bound and are built from validated input.
+//! * Values that were spliced into the SQL after an escape are bound as parameters instead.
+//!   Since `e7b2133` every one of them goes through `db_escape_string()` (`database.c:38-48`),
+//!   the wrapper that keeps `mysql_real_escape_string` out of the callers. The escape and
+//!   MySQL's unescaping cancelled out, so the stored bytes are identical. The exceptions are
+//!   the `LIKE` patterns and the `sign_N` column name, which cannot be bound and are built from
+//!   validated input.
 //! * The C server opened one connection per forked session and bracketed multi-statement
 //!   work with `SET autocommit=0` / `BEGIN` / `COMMIT`. Here a small pool is shared by all
 //!   tasks, and those blocks become a [`sqlx::Transaction`] passed to the `_tx` helpers.
+//! * `db_open()` hands every handle the waits of `db_set_timeouts()` (`database.c:50-67`) before
+//!   anything that can wait (`database.c:88-94`). sqlx offers no such control: a MySQL connection
+//!   has no read or write timeout and no separate connect one, only the pool's `acquire_timeout`.
+//!   The port spends the [`DB_IO_TIMEOUT`] figure on that wait, which is the one it can bound, and
+//!   leaves the socket itself uncapped: a task parked in a read is the session the shutdown drain
+//!   has to escalate over (`net_server.c:900-938`, mirrored by `Gateway::drain` in net.rs).
 //! * Column aliases were added where the original selected a bare `UNIX_TIMESTAMP(...)`;
 //!   the expressions themselves are unchanged.
 //!
@@ -34,6 +42,11 @@ const POOL_SIZE: u32 = 8;
 /// cost of failing that attempt is host-dependent: the empty host of an offline session is
 /// refused in microseconds by one resolver and retried through a whole search list by another.
 const DETACHED_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(100);
+
+/// `DB_io_timeout_second` (`database.h:24`), the value C installs as both `DB_read_timeout` and
+/// `DB_write_timeout` (`database.c:31-32`) beside the three-second `DB_connect_timeout`
+/// (`database.h:23`, `database.c:30`) it hands to the client before the first packet moves.
+const DB_IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `mysql_set_character_set(db, "utf8")`: utf8mb3, which decides the collation used by the
 /// string comparison in `check_user` and rejects 4-byte sequences. Not interchangeable
@@ -88,7 +101,7 @@ impl Db {
     pub async fn connect(db: &DbConfig) -> Result<Db, sqlx::Error> {
         let pool = MySqlPoolOptions::new()
             .max_connections(POOL_SIZE)
-            .acquire_timeout(Duration::from_secs(10))
+            .acquire_timeout(DB_IO_TIMEOUT)
             .connect_with(Self::options(db, Path::new(CONF_CA_CERT)))
             .await?;
         Ok(Db { pool })
@@ -389,8 +402,8 @@ pub struct OnlineRow {
     pub last_tm: Option<i64>,
 }
 
-/// `load_user_info` (`login.c:422`). All five columns answer `NULL` in the schema, which is what
-/// the five `row[i] == NULL` tests of `login.c:439-448` are for.
+/// `load_user_info` (`login.c:424`). All five columns answer `NULL` in the schema, which is what
+/// the five `row[i] == NULL` tests of `login.c:441-450` are for.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PubInfoRow {
     #[sqlx(rename = "life")]
@@ -460,7 +473,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// `user_online_login`: insert, and the caller deletes on logout (`login.c:542`).
+    /// `user_online_login`: insert, and the caller deletes on logout (`login.c:544`).
     pub async fn online_login(&self, sid: &str, uid: i32, ip: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO user_online(SID, UID, ip, current_action, login_tm, last_tm)
@@ -485,8 +498,8 @@ impl Db {
     /// `user_online_update`: the current action doubles as the idle heartbeat.
     ///
     /// Most callers pass a section name, which is text a user picked when the section was
-    /// created, so C concatenates it into the statement and escapes it first
-    /// (`login.c:619-627`); a bound parameter is the same guarantee with no buffer to size.
+    /// created, so C concatenates it into the statement after `db_escape_string`
+    /// (`login.c:621-629`); a bound parameter is the same guarantee with no buffer to size.
     pub async fn online_action(&self, sid: &str, action: &str) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_online SET current_action = ?, last_tm = NOW() WHERE SID = ?")
             .bind(action)
@@ -496,7 +509,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// The logout bookkeeping (`login.c:577`): one exp per 300 seconds online, capped at
+    /// The logout bookkeeping (`login.c:579`): one exp per 300 seconds online, capped at
     /// 288, computed by the server from the two timestamps.
     pub async fn online_logout(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query(
@@ -615,7 +628,7 @@ pub async fn record_login_error(
 }
 
 impl Db {
-    /// `login.c:369`, run after the login transaction has committed.
+    /// `login.c:371`, run after the login transaction has committed.
     pub async fn mark_login(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_pubinfo SET visit_count = visit_count + 1, last_login_dt = NOW() WHERE UID = ?")
             .bind(uid)
@@ -1154,7 +1167,7 @@ pub async fn log_article_op(
 }
 
 /// `INSERT INTO bbs_content(AID, content) values(%d, '%s')` and the `mysql_insert_id` that
-/// follows it (`article_post.c:332-346`, `:670-684`). A new post inserts with `AID = 0` and
+/// follows it (`article_post.c:334-348`, `:670-684`). A new post inserts with `AID = 0` and
 /// links the row afterwards, because the article id does not exist yet; a modification
 /// inserts the new body with the article id it already has.
 pub async fn insert_content(
@@ -1174,7 +1187,7 @@ pub async fn insert_content(
         .map(|r| r.last_insert_id() as i32)
 }
 
-/// `UPDATE bbs_content SET AID = %d WHERE CID = %d` (`article_post.c:370-372`, `:1259-1261`).
+/// `UPDATE bbs_content SET AID = %d WHERE CID = %d` (`article_post.c:372-374`, `:1259-1261`).
 pub async fn link_content(
     tx: &mut Transaction<'_, MySql>,
     aid: i32,
@@ -1188,7 +1201,7 @@ pub async fn link_content(
         .map(|_| ())
 }
 
-/// The fifteen columns of `INSERT INTO bbs(…)` (`article_post.c:352-358`, `:1225-1232`).
+/// The fifteen columns of `INSERT INTO bbs(…)` (`article_post.c:354-360`, `:1225-1232`).
 /// `sub_dt`, `last_reply_dt` and the `NOW()` defaults are left to the server; `icon` is the
 /// literal `1` both paths write.
 #[derive(Debug, Clone)]

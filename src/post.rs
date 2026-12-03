@@ -15,24 +15,22 @@
 //!
 //! * The arena fields `article_del` needs are copied into [`Deletable`] by the caller: a board
 //!   guard cannot be held across the `.await`s of the transaction.
-//! * `article_modify` sends its `UPDATE bbs SET CID = …` twice (`article_post.c:701` re-runs the same `sql`
-//!   under an "Update content error" label). The port sends it once — the statement is
+//! * `article_modify` sends its `UPDATE bbs SET CID = …` twice (`article_post.c:703` re-runs the
+//!   same `sql` under an "Update content error" label). The port sends it once — the statement is
 //!   idempotent and the second copy is a leftover.
-//! * Titles and bodies are bound as SQL parameters instead of going through
-//!   `mysql_real_escape_string`, so a quote in a title cannot change the statement.
+//! * Titles and bodies are bound as SQL parameters instead of going through `db_escape_string`
+//!   (`database.c:38-48`), the one `mysql_real_escape_string` entry point that a value cannot
+//!   outgrow because it cuts the source to `(dst_size - 1) / 2` bytes. A quote in a title
+//!   therefore cannot change the statement, and a long one cannot lose bytes either.
 //! * `time(&now)` + `localtime_r` for the modification stamp uses the session's zone the same
 //!   way C uses the server's; both format through `strftime`, so the string is the host's.
 //! * The footers are measured with what `snprintf` *would* have written. `article_modify` still
-//!   appends its stamp into a fixed `LINE_BUFFER_LEN` (`article_post.c:617`) and adds the return value to
+//!   appends its stamp into a fixed `LINE_BUFFER_LEN` (`article_post.c:619`) and adds the return value to
 //!   `len_content`, so a stamp cut short leaves the length past the body; `article_post` (`:276`)
 //!   and `article_reply` (`:1149`) size the write to the room that is left, and a2f6c10 clamps
 //!   their counter back to the buffer. The port hands each footer the room that is actually left.
 //! * `get_data` returns `-1` when the reader goes away, and the title trimming that follows it
 //!   writes its terminator at `title_input[-1]` (`article_post.c:127`). The port returns from the flow.
-//! * The notification a reply sends quotes `title_f` (`article_post.c:1295`), which is the SQL-escaped title
-//!   the `INSERT` used at `:1230`, and then escapes the whole message again — a `"` in the
-//!   subject arrives as `\"`. The port binds the title once, so the message says what the
-//!   article is called.
 //! * `article_post` and `article_modify` return C's `-1` (an allocation that did not happen, a
 //!   body that did not fit the buffer) as `Ok(false)`: the callers log the difference and the
 //!   screen is the same either way.
@@ -294,7 +292,7 @@ const TITLE_INPUT_MAX_LEN: usize = 72;
 /// `char title_input[BBS_article_title_max_len + 1]` (`article_post.c:44`).
 const TITLE_POST_BUF_LEN: usize = crate::paths::ARTICLE_TITLE_MAX_LEN + 1;
 
-/// `char title_input[BBS_article_title_max_len + sizeof("Re: ")]` (`article_post.c:761`). The
+/// `char title_input[BBS_article_title_max_len + sizeof("Re: ")]` (`article_post.c:763`). The
 /// array the reply title is typed into is sized with the *string literal*, whose `sizeof` counts
 /// its terminator, so a reply keeps the four prefix columns and the terminator byte a new post
 /// has: 165, not 164.
@@ -551,7 +549,7 @@ pub async fn article_post(
     Ok(true)
 }
 
-/// `article_modify` (`article_post.c:439-750`): an author's rewrite of their own article.
+/// `article_modify` (`article_post.c:441-752`): an author's rewrite of their own article.
 /// The body is read out of the database, stripped of its control sequences, edited, and stored
 /// as a new `bbs_content` row that the article is pointed at.
 ///
@@ -695,7 +693,7 @@ impl From<&Article> for Quoted {
     }
 }
 
-/// `article_reply` (`article_post.c:752-1371`): a reply to a listed article, with the original
+/// `article_reply` (`article_post.c:754-1373`): a reply to a listed article, with the original
 /// quoted into the editor. The thread root is the `tid` when there is one, and that is the
 /// article whose `lock` flag refuses the reply (`:814-852`).
 pub async fn article_reply(

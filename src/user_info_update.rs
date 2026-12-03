@@ -22,7 +22,7 @@
 //! * The two connections C opens per save (`:53`, `:159`) and the `goto cleanup` ladder between
 //!   them become one method each on [`crate::db::Db`] and a `match` on its `Result`; a pooled
 //!   connection is not closed on the way out.
-//! * C splices the text in after `mysql_real_escape_string` (`:168`, `:343`); the port binds it,
+//! * C splices the text in after `db_escape_string` (`:168`, `:343`); the port binds it,
 //!   which lands the same bytes in the column. The `sign_%d` name is the part that cannot be
 //!   bound, and [`crate::db::SignSlot`] is what keeps it to three spelled-out statements.
 //! * `check_badwords` returning negative is C's `BWF not loaded` (`bwf.c:141-145`) or an offset
