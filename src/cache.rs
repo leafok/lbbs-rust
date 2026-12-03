@@ -93,7 +93,7 @@ fn width_valid(cols: usize) -> bool {
 }
 
 /// `article_cache_path`: `"%s/%d/%d"` into the `FILE_PATH_LEN` buffer. The directory constants
-/// carry no trailing separator (`common.c:65-67`) and the separator is the literal C writes;
+/// carry no trailing separator (`common.c:75-77`) and the separator is the literal C writes;
 /// Windows accepts it in its own paths.
 pub fn path(cache_dir: &str, cols: usize, cid: i32) -> String {
     let joined = format!("{cache_dir}/{cols}/{cid}");
@@ -105,8 +105,10 @@ fn mkdir(cache_dir: &str, cols: usize) -> io::Result<()> {
     #[cfg(unix)]
     use std::os::unix::fs::DirBuilderExt;
 
-    let mut builder = std::fs::DirBuilder::new();
+    // The `mut` is only used where there is a mode to set, so the Windows build must not be told
+    // otherwise by an attribute that disappears with the statement it sat on.
     #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     builder.mode(0o750);
     match builder.create(format!("{cache_dir}/{cols}")) {

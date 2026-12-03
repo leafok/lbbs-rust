@@ -287,7 +287,7 @@ pub(crate) mod telnet {
     pub const SB_DATA_MAX: usize = 32;
 }
 
-/// `enum _telnet_state_t` (`io.c:57-65`).
+/// `enum _telnet_state_t` (`io.c:52-60`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TelnetState {
     Data,

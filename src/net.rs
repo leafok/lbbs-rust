@@ -8,15 +8,15 @@
 //! leaves four differences worth naming:
 //!
 //! * A child counted itself, so `SYS_child_process_count` is the number of *user* processes and
-//!   the loader keeps its own `SYS_loader_process_count` (`common.c:98`, `net_server.c:752`): the
-//!   gate at `net_server.c:1093` compares the children directly. [`Gateway::admit`] reserves the
+//!   the loader keeps its own `SYS_loader_process_count` (`common.c:108`, `net_server.c:753`): the
+//!   gate at `net_server.c:1094` compares the children directly. [`Gateway::admit`] reserves the
 //!   slot for that number, and the loader task of this daemon is not counted by it at all.
 //! * C closes the accepted socket without a word when it refuses it. The port does the same,
 //!   because a client that has been refused gets the same RST either way.
 //! * On exit C signals every child it forked — one `kill(pid, SIGTERM)` per entry of
 //!   `hash_dict_pid_sockaddr`, not the process-group broadcast it used to send, which reached the
 //!   loader too — then `waitpid`s until the count drops, escalates to `kill(pid, SIGKILL)` for
-//!   each of those pids after 15 s and gives up 5 s later (`net_server.c:865-938`). The port runs
+//!   each of those pids after 15 s and gives up 5 s later (`net_server.c:866-939`). The port runs
 //!   the same three clocks ([`Gateway::drain`]) against the same list of live sessions
 //!   ([`Gateway::tasks`]), where [`tokio::task::AbortHandle`] stands for the signal: it stops a
 //!   task that never noticed the exit flag, and the future's `Drop` still gives both accept
@@ -67,7 +67,7 @@ const SID_MAX_LEN: usize = 32;
 /// address's count until the daemon restarted.
 pub struct Gateway {
     pub state: Arc<AppState>,
-    /// The directory `data/` and `var/` hang off, as in `main.c:226-238`.
+    /// The directory `data/` and `var/` hang off, as in `main.c:227-239`.
     pub root: std::path::PathBuf,
     limits: Mutex<PerIp>,
     /// `SYS_child_process_count`, the number the total gate compares against the limit the
@@ -78,7 +78,7 @@ pub struct Gateway {
     next_sid: AtomicU64,
     /// `hash_dict_pid_sockaddr`: the live session tasks, under the number their `SID` was made
     /// from, so the drain can stop them one at a time like the pids C walks at
-    /// `net_server.c:915-925`.
+    /// `net_server.c:916-926`.
     tasks: Mutex<HashMap<u64, AbortHandle>>,
 }
 
@@ -130,7 +130,7 @@ impl Gateway {
     }
 
     /// The `hash_dict_set(hash_dict_pid_sockaddr, pid, addr)` the parent runs on the pid the
-    /// moment `fork_server()` returns (`net_server.c:1104-1114`), and the reason the drain has a
+    /// moment `fork_server()` returns (`net_server.c:1105-1115`), and the reason the drain has a
     /// list to walk instead of a broadcast to kill.
     fn track(&self, id: u64, handle: AbortHandle) {
         self.tasks().insert(id, handle);
@@ -138,7 +138,7 @@ impl Gateway {
 
     /// C's `kill((pid_t)p_child->key, SIGKILL)` for every entry of `hash_dict_pid_sockaddr`, and
     /// the `Kill %d of the %d child process listed for this pid` count beside it
-    /// (`net_server.c:911-929`). `AbortHandle::abort` stands for the signal: the task's `Drop`
+    /// (`net_server.c:912-930`). `AbortHandle::abort` stands for the signal: the task's `Drop`
     /// still runs, so the two accept counts go back the way a reaped child's did.
     ///
     /// The handles are cloned out of the list before any of them is cancelled, because an aborted
@@ -168,7 +168,7 @@ impl Gateway {
     }
 
     /// The three numbers of C's first escalation, the `Notify %d of the %d child process listed
-    /// for this pid, %d process counted is not listed` line (`net_server.c:893-895`): the entries
+    /// for this pid, %d process counted is not listed` line (`net_server.c:894-896`): the entries
     /// whose `kill()` did not answer `ESRCH`, the size of the dict afterwards, and the counted
     /// children the dict never held. Here the first is the tasks that were still running when the
     /// exit flag went up.
@@ -182,7 +182,7 @@ impl Gateway {
         (running, listed, self.live().saturating_sub(listed))
     }
 
-    /// `SYS_child_process_count < BBS_max_client` (`net_server.c:1093`), checked and reserved in
+    /// `SYS_child_process_count < BBS_max_client` (`net_server.c:1094`), checked and reserved in
     /// one compare-exchange so two connections cannot both take the last slot. The limit is the
     /// one the config reload published, which is the value C read on every accept; a semaphore
     /// sized at startup would keep letting `bbs_max_client` connections through after the file
@@ -205,7 +205,7 @@ impl Gateway {
         }
     }
 
-    /// The `SYS_child_process_count < BBS_max_client` (`net_server.c:1093`) and
+    /// The `SYS_child_process_count < BBS_max_client` (`net_server.c:1094`) and
     /// `j < BBS_max_client_per_ip` tests, in the order the original ran them, so a connection
     /// that breaks both is reported for the total as C reported it.
     async fn admit(self: &Arc<Self>, addr: SocketAddr) -> Admission {
@@ -236,7 +236,7 @@ impl Gateway {
     }
 
     /// `hash_dict_inc(hash_dict_sockaddr_count, addr, -1)` on the child's exit, together with the
-    /// `hash_dict_del(hash_dict_pid_sockaddr, pid)` of `net_server.c:856-860` that takes the
+    /// `hash_dict_del(hash_dict_pid_sockaddr, pid)` of `net_server.c:857-861` that takes the
     /// session off the drain's list.
     ///
     /// The address's count is given back even when another task is looking at the table: this is
@@ -258,11 +258,11 @@ impl Gateway {
     }
 
     /// `while (!SYS_server_exit || SYS_child_process_count > 0 || SYS_loader_process_count > 0)`
-    /// in the parent: the three escalation clocks of `net_server.c:865-938`.
+    /// in the parent: the three escalation clocks of `net_server.c:866-939`.
     ///
     /// Returns once no session is left or the second timeout expired, which is where C's
     /// `notify_child_exit = 2` branch stopped it. C then sets `SYS_child_process_count = 0`
-    /// (`net_server.c:937`) because the children that outlived the wait are nobody's to count;
+    /// (`net_server.c:938`) because the children that outlived the wait are nobody's to count;
     /// the port leaves the count to the `Drop` of each session, which is the only thing that
     /// still holds a permit for it.
     pub async fn drain(&self) {
@@ -283,7 +283,7 @@ impl Gateway {
             match stage {
                 0 => {
                     // C's one `kill(0, SIGTERM)` became a `kill(pid, SIGTERM)` per entry of
-                    // `hash_dict_pid_sockaddr` (`net_server.c:881-891`), so the loader is no
+                    // `hash_dict_pid_sockaddr` (`net_server.c:882-892`), so the loader is no
                     // longer swept up with the sessions. The port's ask is the flag every menu
                     // loop and key read polls, which reaches the sessions the list never held
                     // too, so the count beside the line is the running ones it did list.
@@ -326,7 +326,7 @@ pub(crate) enum Admission {
 /// Which limit refused, with the two numbers C prints beside it.
 pub(crate) enum Reject {
     /// `(SYS_child_process_count >= BBS_max_client)`, with the count C prints at
-    /// `net_server.c:1150-1151`.
+    /// `net_server.c:1151-1152`.
     Total(usize, usize),
     /// `(j >= BBS_max_client_per_ip)`.
     PerIp(usize, usize),
@@ -378,7 +378,7 @@ impl Front {
     }
 }
 
-/// `net_server.c:1116-1131`: the second connection from one address says how many were already
+/// `net_server.c:1117-1132`: the second connection from one address says how many were already
 /// counted, the first says nothing of the kind.
 fn log_accept(admitted: &Admitted, kind: &str) {
     if admitted.same_ip == 0 {
@@ -399,7 +399,7 @@ async fn serve_one(admitted: Admitted, stream: TcpStream) {
     let mut terminal = Terminal::with_size(ByteIo::Tcp(stream), crate::term::ScreenSize::new());
     terminal.set_exit_watch(gateway.state.exit_watch());
 
-    // `net_server.c:491-498`: ask the client to report its window size and every later change
+    // `net_server.c:492-499`: ask the client to report its window size and every later change
     // (RFC 1073), before `io_init()` and before any charset selection can transcode the bytes.
     terminal.print_bytes(&[0xff, 0xfd, 0x1f]);
     if let Err(err) = terminal.flush().await {
@@ -473,7 +473,7 @@ pub async fn listen(gateway: Arc<Gateway>, listener: TcpListener, front: Front) 
     }
 }
 
-/// Bind one address, which is `net_server.c:652-698`'s `socket()`+`bind()`+`listen()` and the
+/// Bind one address, which is `net_server.c:653-699`'s `socket()`+`bind()`+`listen()` and the
 /// reason the daemon's exit code is `-1` when it fails.
 pub async fn bind(addr: &str) -> Result<TcpListener, BindError> {
     let listener = TcpListener::bind(addr).await.map_err(|err| BindError {

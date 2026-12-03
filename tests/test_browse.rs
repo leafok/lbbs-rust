@@ -132,7 +132,7 @@ fn an_empty_board_has_a_page_of_nothing() {
     assert_eq!(page.ontop_start_offset, ROWS as i32);
 }
 
-/// `query_section_articles` reads `page_size` from the window (`section_list_loader.c:876`),
+/// `query_section_articles` reads `page_size` from the window (`section_list_loader.c:972`),
 /// so a 30-row window's 26 rows per page hold a different set than the 20-row grid did.
 #[test]
 fn a_page_is_as_tall_as_the_window_it_is_drawn_in() {

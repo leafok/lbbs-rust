@@ -984,7 +984,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
     remote_pass.clear();
 
     term.print("\x1b[1;31m连接成功！\x1b[m\r\n");
-    // `iflush()` here and everywhere in this file is the *output* flush (`io.c:301-385`): nothing
+    // `iflush()` here and everywhere in this file is the *output* flush (`io.c:516-648`): nothing
     // in C's shuttle ever discards typed input, so whatever was pressed while the bar was
     // running is still waiting to reach the station.
     let _ = term.flush().await;

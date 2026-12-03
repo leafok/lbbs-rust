@@ -1,14 +1,14 @@
 //! The board article list, and the reader it opens.
 //!
 //! Port of `src/section_list_display.c` plus the six list queries of
-//! `src/section_list_loader.c` (`query_section_articles` `:876`, `locate_article_in_section`
-//! `:979`, `last_article_in_section` `:1093`, `scan_unread_article_in_section` `:1135`,
-//! `scan_article_in_section_by_{uid,username,title}` `:1180`, `:1240`, `:1300`). The screen is
+//! `src/section_list_loader.c` (`query_section_articles` `:972`, `locate_article_in_section`
+//! `:1075`, `last_article_in_section` `:1189`, `scan_unread_article_in_section` `:1231`,
+//! `scan_article_in_section_by_{uid,username,title}` `:1276`, `:1336`, `:1396`). The screen is
 //! the list of `screen_list_rows()` rows under two header lines, the cursor a `>` in column 1;
 //! every key either moves that cursor, replaces the rows, or opens the article — which is the
 //! only place browsing marks a post read and the only place a thread gets starred. The page
 //! size is the window's height, so a `KEY_RESIZE` rebuilds the page grid around the selected
-//! article (`section_list_query_view` `:77`, `section_list_locate` `:125`).
+//! article (`section_list_query_view` `src/section_list_display.c:77`, `section_list_locate` `:125`).
 //!
 //! # Deviations from C
 //!
@@ -34,7 +34,7 @@
 //!   calls have no counterparts here; every list query takes the guard and drops it before the
 //!   next `.await`.
 //! * `article_cache_load` failing means the child cannot show the post, and C leaves the
-//!   reader for it (`break` out of the do/while at `:945`). Nothing generates a missing cache
+//!   reader for it (`break` out of the do/while at `src/section_list_display.c:945`). Nothing generates a missing cache
 //!   file on the browse path — that is the loader's job — so the port does the same.
 //! * `Ctrl-P`, `E`, `d`, `Ctrl-Q` and the reader's `r` reach the write and article-info
 //!   screens, which are not ported yet. The privilege tests each of them runs first are here,
@@ -142,9 +142,9 @@ pub enum BrowseError {
     SectionNotFound,
     /// `log_error("Forbid access to unauthorized section, sid=%d, uid=%d", …)` (`:711`).
     Forbidden { sid: i16, uid: i32 },
-    /// `log_debug("Invalid page_id=%d, not in range [0, %d)")` (`section_list_loader.c:919`).
+    /// `log_debug("Invalid page_id=%d, not in range [0, %d)")` (`section_list_loader.c:1015`).
     OutOfRange { sid: i16, page_id: i32 },
-    /// `log_error("article_cache_load(aid=%d, cid=%d) error", …)` (`:943`).
+    /// `log_error("article_cache_load(aid=%d, cid=%d, cols=%d) error", …)` (`src/section_list_display.c:943`).
     CacheLoad { aid: i32, cid: i32 },
 }
 
@@ -215,7 +215,7 @@ impl Page {
     }
 }
 
-/// `query_section_articles` (`section_list_loader.c:876`): the page layout is `page_size`
+/// `query_section_articles` (`section_list_loader.c:972`): the page layout is `page_size`
 /// articles of the index followed by the sticky copies — the rows a window of
 /// `screen_list_rows()` can show.
 ///
@@ -307,7 +307,7 @@ pub fn view_position(page20: i32, offset20: i32, page_size: i32) -> (i32, i32) {
     (pos / page_size, pos % page_size)
 }
 
-/// The out-parameters of `locate_article_in_section` (`section_list_loader.c:979`), still on
+/// The out-parameters of `locate_article_in_section` (`section_list_loader.c:1075`), still on
 /// the 20-per-page index the loader builds; [`view_position`] reads them back on the screen's
 /// grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -427,7 +427,7 @@ pub fn locate_article(
     })
 }
 
-/// `last_article_in_section` (`section_list_loader.c:1093`): the newest post still on show, walked back from the
+/// `last_article_in_section` (`section_list_loader.c:1189`): the newest post still on show, walked back from the
 /// tail of the section list. `None` is C's `0`, a board whose every article is hidden.
 pub fn last_article(board: &Board, section: &Section) -> Option<Artp> {
     let articles = board.articles();
@@ -438,7 +438,7 @@ pub fn last_article(board: &Board, section: &Section) -> Option<Artp> {
     articles.get(art).filter(|a| a.visible).map(|_| art)
 }
 
-/// `scan_unread_article_in_section` (`section_list_loader.c:1135`): forward from `cur`, over the end of the list,
+/// `scan_unread_article_in_section` (`section_list_loader.c:1231`): forward from `cur`, over the end of the list,
 /// for the first post someone else wrote that this reader has not seen.
 pub fn scan_unread(board: &Board, cur: Artp, uid: i32, view_log: &ViewLog) -> Option<Artp> {
     let articles = board.articles();
@@ -453,13 +453,13 @@ pub fn scan_unread(board: &Board, cur: Artp, uid: i32, view_log: &ViewLog) -> Op
     None
 }
 
-/// `scan_article_in_section_by_uid` (`section_list_loader.c:1180`). `direction >= 0` walks the newer posts,
+/// `scan_article_in_section_by_uid` (`section_list_loader.c:1276`). `direction >= 0` walks the newer posts,
 /// `< 0` the older.
 pub fn scan_by_uid(board: &Board, cur: Artp, direction: i32, uid: i32) -> Option<Artp> {
     scan(board, cur, direction, |article| article.uid == uid)
 }
 
-/// `scan_article_in_section_by_username` (`section_list_loader.c:1240`), for an author that is not in the user list
+/// `scan_article_in_section_by_username` (`section_list_loader.c:1336`), for an author that is not in the user list
 /// any more: C's `strcasecmp`, which for the ASCII-only username buffer is a lower-case
 /// compare.
 pub fn scan_by_username(board: &Board, cur: Artp, direction: i32, username: &str) -> Option<Artp> {
@@ -469,7 +469,7 @@ pub fn scan_by_username(board: &Board, cur: Artp, direction: i32, username: &str
     })
 }
 
-/// `scan_article_in_section_by_title` (`section_list_loader.c:1300`): C's `strcasestr`, a case-insensitive
+/// `scan_article_in_section_by_title` (`section_list_loader.c:1396`): C's `strcasestr`, a case-insensitive
 /// substring of the title.
 pub fn scan_by_title(board: &Board, cur: Artp, direction: i32, title: &str) -> Option<Artp> {
     let needle = title.to_lowercase();
@@ -2119,7 +2119,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
     };
 
     let mut nav = MenuNav::new(&menus);
-    // `section_list_loader.c:176` sets `allow_exit` on the menu set as it loads it; the port sets
+    // `section_list_loader.c:180` sets `allow_exit` on the menu set as it loads it; the port sets
     // it on the walker, which is where the flag lives.
     nav.set_allow_exit(true);
 

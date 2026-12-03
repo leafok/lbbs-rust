@@ -95,7 +95,7 @@ fn a_reply_to_an_absent_or_hidden_topic_is_loaded_invisible() {
     let mut board = board();
     let mut head = row(10, 1);
     head.visible = false;
-    append_articles_into(&mut board, &[head]).unwrap();
+    append_articles_into(&mut board, &[head], false).unwrap();
 
     let detached = article_from_row(&reply_to(11, 1, 999), &board);
     assert_eq!(detached.tid, 0);
@@ -115,29 +115,57 @@ fn a_reply_to_an_absent_or_hidden_topic_is_loaded_invisible() {
 #[test]
 fn an_unknown_board_stops_the_article_load() {
     let mut board = board();
-    let err = append_articles_into(&mut board, &[row(1, 1), row(2, 7)]).unwrap_err();
-    assert!(matches!(err, LoaderError::UnknownSection));
+    let (common, error) = crate::log::captured(|| {
+        let err = append_articles_into(&mut board, &[row(1, 1), row(2, 7)], false).unwrap_err();
+        assert!(matches!(err, LoaderError::UnknownSection));
+    });
+    assert_eq!(common, "", "{common}");
+    assert!(
+        error.contains(
+            "section_list_find_by_sid(7) error: unknown section, try reloading section config"
+        ),
+        "{error}"
+    );
     // The article that did fit is still there, which is what the C loop breaks on.
     assert_eq!(board.article_count(), 1);
 }
 
+/// `section_list_loader.c:337-342`: a row the arena refuses is not a quiet end of the batch. C
+/// logs the refusal, leaves the pass with `ret = -3`, and keeps what already landed — the count
+/// the loop prints comes from the pool, not from the return value.
 #[test]
-fn a_row_the_arena_refuses_ends_the_batch_without_an_error() {
+fn a_row_the_arena_refuses_ends_the_pass_with_a_loud_error() {
     let mut board = board();
     // Two rows with the same `AID` cannot happen in the database, but they are the
     // cheapest way to reach the failure the original breaks on: the arena only takes a
     // strictly newer aid.
-    let appended = append_articles_into(&mut board, &[row(1, 1), row(1, 1), row(2, 1)]).unwrap();
-    assert_eq!(appended, 1);
-    assert_eq!(board.article_count(), 1);
+    let (common, error) = crate::log::captured(|| {
+        let err = append_articles_into(&mut board, &[row(1, 1), row(1, 1), row(2, 1)], false)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            LoaderError::AppendRefused(BoardError::AidNotAscending)
+        ));
+    });
+    assert_eq!(common, "", "{common}");
+    assert!(
+        error.contains("section_list_append_article(sid=1, aid=1) error"),
+        "{error}"
+    );
+    assert_eq!(board.article_count(), 1, "the row that landed stays");
 }
 
 #[test]
 fn deleting_a_topic_hides_its_replies_and_re_indexes_the_pages() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1), reply_to(2, 1, 1), row(3, 1)]).unwrap();
+    append_articles_into(
+        &mut board,
+        &[row(1, 1), reply_to(2, 1, 1), row(3, 1)],
+        false,
+    )
+    .unwrap();
 
-    let replay = apply_ops(&mut board, &[op(7, 1, "D")], &[]);
+    let replay = apply_ops(&mut board, &[op(7, 1, "D")], &[], false);
     assert_eq!(replay.applied, 1);
     assert!(replay.stop.is_none());
 
@@ -156,10 +184,10 @@ fn deleting_a_topic_hides_its_replies_and_re_indexes_the_pages() {
 #[test]
 fn restoring_a_topic_does_not_restore_its_replies() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1), reply_to(2, 1, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1), reply_to(2, 1, 1)], false).unwrap();
 
-    apply_ops(&mut board, &[op(7, 1, "X")], &[]);
-    let replay = apply_ops(&mut board, &[op(8, 1, "S")], &[]);
+    apply_ops(&mut board, &[op(7, 1, "X")], &[], false);
+    let replay = apply_ops(&mut board, &[op(8, 1, "S")], &[], false);
     assert_eq!(replay.applied, 1);
 
     assert!(board.article_by_aid(1).unwrap().visible);
@@ -170,18 +198,79 @@ fn restoring_a_topic_does_not_restore_its_replies() {
 #[test]
 fn an_op_for_an_article_that_is_not_loaded_holds_the_watermark() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1)], false).unwrap();
 
     let ops = [op(5, 1, "L"), op(6, 9, "X"), op(7, 1, "U")];
-    let replay = apply_ops(&mut board, &ops, &[]);
+    let replay = apply_ops(&mut board, &ops, &[], false);
     assert_eq!(replay.applied, 1);
     assert_eq!(replay.stop, Some(Stop::NotLoaded));
     // Only the first op went through, so the lock is on and the delete never was.
     assert!(board.article_by_aid(1).unwrap().lock);
     assert!(board.article_by_aid(1).unwrap().visible);
+    // The cursor is set per applied op (`:726`), so it sits on the one that landed and the next
+    // pass reads the blocked row again.
+    assert_eq!(board.last_op_mid(), 5);
 }
 
-/// `section_list_loader.c:755-762`: the loader child prints one line per config pass, and the
+/// `8586f1e`: both drains break on the exit flag at their own boundary and hand back what they
+/// reached — an interrupted pass is not a fault, so the parent's exit tail and the next boot see
+/// the pool exactly as the completed rows left it.
+#[test]
+fn the_exit_flag_ends_both_batches_at_a_row_boundary() {
+    let mut board = board();
+    assert_eq!(
+        append_articles_into(&mut board, &[row(1, 1), row(2, 1)], true).unwrap(),
+        0,
+        "not one row is taken once the daemon is going down"
+    );
+    assert_eq!(board.article_count(), 0);
+
+    append_articles_into(&mut board, &[row(1, 1)], false).unwrap();
+    let replay = apply_ops(&mut board, &[op(3, 1, "L")], &[], true);
+    assert_eq!(replay.applied, 0);
+    assert_eq!(replay.stop, Some(Stop::ServerExit));
+    assert!(!board.article_by_aid(1).unwrap().lock, "the op waits");
+    assert_eq!(board.last_op_mid(), 0, "and the cursor never passed it");
+}
+
+/// `bcf0ef5` and `include/section_list_loader.h:19`: a row the article pass cannot explain away
+/// is quiet for its first passes and repeats from the sixtieth, because an op committed after the
+/// article snapshot resolves on the next tick. The counter follows the `MID`, so a queue that
+/// starts blocking on a different row gets its own grace window.
+#[tokio::test]
+async fn a_stalled_op_log_only_alarms_after_sixty_passes_on_the_same_row() {
+    let session = crate::session::offline_session();
+    let mut loader = Loader::new(session.state, std::path::Path::new("/srv/lbbs"));
+    let blocked = op(7, 900, "X");
+
+    let (_, quiet) = crate::log::captured(|| {
+        for _ in 1..OP_LOG_BLOCKED_ALARM_TICKS {
+            loader.count_blocked(&blocked);
+        }
+    });
+    assert_eq!(quiet, "", "the early passes stay quiet: {quiet}");
+    assert_eq!(loader.blocked_mid, 7);
+    assert_eq!(loader.blocked_ticks, OP_LOG_BLOCKED_ALARM_TICKS - 1);
+
+    let (_, alarm) = crate::log::captured(|| loader.count_blocked(&blocked));
+    assert!(
+        alarm.contains("article_block_find_by_aid(900) error"),
+        "{alarm}"
+    );
+    assert!(alarm.contains("mid = 7, type = X"), "{alarm}");
+    assert!(
+        alarm.contains("is still not loaded after 60 passes"),
+        "{alarm}"
+    );
+    assert!(alarm.contains("(last_aid = 0)"), "{alarm}");
+
+    let (_, next) = crate::log::captured(|| loader.count_blocked(&op(8, 901, "X")));
+    assert_eq!(next, "", "a new row restarts the window: {next}");
+    assert_eq!(loader.blocked_mid, 8);
+    assert_eq!(loader.blocked_ticks, 1);
+}
+
+/// `section_list_loader.c:838-845`: the loader child prints one line per config pass, and the
 /// success line is `log_common()` — the only C message the port routes to `bbs.log`.
 #[test]
 fn a_config_pass_announces_itself_once() {
@@ -208,8 +297,8 @@ fn a_config_pass_announces_itself_once() {
 }
 
 /// `user_list_pool_reload(1)` publishes the list and the visit total from one swap
-/// (`user_list.c:623-631` then `:654-660`), and the total always comes from that same pass:
-/// `:396-403` writes `atoi(row[0])` when a row came back and `0` when none did, so an empty
+/// (`user_list.c:667-675` then `:698-704`), and the total always comes from that same pass:
+/// `:399-406` writes `atoi(row[0])` when a row came back and `0` when none did, so an empty
 /// `user_login_log` is published as an empty total rather than left at the previous value.
 #[tokio::test]
 async fn the_online_pass_publishes_the_visit_total_with_the_list() {
@@ -224,32 +313,40 @@ async fn the_online_pass_publishes_the_visit_total_with_the_list() {
     assert_eq!(state.login_count(), 0, "no row means the total is 0");
 }
 
-/// Only a cursor makes a pass reach the op log: `watermark` is `None` until the startup pass
-/// reads it, and a loader that never read it returns before its first query, so new articles
-/// still arrive through the AID scan while no `'X'`, `'M'` or `'E'` ever does. The C child
-/// got that value from the `fork()`; the daemon gets it by giving [`Loader::run`] the loader
-/// that ran [`Loader::initial_load`], which is what this test pins the cost of losing.
+/// The cursor lives in the pool, not in the loader, so it is the board data that carries the
+/// replay position across a loader's death — which is what `fork()` did for C by handing the
+/// child the parent's memory (`123de43`). A loader therefore has no gate of its own: the pass
+/// always queries, and a failed query leaves the pool's cursor exactly where it was so the next
+/// loader — the one the parent relaunches — retries the same op.
 #[tokio::test]
-async fn a_loader_without_a_cursor_never_reaches_the_op_log() {
+async fn the_op_cursor_belongs_to_the_board_not_to_the_loader() {
     let session = crate::session::offline_session();
+    let state = session.state.clone();
     let root = std::path::Path::new("/srv/lbbs");
+    assert_eq!(state.board().last_op_mid(), 0, "a fresh pool is closed");
 
-    let mut fresh = Loader::new(session.state.clone(), root);
+    let mut fresh = Loader::new(state.clone(), root);
+    assert!(
+        fresh.replay_ops().await.is_err(),
+        "a loader that never ran the startup pass still reaches the database"
+    );
     assert_eq!(
-        fresh.replay_ops().await.unwrap(),
+        state.board().last_op_mid(),
         0,
-        "no cursor means the pass ends before the query"
+        "and an unreachable one moves nothing"
     );
 
-    let mut seeded = Loader::new(session.state, root);
-    seeded.watermark = Some(1);
-    assert!(
-        seeded.replay_ops().await.is_err(),
-        "with one, the same call reaches an unreachable database"
+    state.board_mut().set_last_op_mid(4242);
+    let mut seeded = Loader::new(state.clone(), root);
+    assert!(seeded.replay_ops().await.is_err());
+    assert_eq!(
+        state.board().last_op_mid(),
+        4242,
+        "the cursor survives the failure, for the next loader to resume from"
     );
 }
 
-/// `net_server.c:785-795`, in the order the parent read it: `SYS_server_exit` first, so a loader
+/// `net_server.c:786-796`, in the order the parent read it: `SYS_server_exit` first, so a loader
 /// that stopped because the daemon asked is never the fault; then the ten seconds of
 /// `LOADER_PROCESS_RESTART_INTERVAL` (`:75`), measured with `<` so a loader that lasted exactly
 /// the interval is repairable; and only a reload of the same clock can make the next death fatal.
@@ -284,10 +381,10 @@ fn only_a_loader_that_died_twice_quickly_takes_the_daemon_down() {
 #[test]
 fn flag_letters_apply_to_the_board_the_article_is_loaded_in() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1)], false).unwrap();
 
     let ops = [op(3, 1, "E"), op(4, 1, "Z"), op(5, 1, "F"), op(6, 1, "U")];
-    let replay = apply_ops(&mut board, &ops, &[]);
+    let replay = apply_ops(&mut board, &ops, &[], false);
     assert!(replay.stop.is_none());
     assert_eq!(replay.applied, 4);
 
@@ -303,12 +400,12 @@ fn flag_letters_apply_to_the_board_the_article_is_loaded_in() {
 #[test]
 fn unsetting_a_sticky_article_takes_it_out_of_the_list() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1), row(2, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1), row(2, 1)], false).unwrap();
 
-    apply_ops(&mut board, &[op(1, 1, "F"), op(2, 2, "F")], &[]);
+    apply_ops(&mut board, &[op(1, 1, "F"), op(2, 2, "F")], &[], false);
     assert_eq!(board.section(1).unwrap().ontop, vec![0, 1]);
 
-    apply_ops(&mut board, &[op(3, 1, "V")], &[]);
+    apply_ops(&mut board, &[op(3, 1, "V")], &[], false);
     assert_eq!(board.section(1).unwrap().ontop, vec![1]);
     assert!(!board.article_by_aid(1).unwrap().ontop);
 }
@@ -316,7 +413,7 @@ fn unsetting_a_sticky_article_takes_it_out_of_the_list() {
 #[test]
 fn a_modify_brings_the_new_cid_and_clears_the_digest_flag() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1)], false).unwrap();
     board.set_article_excerption(1, 1, true).unwrap();
 
     let content = ContentRow {
@@ -328,7 +425,7 @@ fn a_modify_brings_the_new_cid_and_clears_the_digest_flag() {
         content: Some(content),
         dest_sid: None,
     }];
-    let replay = apply_ops(&mut board, &[op(4, 1, "M")], &extras);
+    let replay = apply_ops(&mut board, &[op(4, 1, "M")], &extras, false);
     assert!(replay.stop.is_none());
 
     let article = board.article_by_aid(1).unwrap();
@@ -339,10 +436,10 @@ fn a_modify_brings_the_new_cid_and_clears_the_digest_flag() {
 #[test]
 fn a_modify_without_its_content_row_ends_the_batch() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1), row(2, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1), row(2, 1)], false).unwrap();
 
     let ops = [op(4, 1, "M"), op(5, 1, "L")];
-    let replay = apply_ops(&mut board, &ops, &[]);
+    let replay = apply_ops(&mut board, &ops, &[], false);
     assert_eq!(replay.stop, Some(Stop::ContentMissing));
     // The CID is zeroed but the op is not counted, so the next pass starts from it again.
     assert_eq!(replay.applied, 0);
@@ -353,14 +450,14 @@ fn a_modify_without_its_content_row_ends_the_batch() {
 #[test]
 fn a_move_follows_the_sid_stored_in_bbs() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1), reply_to(2, 1, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1), reply_to(2, 1, 1)], false).unwrap();
 
     let ops = [op(3, 1, "T")];
     let to_other = [OpExtra {
         dest_sid: Some(2),
         ..Default::default()
     }];
-    assert!(apply_ops(&mut board, &ops, &to_other).stop.is_none());
+    assert!(apply_ops(&mut board, &ops, &to_other, false).stop.is_none());
     // The head and its reply move together, and the arena keeps the new board.
     assert_eq!(board.article_by_aid(1).unwrap().sid, 2);
     assert_eq!(board.article_by_aid(2).unwrap().sid, 2);
@@ -369,34 +466,47 @@ fn a_move_follows_the_sid_stored_in_bbs() {
 
     // Replaying the op finds the topic already where the log says, so it is skipped
     // rather than reported as a failure.
-    assert!(apply_ops(&mut board, &ops, &to_other).stop.is_none());
+    assert!(apply_ops(&mut board, &ops, &to_other, false).stop.is_none());
     assert_eq!(board.section(2).unwrap().article_count, 2);
 
-    // No destination row means the article was deleted under the op.
-    let replay = apply_ops(&mut board, &ops, &[OpExtra::default()]);
-    assert_eq!(replay.applied, 1);
-    assert!(replay.stop.is_none());
+    // A `bbs` row that has since gone leaves the destination unreadable: the C pass logs the
+    // stall, sets `sid_dest = 0` and `ret = -4` (`section_list_loader.c:655-663`), so the batch
+    // ends on this op and the cursor never passes it.
+    let replay = apply_ops(&mut board, &ops, &[OpExtra::default()], false);
+    assert_eq!(replay.applied, 0);
+    assert_eq!(replay.stop, Some(Stop::ContentMissing));
 }
 
 #[test]
 fn a_move_to_an_unknown_board_asks_for_a_config_reload() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1)], false).unwrap();
 
     let ops = [op(3, 1, "T")];
     let extras = [OpExtra {
         dest_sid: Some(9),
         ..Default::default()
     }];
-    let replay = apply_ops(&mut board, &ops, &extras);
-    assert_eq!(replay.stop, Some(Stop::UnknownSection));
+    let (common, error) = crate::log::captured(|| {
+        let replay = apply_ops(&mut board, &ops, &extras, false);
+        assert_eq!(replay.stop, Some(Stop::UnknownSection));
+    });
+    // `:673-678` names the row it could not place, which the pass-level line does not.
+    assert_eq!(common, "", "{common}");
+    assert!(
+        error.contains(
+            "section_list_find_by_sid(9) error: unknown section, \
+             try reloading section config (op-log mid = 3, aid = 1, type = T)"
+        ),
+        "{error}"
+    );
     assert_eq!(board.article_by_aid(1).unwrap().sid, 1);
 }
 
 #[test]
 fn a_move_the_board_refuses_is_retried_from_the_same_op() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1), reply_to(2, 1, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1), reply_to(2, 1, 1)], false).unwrap();
 
     // `section_list_move_topic` works on a topic head, and aid 2 is a reply.
     let ops = [op(3, 2, "T")];
@@ -404,7 +514,7 @@ fn a_move_the_board_refuses_is_retried_from_the_same_op() {
         dest_sid: Some(2),
         ..Default::default()
     }];
-    let replay = apply_ops(&mut board, &ops, &extras);
+    let replay = apply_ops(&mut board, &ops, &extras, false);
     assert_eq!(replay.applied, 0);
     assert_eq!(replay.stop, Some(Stop::MoveLater));
     assert_eq!(board.article_by_aid(2).unwrap().sid, 1);
@@ -413,9 +523,9 @@ fn a_move_the_board_refuses_is_retried_from_the_same_op() {
 #[test]
 fn an_unknown_letter_is_processed_and_counted() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1)], false).unwrap();
 
-    let replay = apply_ops(&mut board, &[op(2, 1, "Q"), op(3, 1, "A")], &[]);
+    let replay = apply_ops(&mut board, &[op(2, 1, "Q"), op(3, 1, "A")], &[], false);
     assert_eq!(replay.applied, 2);
     assert!(replay.stop.is_none());
 }
@@ -423,7 +533,7 @@ fn an_unknown_letter_is_processed_and_counted() {
 #[test]
 fn a_config_load_renames_a_board_without_touching_its_articles() {
     let mut board = board();
-    append_articles_into(&mut board, &[row(1, 1)]).unwrap();
+    append_articles_into(&mut board, &[row(1, 1)], false).unwrap();
 
     let rows = vec![
         section_row(1, "renamed", "Renamed"),
@@ -494,7 +604,7 @@ fn a_second_load_of_the_same_config_does_not_duplicate_boards() {
     assert_eq!(board.sections.len(), 2);
 }
 
-/// `section_list_loader.c:163-180`: the row's stamp decides, `enable` gates, and a menu that
+/// `section_list_loader.c:167-184`: the row's stamp decides, `enable` gates, and a menu that
 /// will not read leaves the board with no tree and its stamp behind, so the next pass retries.
 #[test]
 fn a_digest_menu_loads_when_its_stamp_moves_and_not_otherwise() {
@@ -617,7 +727,7 @@ fn the_rows_a_pass_appended_get_a_cache_file() {
     let dir = temp_cache_dir("rows");
     let mut board = board();
     let rows = [cached_row(31, 1), cached_row(32, 1)];
-    assert_eq!(append_articles_into(&mut board, &rows).unwrap(), 2);
+    assert_eq!(append_articles_into(&mut board, &rows, false).unwrap(), 2);
 
     assert_eq!(
         generate_caches_from_rows(&dir, SITE, SERVER, &board, &rows),
@@ -649,7 +759,7 @@ fn an_existing_cache_file_is_kept() {
     let dir = temp_cache_dir("existing");
     let mut board = board();
     let rows = [cached_row(33, 1)];
-    append_articles_into(&mut board, &rows).unwrap();
+    append_articles_into(&mut board, &rows, false).unwrap();
     assert_eq!(
         generate_caches_from_rows(&dir, SITE, SERVER, &board, &rows),
         1
@@ -677,7 +787,7 @@ fn a_row_without_a_content_column_renders_nothing() {
     let dir = temp_cache_dir("nocontent");
     let mut board = board();
     let rows = [row(34, 1)];
-    append_articles_into(&mut board, &rows).unwrap();
+    append_articles_into(&mut board, &rows, false).unwrap();
 
     assert_eq!(
         generate_caches_from_rows(&dir, SITE, SERVER, &board, &rows),
@@ -706,7 +816,7 @@ fn a_replayed_modify_renders_the_new_cid() {
     let dir = temp_cache_dir("modify");
     let mut board = board();
     let rows = [cached_row(35, 1)];
-    append_articles_into(&mut board, &rows).unwrap();
+    append_articles_into(&mut board, &rows, false).unwrap();
     generate_caches_from_rows(&dir, SITE, SERVER, &board, &rows);
 
     let ops = [op(9, 35, "M")];
@@ -718,7 +828,7 @@ fn a_replayed_modify_renders_the_new_cid() {
         }),
         ..Default::default()
     }];
-    let replay = apply_ops(&mut board, &ops, &extras);
+    let replay = apply_ops(&mut board, &ops, &extras, false);
     assert_eq!(replay.applied, 1);
 
     let rendered =
@@ -736,7 +846,7 @@ fn a_replayed_modify_renders_the_new_cid() {
     // stopped on are not rendered at all.
     let ops = [op(10, 35, "L"), op(11, 35, "M")];
     let extras = [OpExtra::default(), extras[0].clone()];
-    let replay = apply_ops(&mut board, &ops, &extras);
+    let replay = apply_ops(&mut board, &ops, &extras, false);
     assert_eq!(replay.applied, 2);
     assert_eq!(dir_entries(&format!("{dir}/80")), ["35", "700"]);
     assert_eq!(
@@ -765,7 +875,10 @@ async fn live_load_fills_the_pools() {
 
     let mut loader = Loader::new(state.clone(), &root);
     loader.initial_load().await.unwrap();
-    assert!(loader.watermark.is_some());
+    assert!(
+        state.board().last_op_mid() > 0,
+        "the startup pass leaves the op cursor in the pool"
+    );
     assert!(!loader.reload_config);
 
     let board = state.board();
@@ -823,12 +936,13 @@ async fn live_load_fills_the_pools() {
         "cid {cid} has no cache file in {cache_dir}"
     );
 
-    // One more pass with the watermark in place, which is the steady state: nothing new to
-    // load, and the two user tables published again.
-    let before = loader.watermark;
+    // One more pass, which is the steady state: nothing new to load, and the two user tables
+    // published again. The pool cursor only moves forward — an op the pass cannot apply holds it
+    // at the last one it applied.
+    let before = state.board().last_op_mid();
     let users = state.roster().count();
     loader.tick().await;
-    assert!(loader.watermark >= before);
+    assert!(state.board().last_op_mid() >= before);
     assert_eq!(state.roster().count(), users);
     assert!(!state.board().sections.is_empty());
 }

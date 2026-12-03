@@ -30,13 +30,21 @@
 //!   handles is UTF-8 bytes it never hands to libc.
 //! * Rust has no preprocessor build timestamp, so `app_info()` reports the package version and
 //!   target architecture without the `on Nov 19 2026 09:41:02` tail.
+//!
+//! Once the startup directories exist, the daemon takes the install-directory lock
+//! ([`instance_lock`], `main.c:317-349`) before it touches anything a running instance of the same
+//! directory also owns, and releases it on the way out (`main.c:619-621`).
 
 use std::io::Write;
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// What `arg_usage()` prints as the program name (`main.c:89`): the literal string, not
 /// `argv[0]`, so a call through a path or a symlink still reads the way the C help does. The
-/// server root, by contrast, really is derived from `argv[0]` (`main.c:226`).
+/// server root, by contrast, really is derived from `argv[0]` (`main.c:228`).
 pub const PROG_NAME: &str = "bbsd";
 
 /// `arg_options` (`main.c:60-67`), in order and with the same descriptions.
@@ -83,7 +91,7 @@ impl Args {
     }
 }
 
-/// `main.c:197-217`: the two nested scans, with the handlers applied as they are matched.
+/// `main.c:198-218`: the two nested scans, with the handlers applied as they are matched.
 pub fn parse(argv: &[String]) -> Args {
     let mut flags = Flags::default();
 
@@ -130,7 +138,7 @@ pub fn usage(prog: &str) -> String {
     out
 }
 
-/// `APP_INFO` (`common.c:17`): `PACKAGE_STRING " build (x86_64) on " __DATE__ " " __TIME__`.
+/// `APP_INFO` (`common.c:22`): `PACKAGE_STRING " build (x86_64) on " __DATE__ " " __TIME__`.
 pub fn app_info() -> String {
     format!(
         "lbbs-rust {} build ({})",
@@ -139,7 +147,7 @@ pub fn app_info() -> String {
     )
 }
 
-/// `COPYRIGHT_INFO` (`common.c:26-30`), reproduced with the original author line kept.
+/// `COPYRIGHT_INFO` (`common.c:31-35`), reproduced with the original author line kept.
 pub const COPYRIGHT_INFO: &str = concat!(
     "Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>\n",
     "This program comes with ABSOLUTELY NO WARRANTY.\n",
@@ -202,7 +210,7 @@ fn flag_line(key: &str, value: &str) -> String {
     out
 }
 
-/// `main.c:226-238`: `chdir(dirname(argv[0]))` and then `chdir("..")`.
+/// `main.c:227-239`: `chdir(dirname(argv[0]))` and then `chdir("..")`.
 ///
 /// The daemon loads every path relative to the server root, which the C executable assumes is
 /// one level above the directory it was started from.
@@ -250,7 +258,7 @@ pub fn enter_server_root(argv0: &str) -> Result<PathBuf, RootError> {
     Ok(root.canonicalize().unwrap_or(root))
 }
 
-/// `main.c:241-246`: the locale C installs, and refuses to start without. It is the locale
+/// `main.c:242-247`: the locale C installs, and refuses to start without. It is the locale
 /// libc's `strftime` writes an article cache header in, which is the one place the port hands a
 /// formatted string rather than a byte it copied.
 #[cfg(unix)]
@@ -338,6 +346,121 @@ unsafe fn fork() -> Result<i32, DaemonError> {
         return Err(DaemonError(errno(&std::io::Error::last_os_error())));
     }
     Ok(pid)
+}
+
+/// The descriptor of the install-directory lock, the port of the `bbsd_lock_fd` static
+/// (`common.c:129-133`). C caches it so one process can ask twice (`common.c:145-148`); the port
+/// caches the `File` that owns it, so closing — and with it releasing — happens when the slot is
+/// emptied or the process leaves.
+static INSTANCE_LOCK: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// `main.c:330-346`: the two refusals are picked by the `errno` the lock call leaves behind.
+#[derive(Debug)]
+pub enum InstanceLockError {
+    /// Another `bbsd` of this install directory holds it. C reports `EWOULDBLOCK`; the port keeps
+    /// the number so the log line reads the way the C one does.
+    Contended { errno: i32, install_dir: String },
+    /// Anything else: the file could not be opened, or the lock could not be trusted. The C arm
+    /// says so in one sentence whatever the number was.
+    Unavailable(i32),
+}
+
+impl std::fmt::Display for InstanceLockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InstanceLockError::Contended { errno, install_dir } => write!(
+                f,
+                "bbsd_instance_lock({}) error ({errno}): another bbsd is running from this \
+                 install directory ({install_dir}), refusing to start; fuser(1) on that file \
+                 lists the processes holding the lock",
+                crate::paths::VAR_BBSD_LOCK
+            ),
+            InstanceLockError::Unavailable(errno) => write!(
+                f,
+                "bbsd_instance_lock({}) error ({errno}): cannot open the install directory lock, \
+                 refusing to start",
+                crate::paths::VAR_BBSD_LOCK
+            ),
+        }
+    }
+}
+
+impl std::error::Error for InstanceLockError {}
+
+impl InstanceLockError {
+    /// `main.c:332-336`: the contended refusal names the directory it could not take, and falls
+    /// back to `"?"` when even the current one cannot be read.
+    fn contended(errno: i32) -> Self {
+        let install_dir = std::env::current_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "?".to_string());
+        InstanceLockError::Contended { errno, install_dir }
+    }
+}
+
+/// Open `path` and take its non-blocking exclusive lock, the body of `bbsd_instance_lock()`
+/// (`common.c:150-172`). The caller owns the returned descriptor: closing it is the release.
+///
+/// `flock` is per open file description, so a second handle to the same file within one process
+/// contends exactly as another process would — which is what makes `acquire_instance_lock` the
+/// testable half and [`instance_lock`] the one that has to remember it holds the lock.
+pub fn acquire_instance_lock(path: &Path) -> Result<std::fs::File, InstanceLockError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    // `open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600)`. std marks every descriptor it opens
+    // close-on-exec, so the `O_CLOEXEC` is already there; the mode has no Windows counterpart and
+    // the ACL a fresh file inherits from `var/` stands in for it there.
+    #[cfg(unix)]
+    options.mode(0o600);
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(err) => return Err(InstanceLockError::Unavailable(errno(&err))),
+    };
+
+    // The retry arm is C's: only a pending signal is worth asking again, since nothing else that
+    // a non-blocking lock can answer is going to change on its own.
+    #[cfg(unix)]
+    let locked = loop {
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc == 0 {
+            break Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::EINTR) {
+            break Err(err);
+        }
+    };
+    #[cfg(not(unix))]
+    let locked = file.try_lock().map_err(std::io::Error::from);
+
+    match locked {
+        Ok(()) => Ok(file),
+        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+            Err(InstanceLockError::contended(errno(&err)))
+        }
+        Err(err) => Err(InstanceLockError::Unavailable(errno(&err))),
+    }
+}
+
+/// `bbsd_instance_lock()` (`common.c:135-173`), for the daemon that takes the directory once at
+/// startup and keeps it until it exits. `install_dir` is the server root, so the lock sits next to
+/// the pool anchors like C's relative `VAR_BBSD_LOCK` does.
+pub fn instance_lock(install_dir: &Path) -> Result<(), InstanceLockError> {
+    let mut slot = INSTANCE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    if slot.is_some() {
+        return Ok(());
+    }
+    let file = acquire_instance_lock(&install_dir.join(crate::paths::VAR_BBSD_LOCK))?;
+    *slot = Some(file);
+    Ok(())
+}
+
+/// `bbsd_instance_unlock()` (`common.c:175-185`): drop this process' reference, idempotent.
+/// Anything that inherited the descriptor keeps the lock until it is gone, which is the note the C
+/// parent carries at `main.c:619`.
+pub fn instance_unlock() {
+    let mut slot = INSTANCE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    *slot = None;
 }
 
 /// Write a message where C used `fprintf(stderr, …)` for the argument handlers and `APP_INFO`.

@@ -1,6 +1,6 @@
 //! Filesystem layout, mirroring the `CONF_*` / `DATA_*` / `VAR_*` tables in `src/common.c`.
 //! All paths are relative to the server root, which the C daemon derives from its own
-//! executable location (`main.c:226-238`).
+//! executable location (`main.c:227-239`).
 
 pub const CONF_BBSD: &str = "conf/bbsd.conf";
 pub const CONF_MENU: &str = "var/menu_merged.conf";
@@ -33,12 +33,18 @@ pub const DATA_READ_HELP: &str = "data/read_help.txt";
 pub const DATA_EDITOR_HELP: &str = "data/editor_help.txt";
 pub const VAR_BBS_TOP: &str = "var/bbs_top.txt";
 
+/// `VAR_BBSD_LOCK` (`common.c:73`): the instance lock that keeps one install directory to a single
+/// `bbsd`. It sits next to the pool anchors inside the directory, so a second install on the same
+/// host gets its own (`common.c:68-70`), and it is never unlinked: a lock file that gets replaced
+/// lets two holders lock two different inodes.
+pub const VAR_BBSD_LOCK: &str = "var/bbsd.lock";
+
 pub const VAR_ARTICLE_CACHE_DIR: &str = "var/articles";
 pub const VAR_GEN_EX_MENU_DIR: &str = "var/gen_ex";
 pub const VAR_SECTION_AID_LOC_DIR: &str = "var/section_aid_loc";
 pub const VAR_CHICKEN_DIR: &str = "var/chicken";
 
-/// Files preloaded into memory at startup, in the C order (`common.c:70-82`).
+/// Files preloaded into memory at startup, in the C order (`common.c:80-92`).
 pub const DATA_FILES_STARTUP: [&str; 12] = [
     DATA_WELCOME,
     DATA_REGISTER,
@@ -102,7 +108,7 @@ pub const USER_INTRO_MAX_LINE: usize = 10;
 /// up to three masters, the NUL excluded.
 pub const MASTER_LIST_BYTES: usize = (USERNAME_MAX_LEN + 1) * 3;
 
-/// `section_list_constant_t` (`include/section_list.h:19`).
+/// `section_list_constant_t` (`include/section_list.h:23`).
 pub const ARTICLE_TITLE_MAX_LEN: usize = 160;
 pub const ARTICLE_LIMIT_PER_SECTION: i32 = 50000;
 pub const ARTICLE_LIMIT_PER_PAGE: i32 = 20;

@@ -134,7 +134,7 @@ pub fn password_ok(password: &str) -> bool {
         && bytes.iter().all(u8::is_ascii_alphanumeric)
 }
 
-/// `BBS_eula_tm` (`main.c:285`): the agreement counts as updated when `data/eula.txt` is
+/// `BBS_eula_tm` (`main.c:286`): the agreement counts as updated when `data/eula.txt` is
 /// newer than the account's last login.
 pub fn eula_mtime(root: &Path) -> i64 {
     std::fs::metadata(root.join(DATA_EULA))

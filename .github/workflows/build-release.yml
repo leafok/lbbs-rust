@@ -176,12 +176,29 @@ jobs:
         for bin in bbsd gen_top gen_section_menu gen_ex_list; do
         	cp "target/${{ matrix.target }}/release/${bin}${exe}" "${PKG_ROOT}/bin/"
         done
+        # named one by one, like the reference's dist_ lists: a glob would take a file a developer
+        # left in data/ straight into the published package
         cp conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/menu.conf "${PKG_ROOT}/conf/"
-        cp data/*.txt "${PKG_ROOT}/data/"
+        cp data/active_board.txt data/copyright.txt data/editor_help.txt data/eula.txt data/goodbye.txt \
+           data/license.txt data/login_error.txt data/read_help.txt data/register.txt data/version.txt \
+           data/welcome.txt "${PKG_ROOT}/data/"
         if [ -n "${exe}" ]; then
         	"${WINEBIN}" "${PKG_ROOT}/bin/bbsd${exe}" -v
         else
         	"${PKG_ROOT}/bin/bbsd${exe}" -v
+        fi
+
+    # the package is what other people install, and a builder's own tree holds the live
+    # configuration: the database password, the host keys, the CA certificate
+    - name: Check the staged configuration files
+      shell: bash
+      run: |
+        forbidden=$(find "${PKG_ROOT}/conf" -maxdepth 1 -type f \
+        	! -name "*.default" ! -name "menu.conf" ! -name "lbbs.service" ! -name "lbbs.logrotate")
+        if [ -n "${forbidden}" ]; then
+        	echo "${forbidden}" >&2
+        	echo "the staged tree carries generated configuration" >&2
+        	exit 1
         fi
 
     - name: Write BUILD-INFO.txt

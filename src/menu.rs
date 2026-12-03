@@ -13,7 +13,7 @@
 //!
 //! Parsing is all-or-nothing, as in the original: a syntax error, an overlong field, a
 //! depleted screen buffer, or a name the post-pass cannot resolve aborts the whole file,
-//! because `main.c:359` treats a failed `load_menu` as a reason not to start.
+//! because `main.c:408-412` treats a failed `load_menu` as a reason not to start.
 //!
 //! Two of the guards C added to this layer are structural here instead of code: a menu id
 //! reaches its entry through [`MenuSet::menu`] and a menu name through the name dictionary, so
@@ -290,7 +290,7 @@ impl Menu {
 }
 
 /// The parsed tables: one per config file, shared by every session and swapped whole on a
-/// reload, which is what `net_server.c:964` does with `unload_menu` and `load_menu`.
+/// reload, which is what `net_server.c:980-992` does with `unload_menu` and `load_menu`.
 #[derive(Debug, Clone, Default)]
 pub struct MenuSet {
     pub menus: Vec<Menu>,
@@ -363,7 +363,7 @@ pub trait MenuView {
 }
 
 /// Everything visible, for callers that have no privilege model to consult yet, such as the
-/// top-ten menu, which `main.c:369` loads with `allow_exit` and no filtering.
+/// top-ten menu, which `main.c:413-418` loads with `allow_exit` and no filtering.
 pub struct Public;
 
 impl MenuView for Public {

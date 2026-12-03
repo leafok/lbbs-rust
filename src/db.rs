@@ -17,7 +17,7 @@
 //!   has no read or write timeout and no separate connect one, only the pool's `acquire_timeout`.
 //!   The port spends the [`DB_IO_TIMEOUT`] figure on that wait, which is the one it can bound, and
 //!   leaves the socket itself uncapped: a task parked in a read is the session the shutdown drain
-//!   has to escalate over (`net_server.c:900-938`, mirrored by `Gateway::drain` in net.rs).
+//!   has to escalate over (`net_server.c:901-939`, mirrored by `Gateway::drain` in net.rs).
 //! * Column aliases were added where the original selected a bare `UNIX_TIMESTAMP(...)`;
 //!   the expressions themselves are unchanged.
 //!
@@ -144,7 +144,7 @@ impl Db {
 // Bulk load: `section_list_loader.c`
 // ---------------------------------------------------------------------------
 
-/// `load_section_config_from_db` (`section_list_loader.c:63-68`).
+/// `load_section_config_from_db` (`section_list_loader.c:67-72`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SectionRow {
     #[sqlx(rename = "SID")]
@@ -160,7 +160,7 @@ pub struct SectionRow {
     #[sqlx(rename = "write_user_level")]
     pub write_user_level: i16,
     /// `section_config.enable * section_class.enable`, which MySQL widens to `int unsigned`.
-    /// The original feeds it through `atoi` and only tests it for truth (`:161`), and the
+    /// The original feeds it through `atoi` and only tests it for truth (`:165`), and the
     /// product of two `tinyint unsigned` flags is 0 or 1, so it is read as a flag.
     #[sqlx(rename = "enable")]
     pub enable: bool,
@@ -235,7 +235,7 @@ struct MasterNameRow {
     username: Option<String>,
 }
 
-/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`section_list_loader.c:49`): one
+/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`section_list_loader.c:54`): one
 /// run of up to three masters, the NUL excluded.
 const MASTER_LIST_BYTES: usize = crate::paths::MASTER_LIST_BYTES;
 
@@ -277,7 +277,7 @@ impl Db {
         .fetch_all(&self.pool)
         .await?;
 
-        // `section_list_loader.c:110-113` appends `"<username> "` per row, each append bounded
+        // `section_list_loader.c:114-117` appends `"<username> "` per row, each append bounded
         // by the room left in the buffer, so a third long name is cut short and loses its
         // trailing space. `user_list.username` is `varchar(20)`, wider than the 12 the buffer
         // budgets, which is what makes the truncation reachable.
@@ -352,7 +352,7 @@ impl Db {
 // Users and presence: `user_list.c`, `login.c`
 // ---------------------------------------------------------------------------
 
-/// The enabled roster (`user_list.c:171-176`). The username ordering is load-bearing: it fixes both the
+/// The enabled roster (`user_list.c:174-179`). The username ordering is load-bearing: it fixes both the
 /// display order and the index the binary search runs over.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct UserRow {
@@ -447,7 +447,7 @@ impl Db {
     }
 
     /// The "login count" shown on the top page is the highest log id, not a row count
-    /// (`user_list.c:384`).
+    /// (`user_list.c:387`).
     pub async fn login_count(&self) -> Result<Option<i32>, sqlx::Error> {
         sqlx::query("SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1")
             .fetch_optional(&self.pool)

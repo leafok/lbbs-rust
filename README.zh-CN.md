@@ -16,7 +16,7 @@
 | --- | --- |
 | 名称 | LBBS (Leaflet BBS Daemon) |
 | 版本 | 1.10.0 |
-| 语言 | C（`src/*.c`、`include/*.h` 与 `tests/*.c` 共 46,222 行：服务器 30,051 行，其余是它自己的测试程序） |
+| 语言 | C（`src/*.c`、`include/*.h` 与 `tests/*.c` 共 47,414 行：服务器 30,484 行，其余是它自己的测试程序） |
 | 许可证 | GPL-3.0-or-later |
 | 原作者 | Leaflet &lt;leaflet@leafok.com&gt; |
 | 与本项目同级的参考副本 | `../lbbs` —— 所有 `file.c:NNN` 引用的落点；某一轮需要改动它时，改动会提交在那里 |
@@ -151,26 +151,26 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 
 | Rust 文件 | 源码行数 | 对应 C | 职责 | 状态 |
 | --- | ---:| --- | --- | --- |
-| [src/paths.rs](src/paths.rs) | 120 | `include/bbs.h` 等 | 屏幕尺寸缺省值、各字段长度、路径名等常量 | 完成 |
+| [src/paths.rs](src/paths.rs) | 126 | `include/bbs.h` 等 | 屏幕尺寸缺省值、各字段长度、路径名等常量 | 完成 |
 | [src/config.rs](src/config.rs) | 321 | `src/init.c` | 读取 `conf/bbsd.conf` | 完成 |
 | [src/text.rs](src/text.rs) | 290 | `src/str_process.c` | 显示宽度（全角=2 列、闭合的控制序列=0 列）、一行占多少字节与折行计算 | 完成 |
 | [src/term/mod.rs](src/term/mod.rs) | 1099 | `src/io.c` | 字节管道、GBK 转码、`prints`/`iflush`、`igetch`、客户端的窗口尺寸，以及裸 `ESC` 交给下一个键的那个参数 | 完成 |
 | [src/term/key.rs](src/term/key.rs) | 493 | `src/io.c` | 把 ESC 序列翻译成按键码，并丢掉负载始终没来的序列 | 完成 |
 | [src/screen.rs](src/screen.rs) | 910 | `src/screen.c` | 清屏、回显接管 `set_input_echo`、行输入 `str_input`、分页器 `display_data`、最小尺寸提示页 | 完成 |
 | [src/db.rs](src/db.rs) | 1414 | `src/database.c` 等 | 经 sqlx 访问 MySQL | 完成 |
-| [src/board.rs](src/board.rs) | 1150 | `src/section_list_loader.c` | 版块/帖子/用户的内存池 | 完成 |
+| [src/board.rs](src/board.rs) | 1169 | `src/section_list.c` | 版块/帖子/用户的内存池 | 完成 |
 | [src/browse.rs](src/browse.rs) | 2346 | `src/section_list_display.c`、`src/section_list_loader.c`、`src/menu_proc.c`（两个精华区入口） | 帖子列表、列表按键、阅读帖子、阅读位置文件，以及版块精华区树的浏览与树里读一篇帖子 | 完成 |
 | [src/editor.rs](src/editor.rs) | 1872 | `src/editor.c` | 全屏编辑器：行列、窗口、状态行、按键、ESC 配色助手、窗口变化后的重排 | 完成 |
 | [src/post.rs](src/post.rs) | 1088 | `src/article_post.c`、`src/article_del.c`、`src/article_op.c` | 发帖、回复、修改、删除、精华标记、一篇帖子的网页链接，以及各个写入动作自己的事务 | 完成 |
 | [src/viewlog.rs](src/viewlog.rs) | 210 | `src/article_view_log.c` | 记录该用户读过哪些帖子 | 完成 |
 | [src/favorlog.rs](src/favorlog.rs) | 266 | `src/article_favor.c` | 记录该用户收藏了哪些帖子 | 完成 |
 | [src/favorlist.rs](src/favorlist.rs) | 550 | `src/article_favor_display.c`、`src/article_favor.c`（取页）、`src/menu_proc.c`（`FAVOR_TOPIC` 菜单项） | 我收藏的主题列表：两个名称栏目、就地取消收藏、每行通向的看板，以及随窗口变化的翻页 | 完成 |
-| [src/roster.rs](src/roster.rs) | 491 | `src/user_list_loader.c`、`src/user_stat.c` | 在线用户列表与发帖数统计 | 完成 |
+| [src/roster.rs](src/roster.rs) | 491 | `src/user_list.c`、`src/user_stat.c` | 在线用户列表与发帖数统计 | 完成 |
 | [src/userinfo.rs](src/userinfo.rs) | 486 | `src/user_info_display.c`、`src/user_list_display.c`（查找）、`src/bbs.c`（等级与星座表） | 一个用户的资料页，以及通向它的用户名查找 | 完成 |
 | [src/user_info_update.rs](src/user_info_update.rs) | 325 | `src/user_info_update.c`、`src/menu_proc.c`（那两个资料条目） | 说明档与签名档两个编辑器：取 `user_pubinfo` 的一列走一遍编辑器，过敏感词、数行数，再写回去 | 完成 |
 | [src/userlist.rs](src/userlist.rs) | 528 | `src/user_list_display.c`、`src/menu_proc.c`（两个花名册入口） | 线上使用者与已注册用户两页：标题、栏目、按窗口高度的翻页，以及在两页之间走动的按键 | 完成 |
-| [src/loader.rs](src/loader.rs) | 1011 | `src/section_list_loader.c` | 增量刷新任务、它顺带写出的文章缓存文件、每个版块那棵精华区菜单，以及加载进程死了之后那次重新拉起 | 完成 |
-| [src/cache.rs](src/cache.rs) | 552 | `src/article_cache.c` | 以三种宽度渲染与读取 `var/articles/<cols>/<CID>` 及其行偏移表 | 完成 |
+| [src/loader.rs](src/loader.rs) | 1219 | `src/section_list_loader.c` | 增量刷新任务、它顺带写出的文章缓存文件、每个版块那棵精华区菜单，以及加载进程死了之后那次重新拉起 | 完成 |
+| [src/cache.rs](src/cache.rs) | 554 | `src/article_cache.c` | 以三种宽度渲染与读取 `var/articles/<cols>/<CID>` 及其行偏移表 | 完成 |
 | [src/data_file_mgr.rs](src/data_file_mgr.rs) | 267 | `src/data_file_mgr.c`、`src/bbs_cmd.c`（`DATAMGR` 那条） | `@DATAMGR` 列表：按编号选一份站点固定文字，编辑、预览，再把结果同时写回安装的那份和它的 `.user` 副本 | 完成 |
 | [src/menu.rs](src/menu.rs) | 1481 | `src/menu.c` | `menu.conf` 解析与页面跳转 | 解析/跳转完成，功能本体未完成 |
 | [src/lml.rs](src/lml.rs) | 542 | `src/lml.c` | LML 标记渲染 | 完成 |
@@ -185,7 +185,7 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 | [src/bbs.rs](src/bbs.rs) | 668 | `src/bbs_main.c`、`src/bbs_cmd.c` | 会话自身的执行顺序（含回显接管）、`bbs_center` 及窗口变化重绘 | 菜单循环完成，`conf/menu.conf` 绑定的每个动作都有处理函数（收藏目录那个是菜单过滤条件，不是动作） |
 | [src/net.rs](src/net.rs) | 504 | `src/net_server.c` | accept、连接数限制、优雅退出时先打招呼再逐个中止在册会话那两趟 | 完成 |
 | [src/ssh.rs](src/ssh.rs) | 570 | `src/net_server.c`（libssh 那一半） | 宿主密钥、密码认证、会话通道，以及客户端申请的 pty 窗口和之后的每次变更 | 完成 |
-| [src/main.rs](src/main.rs) | 522 | `src/main.c`、`src/net_server.c` | 启动顺序、信号处理、`SIGHUP` 重载、退出 | 完成 |
+| [src/main.rs](src/main.rs) | 540 | `src/main.c`、`src/net_server.c` | 启动顺序、信号处理、`SIGHUP` 重载、退出 | 完成 |
 | [src/batch.rs](src/batch.rs) | 264 | `utils/lib/db_open.inc.php` + 三个脚本里反复出现的那几行 | 一个生成工具的完整一生：参数、服务器根目录、`conf/bbsd.conf`、数据库，以及脚本自己的 stdout 文字与退出码 | 完成 |
 | [src/section_list.rs](src/section_list.rs) | 149 | `utils/lib/section_list.inc.php` | 生成工具要走的那棵分类/版块树，附带调用方自己的每版数据 | 完成 |
 | [src/gen_top.rs](src/gen_top.rs) | 158 | `utils/bin/gen_top.php` | `var/bbs_top.txt` 与 `var/bbs_top_menu.conf`：本周十篇最热帖子 | 完成 |
@@ -193,12 +193,12 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 | [src/gen_ex_list.rs](src/gen_ex_list.rs) | 286 | `utils/bin/gen_ex_list.php` | 被守护进程标了记的每个版块，各写出一个 `var/gen_ex/<SID>` 精华区树 | 完成 |
 | [src/bin/gen_top.rs](src/bin/gen_top.rs)、[gen_section_menu.rs](src/bin/gen_section_menu.rs)、[gen_ex_list.rs](src/bin/gen_ex_list.rs) | 30 | `php utils/bin/*.php` 那几行 crontab | 三个可执行文件：调用三个生成工具，把脚本的退出码原样交回给 shell | 完成 |
 
-另有 [src/daemon.rs](src/daemon.rs)（352 行，命令行与后台化）、[src/systemd.rs](src/systemd.rs)（127 行，不依赖 libsystemd 的 `sd_notify`）、[src/log.rs](src/log.rs)（404 行，两个日志文件）、[src/state.rs](src/state.rs)（304 行，加载器发布、会话读取的共享状态）。
+另有 [src/daemon.rs](src/daemon.rs)（475 行，命令行与后台化）、[src/systemd.rs](src/systemd.rs)（127 行，不依赖 libsystemd 的 `sd_notify`）、[src/log.rs](src/log.rs)（404 行，两个日志文件）、[src/state.rs](src/state.rs)（304 行，加载器发布、会话读取的共享状态）。
 
-`src/` 里的服务器代码 27,038 行，`tests/test_<模块>.rs` 里的测试 18,717 行（有测试的模块各一个文件，与 C 把测试放在
-`tests/test_<名字>.c` 的做法一致），合计 45,755 行。每个测试文件由它要测的模块用
-`#[cfg(test)] #[path = "../tests/test_<模块>.rs"] mod tests;` 拉回去，因此照样看得见该模块的私有项。共 688 个
-测试：库 682 个、可执行文件 6 个。其中 674 个只读代码仓库里的东西，另外 14 个默认跳过，因为它们要连真实数据库、
+`src/` 里的服务器代码 27,414 行，`tests/test_<模块>.rs` 里的测试 18,957 行（有测试的模块各一个文件，与 C 把测试放在
+`tests/test_<名字>.c` 的做法一致），合计 46,371 行。每个测试文件由它要测的模块用
+`#[cfg(test)] #[path = "../tests/test_<模块>.rs"] mod tests;` 拉回去，因此照样看得见该模块的私有项。共 694 个
+测试：库 688 个、可执行文件 6 个。其中 680 个只读代码仓库里的东西，另外 14 个默认跳过，因为它们要连真实数据库、
 读真实生成的文件。
 
 > 数字会随开发变化。以 `cargo test --lib` 的输出为准。
@@ -244,6 +244,8 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
     loader——C 那边靠 `fork()` 把游标交给了子进程，而 [`loader::supervise`](src/loader.rs) 照父进程回收循环的样子
     重新拉起它，用的是启动时的游标而不是日志的末尾。`last_article_op_log_mid` 是一次扫描够得着
     `bbs_article_op` 的前提，另起一个空白 loader 的循环只会不停地追加新帖，老帖的改动一条也看不见。
+    帖子还没进池的那条操作会让这一趟就地结束，加载器会数同一条记录连续挡住了多少趟：到六十趟就喊出来，
+    报出这一条与它手上最新的帖子（`section_list_loader.c:502-514`）。
 13. **连接数限制**：总量 `bbs_max_client` 与单 IP `bbs_max_client_per_ip`，计数方式与 C 父进程一致，
     日志行也一致。
 14. **SSH**：用 russh 复用同一批宿主密钥，只提供密码认证、同样三次尝试、一条会话通道，
@@ -292,7 +294,7 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 20. **生成文章缓存。** [`cache::generate_all`](src/cache.rs) 与 C 的
     `article_cache_generate_all` 逐字节一致，按 `ARTICLE_CACHE_WIDTHS`（`article_cache.c:46`）的每个档位各渲一份——
     80、120、160 列——加载器在每收录一帖、每重放一个 `'M'` 之后都会调用它
-    （`section_list_loader.c:334`、`:551`），所以 `var/articles/<cols>/<CID>` 会自己出现——帖子落库后一秒之内，
+    （`section_list_loader.c:347`、`:610`），所以 `var/articles/<cols>/<CID>` 会自己出现——帖子落库后一秒之内，
     与 C 相同。已经存在的那一档不会被重写，而是原样留着（`article_cache.c:169-175`）：一个内容 ID 的正文本就
     不会变。参考端自己的那套缓存测试（`tests/test_article_cache.c`）在这里逐个测试复演：写同样的文章，再拿
     本项目自己的一套终端模型把文件读回来对。
@@ -349,7 +351,7 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
     帖子列表的 `x` 键（`VIEW_EX_DIR`，`section_list_display.c:1606-1616`）与上位菜单的 `@LIST_EX_SECTION`
     （`menu_proc.c:284-301`），树里的帖子由 `view_ex_article`（`menu_proc.c:219-282`）读出。树就是第 25 条写出的
     `var/gen_ex/<SID>`，由加载器每个版块解析一次——也就是 C 的 `load_section_config_from_db` 里 `update_gen_ex`
-    那一半（`section_list_loader.c:163-180`）——再用 `Arc` 共享出去，替掉 C 每读一次都要重新 attach 的共享内存。
+    那一半（`section_list_loader.c:167-184`）——再用 `Arc` 共享出去，替掉 C 每读一次都要重新 attach 的共享内存。
     C 分得清的三种情形照旧分开：`ex_menu_tm` 还是 0 的版块打印「该版块精华区未开放」并等一个键；加载器读不出来的
     菜单等同于 `get_menu_shm_readonly` 失败，时间戳留在原处，下一轮再试；`VIEW_EX_ARTICLE` 指的帖子不在，树原样
     留在屏上。精华区的分页器只写 `display_ex_article_key_handler` 那一条状态栏（`menu_proc.c:204-217`）：没有
@@ -396,31 +398,31 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
     既不是按键也不是超时：两处循环都会接住它，先在一个低于 80x24 的窗口上等，再重画各自负责的部分并重置时钟——
     顶级菜单是面板、页眉、页脚和菜单（`bbs_main.c:208-222`），十大热门是页眉、页脚和那十行（`menu_proc.c:350-360`）。
 31. **累计访问人次**——欢迎页引用的那个访问总数，C 是在取在线列表的那一趟里读的，并没有自己的日程
-    （[`user_list.c:372`](../lbbs/src/user_list.c)，从 `:618-667` 走过去）。重载先查在线列表，再
+    （[`user_list.c:375`](../lbbs/src/user_list.c)，从 `:662-711` 走过去）。重载先查在线列表，再
     `SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1`，两个数一起发布出去
-    （[`loader::Loader::reload_online`](src/loader.rs)）；`:396-403` 两个分支都会赋值，所以日志表是空的就把
+    （[`loader::Loader::reload_online`](src/loader.rs)）；`:399-406` 两个分支都会赋值，所以日志表是空的就把
     访问总数发布成 `0`，而不是留着上一趟量到的数。
 32. **命令行那几样各打印什么**——`bbsd -h` 报的是 `arg_usage()` 报的字面 `bbsd`
     （[`daemon::PROG_NAME`](src/daemon.rs)），不是 shell 敲进来那条路径；`bbsd -C` 每个方括号里的答案都落在第 24 列，
     与 C 的制表位一致（[`daemon::flag_line`](src/daemon.rs)）；`@RELOADCONF` 在屏幕上回一句 `已发送指令` 再回菜单
     （[`bbs::Action::ReloadConf`](src/bbs.rs)、`menu_proc.c:157-175`），而不是向没人按的按键发问。
 33. **加载路径写下的那几行**——池子装载完，报出来的就是 C 报的样子：花名册的
-    `Rebuild index of %d users, last_uid=%d` 和 `Loaded %d users`（`user_list.c:245`/`:250`）、置顶链表和标记不一致时
-    那两句 `Inconsistent state found: article %d …`（`section_list.c:1101`/`:1144`），以及一趟配置重载成功时写在
-    common 流上的 `Reload section config successfully`（`section_list_loader.c:762`）——这几句都有测试把两条流抓下来
-    逐字节比对。`Count of page exceed limit in section %d`（`section_list.c:1359`）是例外：它只在越过
+    `Rebuild index of %d users, last_uid=%d` 和 `Loaded %d users`（`user_list.c:248`/`:253`）、置顶链表和标记不一致时
+    那两句 `Inconsistent state found: article %d …`（`section_list.c:1184`/`:1227`），以及一趟配置重载成功时写在
+    common 流上的 `Reload section config successfully`（`section_list_loader.c:845`）——这几句都有测试把两条流抓下来
+    逐字节比对。`Count of page exceed limit in section %d`（`section_list.c:1442`）是例外：它只在越过
     `PAGE_INDEX_CAPACITY`（[`paths.rs`](src/paths.rs)，按 `section_list.h:26-27` 每版 50 000 帖、每页 20 帖算出来是
     2 500 页）时才打印，所以这一句移植了却没被演练过。加载器自己的计数是格式化进消息本身的，
     没有当作 tracing 字段传，因为 C 的一行日志就是一个字符串——见
     [`log::format_line`](src/log.rs) 和钉住这一点的测试。
 34. **两个跟着配置走的限制**——accept 那道关卡拿当前活着的会话数与重载刚发布的
-    `bbs_max_client` 比较（[`net::Gateway::reserve_total`](src/net.rs)），这正是 `net_server.c:1093` 每次 accept 都做一遍的
+    `bbs_max_client` 比较（[`net::Gateway::reserve_total`](src/net.rs)），这正是 `net_server.c:1094` 每次 accept 都做一遍的
     `SYS_child_process_count < BBS_max_client`；因为地址被拒的那条连接会把总名额交回去，不会每拒一次漏一个。
     回复的标题缓冲也按 C 的数组来（[`post::TITLE_REPLY_BUF_LEN`](src/post.rs)）：
     `BBS_article_title_max_len + sizeof("Re: ")` 把结尾那个 `'\0'` 多算了一遍（`article_post.c:763`），所以是 165 字节，
     不是新发帖的 161（`:44`）。
 35. **把客户端的窗口尺寸当成状态**——不再有哪一屏是按固定 80x24 排的。telnet 客户端的 `NAWS` 应答是从字节流里
-    读出来的（`IAC`/`SB` 外壳根本到不了 GBK 转码器，会话在第一个画面之前就发出 `DO NAWS`，`net_server.c:491-498`），
+    读出来的（`IAC`/`SB` 外壳根本到不了 GBK 转码器，会话在第一个画面之前就发出 `DO NAWS`，`net_server.c:492-499`），
     SSH 客户端的 `pty_request` 与之后的每次 `window-change` 经 russh 到达，两者都落进同一份
     [`ScreenSize`](src/term/mod.rs)，由会话与它的传输层共享——这是 C 那两个进程全局变量的替身。`set` 只记录请求，
     下一次读键时才应用并回答 `KEY_RESIZE`（`io.h:28`），也就是 C 的 `io_screen_set_size`/`io_screen_take_resize`
@@ -593,7 +595,10 @@ systemd 那边不需要 libsystemd：`Type=notify` 要等的三个状态由进�
 用 telnet 连接时请加 `-c`：服务器会要求客户端停止本地回显，加 `-c` 可以避免协商完成前字符被显示两次。
 
 > **同一个数据库同时只跑一个前端。** 本仓库的 `bin/bbsd` 和 C 版的 `bbsd` 写的是同样的
-> `user_online`、`visit_log` 行；一起跑不会损坏数据，但在线列表和计数会重复。
+> `user_online`、`visit_log` 行；一起跑不会损坏数据，但在线列表和计数会重复。**同一套安装目录**
+> 里的两个 `bbsd` 则会被直接拒绝：守护进程在动到运行中的实例所拥有的任何东西之前先拿走
+> `var/bbsd.lock`（`main.c:317-349`、[`daemon::instance_lock`](src/daemon.rs)），拒绝的那行日志会写出目录名，
+> 并指出用 `fuser(1)` 能看到持锁的进程。
 
 游客会话能一路走完：两个提示、欢迎页、登录、上位菜单、讨论区组、版块、帖子列表，以及一篇真实帖子。
 本地的 `tools/guest_smoke.py` 驱动的就是这条路径，它停在权限门口，因此不会写任何东西；对着上面启动的服务跑
@@ -652,7 +657,9 @@ sudo make uninstall PREFIX=/opt/lbbs
 `conf/lbbs.logrotate` 分别由 [conf/lbbs.service.in](conf/lbbs.service.in) 和
 [conf/lbbs.logrotate.in](conf/lbbs.logrotate.in) 按上面的前缀和账号渲染出来。不搬的是 `.gitignore` 点名的一切——
 含凭据的 `conf/bbsd.conf` 等现用文件、`conf/ca_cert.pem`、SSH 主机密钥——它们属于这台机器，迁移安装时自己复制。
-`make uninstall` 只删 `make install` 写下的那些文件，`log/`、`var/` 和现用配置原样留着。
+`make uninstall` 只删 `make install` 写下的那些文件，`log/`、`var/` 和现用配置原样留着。这些文件名在脚本和发布打包
+那一步里逐个写死，与参考实现把 `dist_` 列表一项一项列出来一致：用通配符会把开发者留在 `data/` 里的文件一并装进去，
+而发布包暂存下来的 `conf/` 检查的正是这一点。
 
 Linux 上 unit 落到 `/etc/systemd/system/lbbs.service`，logrotate 片段落到 `/etc/logrotate.d/lbbs`。unit 就是 C 那份
 原样——`Type=notify`、`ExecStart=<prefix>/bin/bbsd -f`、`KillSignal=SIGTERM`、`ExecReload=/bin/kill -HUP $MAINPID`
@@ -699,6 +706,7 @@ lbbs-rust/                      ← 服务器根目录（见 7.3）
 │   ├── chicken/<UID>          ← 一个用户的电子小鸡记录，旁边还有一份 chicken/log；这个目录启动时创建
 │   ├── articles/<cols>/<CID>  ← 帖子正文，每个宽度档位一份——这是数据不是配置，见下文
 │   ├── section_aid_loc/<UID>  ← “最后读到哪”的状态，随浏览写入
+│   ├── bbsd.lock              ← 运行中的 `bbsd` 握着的安装目录锁，从不删除（见第 7.3 节）
 │   └── known_hosts            ← 本站往外穿梭时，对面那台机器的密钥，第一次连上时记下
 └── log/                       ← bbsd.log 与 error.log
 ```
@@ -808,19 +816,20 @@ Rust 里这些路径集中放在 [src/paths.rs](src/paths.rs)，
 | 每个连接 `fork()` | Tokio 任务，单进程 | 安全性、资源占用，且 MySQL 连接数大幅下降 |
 | 进程全局 `BBS_*` | `Session` / `AppState` 字段 | 多会话共用一个进程后，状态必须显式 |
 | POSIX 共享内存 + 信号量 + `mprotect` | `Arc<RwLock<...>>` | 同上 |
+| `shm_name_set()` 把安装目录折进每个内存池的名字——目录的 FNV-1a 哈希接上文件名主体，写成 `/%s_%.*s_%08llX`（`shm_name.h:51-109`）；macOS 只接受 31 个字符以内的名字，那里就只留整条路径的 48 位哈希——两组信号量改用固定的 `ftok` project id（`SECTION_LIST_SEM_PROJ_ID`，`section_list.c:49`；`USER_LIST_SEM_PROJ_ID`，`user_list.c:55`），这样被杀掉的上一轮留下的集合还能被算回同一个 key，并且只有 `sem_perm.cuid` 是自己时才回收（`section_list.c:551-588`、`user_list.c:509-547`） | 进程内每个池一个 `Arc<RwLock<...>>`（[`state.rs`](src/state.rs)） | 移植版不给任何内核对象命名，既不会和另一套安装撞名，也不会在被杀之后留下没人回收的集合。它和 C 真正共有的是自己 `var/` 下的那些文件，而安装目录锁（[`daemon::instance_lock`](src/daemon.rs)）就是拦住第二个 `bbsd` 不去重写它们的那一步（`main.c:317-349`） |
 | 屏幕网格是进程全局变量 `screen_rows`/`screen_cols`（`io.c:65-66`），`io_screen_set_size` 只记录一次请求，由 `io_screen_take_resize` 真正应用（`io.c:91-152`） | 每个会话一个 `Arc<ScreenSize>`，同时交给它的传输层（[`term::ScreenSize`](src/term/mod.rs)） | C 的那两步必须保留——窗口变化从另一个线程到达时，读取方还握着按旧网格算出的位置——而把网格放在会话而不是进程里，才让尺寸不同的两个客户端共用一个守护进程 |
 | `db_escape_string`（`database.c:38-48`）+ `sprintf` 拼 SQL | sqlx **绑定参数** | 从根上消除 SQL 注入这一类问题 |
 | 事务一直开着，靠 `mysql_close` 收尾 | 每条路径显式 `commit` / `rollback` | 连接池里带着未结束的事务还回去，会坑到下一个使用者 |
-| `db_open()` 给每个句柄装上 `db_set_timeouts()` 的等待：连接 3 秒、读和写各 10 秒（`database.h:23-24`、`database.c:50-67`，在 `database.c:88-94` 生效） | 那 10 秒花在连接池的 `acquire_timeout` 上（[`db.rs`](src/db.rs)） | sqlx 没有给 MySQL 连接暴露套接字级别的读、写或连接超时，移植只能给它叫得出名字的那个等待设上限。卡在套接字读上的任务，正是收尾时 `SIGKILL` 那一趟要数的（`net_server.c:915-925`）；中止它是移植唯一能打断这种读的办法。 |
+| `db_open()` 给每个句柄装上 `db_set_timeouts()` 的等待：连接 3 秒、读和写各 10 秒（`database.h:23-24`、`database.c:50-67`，在 `database.c:88-94` 生效） | 那 10 秒花在连接池的 `acquire_timeout` 上（[`db.rs`](src/db.rs)） | sqlx 没有给 MySQL 连接暴露套接字级别的读、写或连接超时，移植只能给它叫得出名字的那个等待设上限。卡在套接字读上的任务，正是收尾时 `SIGKILL` 那一趟要数的（`net_server.c:916-926`）；中止它是移植唯一能打断这种读的办法。 |
 | `setenv("TZ", ...)` + `tzset()` | 记录在 `Session::user_tz` | 改进程环境会泄漏到其他会话 |
-| 重载结束时 `kill(0, SIGUSR1)`，让子进程重读父进程刚加载的东西（`net_server.c:1009`） | [`reload_configuration`](src/main.rs) 发布新的 `Arc` 快照，会话下一次画屏读到的就是它 | 已经没有进程可以发信号了。常驻表的刷新在 C 那边本来就是**定时器**：loader 按 `BBS_section_list_load_interval` 循环（`bbs.c:38`、`section_list_loader.c:843-845`，[`Loader::run`](src/loader.rs) 照此实现），而 `SIGUSR1` 只负责重开日志文件（`bbs_main.c:41-47`），父进程干脆把它忽略了（`main.c:466-471`） |
-| 退出时 C 逐个 `kill((pid_t)p_child->key, SIGKILL)` 遍历 `hash_dict_pid_sockaddr`（`net_server.c:915-925`），然后报一行 `Kill %d of the %d child process listed for this pid, %d process counted is not listed`（`:927-929`） | [`Gateway::kill_listed`](src/net.rs) 中止 [`Gateway::track`](src/net.rs) 记下的每一个会话，[`Gateway::drain`](src/net.rs) 按同样的顺序打印同样三个数 | 这里没有每会话一个的 pid 可以发信号，而中止仍会跑任务的 `Drop`，两道准入计数因此像子进程被回收那样退回去。C 需要动手杀的，就是这里没看见退出标记的那些任务：卡在数据库上、或客户端不再读取的任务。 一个在收尾看向名单之前就已经结束的任务，是从名单里删掉而不是计入已杀，对应 C 那边 `kill()` 返回 `ESRCH`、跳过 `killed++`（`:918-924`）。 |
-| 再往前一趟是同一个遍历：逐个 `kill((pid_t)p_child->key, SIGTERM)`（`net_server.c:881-891`），报一行 `Notify %d of the %d child process listed for this pid, %d process counted is not listed`（`:893-895`）；之后等 `WAIT_CHILD_PROCESS_EXIT_TIMEOUT`＝15 秒（`:73`）才动 `SIGKILL`，再等 `WAIT_CHILD_PROCESS_KILL_TIMEOUT`＝5 秒（`:74`）就不再等下去（`:934-938`） | [`Gateway::drain`](src/net.rs) 的第一趟就是这条同样顺序的报表，数字来自 [`Gateway::listed_running`](src/net.rs)，两个时钟也照抄 | C 的第一个数是那些 `kill()` 真的成功的个数，所以已经离开进程表的子进程只算进中间那个数。移植一次性举起一个共享标志，第一个数因此是名单里**还在跑**的任务——也正是这一趟想要够到的那批，而移植这边不存在 `ESRCH` 这种情况。 |
-| 加载进程自己死了，由父进程的回收循环发现并重新拉起（`net_server.c:766-803`）；若距离上次拉起还不足 `LOADER_PROCESS_RESTART_INTERVAL`（`:75`），就当这是致命故障、整个守护进程退出（`:787-792`）。它有自己的计数 `SYS_loader_process_count`（`common.c:98`），accept 那道关卡（`net_server.c:1093`）不读它（`section_list_loader.c:701`、`:711`） | [`loader::supervise`](src/loader.rs) 按同一条规则重启任务，收尾时用 `main.c:485-541` 那段有上限的等待——先等 10 秒体面退出，再等 5 秒就中止（`main.c:75-76`） | 重启出来的是一个带着**启动时游标**的新 `Loader`，因为 C 那边 fork 继承的就是这个：重新拉起是为了重读那些表，不是接着上一趟跑。一个守护进程生平的第一次死讯总能重启，因为参照时钟是 0 而不是未设置（`net_server.c:594`）。 |
+| 重载结束时 `kill(0, SIGUSR1)`，让子进程重读父进程刚加载的东西（`net_server.c:1010`） | [`reload_configuration`](src/main.rs) 发布新的 `Arc` 快照，会话下一次画屏读到的就是它 | 已经没有进程可以发信号了。常驻表的刷新在 C 那边本来就是**定时器**：loader 按 `BBS_section_list_load_interval` 循环（`bbs.c:38`、`section_list_loader.c:939-941`，[`Loader::run`](src/loader.rs) 照此实现），而 `SIGUSR1` 只负责重开日志文件（`bbs_main.c:41-47`），父进程干脆把它忽略了（`main.c:504-509`） |
+| 退出时 C 逐个 `kill((pid_t)p_child->key, SIGKILL)` 遍历 `hash_dict_pid_sockaddr`（`net_server.c:916-926`），然后报一行 `Kill %d of the %d child process listed for this pid, %d process counted is not listed`（`:928-930`） | [`Gateway::kill_listed`](src/net.rs) 中止 [`Gateway::track`](src/net.rs) 记下的每一个会话，[`Gateway::drain`](src/net.rs) 按同样的顺序打印同样三个数 | 这里没有每会话一个的 pid 可以发信号，而中止仍会跑任务的 `Drop`，两道准入计数因此像子进程被回收那样退回去。C 需要动手杀的，就是这里没看见退出标记的那些任务：卡在数据库上、或客户端不再读取的任务。 一个在收尾看向名单之前就已经结束的任务，是从名单里删掉而不是计入已杀，对应 C 那边 `kill()` 返回 `ESRCH`、跳过 `killed++`（`:919-925`）。 |
+| 再往前一趟是同一个遍历：逐个 `kill((pid_t)p_child->key, SIGTERM)`（`net_server.c:882-892`），报一行 `Notify %d of the %d child process listed for this pid, %d process counted is not listed`（`:894-896`）；之后等 `WAIT_CHILD_PROCESS_EXIT_TIMEOUT`＝15 秒（`:73`）才动 `SIGKILL`，再等 `WAIT_CHILD_PROCESS_KILL_TIMEOUT`＝5 秒（`:74`）就不再等下去（`:935-939`） | [`Gateway::drain`](src/net.rs) 的第一趟就是这条同样顺序的报表，数字来自 [`Gateway::listed_running`](src/net.rs)，两个时钟也照抄 | C 的第一个数是那些 `kill()` 真的成功的个数，所以已经离开进程表的子进程只算进中间那个数。移植一次性举起一个共享标志，第一个数因此是名单里**还在跑**的任务——也正是这一趟想要够到的那批，而移植这边不存在 `ESRCH` 这种情况。 |
+| 加载进程自己死了，由父进程的回收循环发现并重新拉起（`net_server.c:767-804`）；若距离上次拉起还不足 `LOADER_PROCESS_RESTART_INTERVAL`（`:75`），就当这是致命故障、整个守护进程退出（`:788-793`）。它有自己的计数 `SYS_loader_process_count`（`common.c:108`），accept 那道关卡（`net_server.c:1094`）不读它（`section_list_loader.c:784`、`:794`） | [`loader::supervise`](src/loader.rs) 按同一条规则重启任务，收尾时用 `main.c:523-579` 那段有上限的等待——先等 10 秒体面退出，再等 5 秒就中止（`main.c:75-76`） | 重启出来的是一个带着**启动时游标**的新 `Loader`，因为 C 那边 fork 继承的就是这个：重新拉起是为了重读那些表，不是接着上一趟跑。一个守护进程生平的第一次死讯总能重启，因为参照时钟是 0 而不是未设置（`net_server.c:595`）。 |
 
-| 每个监听套接字同时设 `SO_REUSEADDR` **和** `SO_REUSEPORT`（`net_server.c:672-683`） | 只设 `SO_REUSEADDR`（[`net::bind`](src/net.rs)） | 后一个选项是让好几个进程绑同一个端口、由内核把连接分给他们；`fork()` 去掉之后监听的就一个，设上它只会把“另一个 `bbsd` 还在跑”从一次失败的 bind 变成两个守护进程悄悄共用一个端口。现在重启会响亮地失败，而不是并行着互相抢连接。 |
-| 父进程在 `SYS_child_process_count` 里数自己的子进程，每次 accept 拿它和 `BBS_max_client` 比（`net_server.c:1093`） | [`net::Gateway::reserve_total`](src/net.rs) 拿当前活着的会话数与重载刚发布的上限比 | 最早的移植在启动时就把信号量定死了，而那恰恰是 C 那个数永远不可能做到的事：把 `bbs_max_client` 调大调小，下一次的 accept 关卡就跟着动，和 C 一样。 |
-| `arg_usage()` 打印的是字面量 `bbsd`（`main.c:88-90`） | 同样是字面量（[`daemon::PROG_NAME`](src/daemon.rs)） | `argv[0]` 是 shell 敲进来的那条路径，照它打印就会输出 C 从来不会打印的 usage；服务器根目录仍然由 `argv[0]` 推出来，与 `main.c:227` 一致。 |
+| 每个监听套接字同时设 `SO_REUSEADDR` **和** `SO_REUSEPORT`（`net_server.c:673-684`） | 只设 `SO_REUSEADDR`（[`net::bind`](src/net.rs)） | 后一个选项是让好几个进程绑同一个端口、由内核把连接分给他们；`fork()` 去掉之后监听的就一个，设上它只会把“另一个 `bbsd` 还在跑”从一次失败的 bind 变成两个守护进程悄悄共用一个端口。现在重启会响亮地失败，而不是并行着互相抢连接。 |
+| 父进程在 `SYS_child_process_count` 里数自己的子进程，每次 accept 拿它和 `BBS_max_client` 比（`net_server.c:1094`） | [`net::Gateway::reserve_total`](src/net.rs) 拿当前活着的会话数与重载刚发布的上限比 | 最早的移植在启动时就把信号量定死了，而那恰恰是 C 那个数永远不可能做到的事：把 `bbs_max_client` 调大调小，下一次的 accept 关卡就跟着动，和 C 一样。 |
+| `arg_usage()` 打印的是字面量 `bbsd`（`main.c:88-90`） | 同样是字面量（[`daemon::PROG_NAME`](src/daemon.rs)） | `argv[0]` 是 shell 敲进来的那条路径，照它打印就会输出 C 从来不会打印的 usage；服务器根目录仍然由 `argv[0]` 推出来，与 `main.c:228` 一致。 |
 | 未接完的半条序列每次调用都回答 `KEY_TIMEOUT`，而每次回答又把它按新的期限重新留存（`io.c:1531-1545`），所以只要它还在，已经断开的客户端就永远看不到 | [`Terminal::read_key`](src/term/mod.rs#L344) 在传输层报告流结束时丢掉留存字节、回答 `KEY_NULL` | C 的那条序列永远不会过期，因为每次调用都会把期限刷新 |
 | `epoll_wait` 之前用 `ssh_channel_poll` 重新点亮 `sock_read_wait`（`bbs_net.c:1151-1160`），因为 `ssh_channel_write` 之类的 libssh 调用可能已经把通道数据从套接字缓冲区取走了 | [`Outbound::read`](src/bbsnet.rs) 等的是通道自己的消息队列 | russh 的会话任务会把收到的数据直接投进那个队列，没有需要重新点亮的就绪标志，也不存在数据滞留无人读的窗口 |
 | `ESC [ H`、`ESC [ F` 不在 C 的两字节表里（`io.c:1106-1222`），于是被当成正文送进编辑器，画成一个星号 | [`key::decode`](src/term/key.rs) 把它们读成 Home 与 End | xterm 系的客户端发的就是这两个键的这串字节 |

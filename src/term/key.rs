@@ -460,7 +460,7 @@ pub fn decode(buf: &[u8], discard: &mut Discard) -> Decoded {
         }
 
         // A plain byte: `igetch` folds a line feed into a carriage return and the trailing
-        // `KEY_BACKSPACE -> BACKSPACE` (`io.c:1580-1583`) is applied here.
+        // `KEY_BACKSPACE -> BACKSPACE` (`io.c:1578-1582`) is applied here.
         if c == b'\n' {
             return Decoded::Key(CR, idx + 1);
         }

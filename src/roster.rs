@@ -24,7 +24,7 @@ use crate::paths::{
     SESSION_ID_LEN, USERNAME_MAX_LEN,
 };
 
-/// `USER_ACTION_MAP` (`user_list.c:86`): the code a session writes into
+/// `USER_ACTION_MAP` (`user_list.c:89`): the code a session writes into
 /// `user_online.current_action` and the label the roster screens show for it.
 pub const USER_ACTIONS: [(&str, &str); 14] = [
     ("ARTICLE_FAVOR", "浏览收藏"),
@@ -77,7 +77,7 @@ pub struct UserInfo {
 
 impl UserInfo {
     /// One row of the roster query. `id` is assigned by [`Roster::load`], which knows the
-    /// order; the buffers are the `strncpy` bounds of `user_list.c:193-209`.
+    /// order; the buffers are the `strncpy` bounds of `user_list.c:196-212`.
     fn from_row(id: i32, row: &UserRow) -> Self {
         Self {
             id,
@@ -231,7 +231,7 @@ fn cmp_username(prefix: &str, name: &str) -> Ordering {
 /// as no rows like every other range error here.
 fn page_window<T>(items: &[T], page_id: i32, page_size: i32) -> Option<&[T]> {
     let per_page = usize::try_from(page_size).ok()?;
-    // The C parameter test is `page_size <= 0` (`user_list.c:1039`), an invalid argument
+    // The C parameter test is `page_size <= 0` (`user_list.c:1083`), an invalid argument
     // rather than an empty page.
     if per_page == 0 {
         return None;
@@ -259,7 +259,7 @@ pub struct OnlineUser {
     pub last_tm: i64,
 }
 
-/// `USER_ONLINE_LIST` (`include/user_list.h:74`).
+/// `USER_ONLINE_LIST` (`include/user_list.h:81`).
 #[derive(Debug, Clone, Default)]
 pub struct OnlineList {
     pub users: Vec<OnlineUser>,
@@ -441,10 +441,10 @@ impl UserStatMap {
         self.last_uid + 1
     }
 
-    /// `user_stat_map_update` (`user_stat.c:36`): widen the table with the users the roster
+    /// `user_stat_map_update` (`user_stat.c:33`): widen the table with the users the roster
     /// gained since the last pass, then count the articles the last pass did not see.
     ///
-    /// C asks for the ids from `last_uid + 1` up (`user_stat.c:47`), so the table only ever
+    /// C asks for the ids from `last_uid + 1` up (`user_stat.c:48`), so the table only ever
     /// grows at the tail and the binary searches in [`UserStatMap::article_count`] stay valid;
     /// `articles` is the whole arena, of which only `last_article_index + 1..` is scanned.
     pub fn update(&mut self, roster: &Roster, articles: &[Article]) {

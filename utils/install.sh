@@ -109,20 +109,21 @@ esac
 
 pkg_root=$destdir$prefix
 bins="bbsd gen_top gen_section_menu gen_ex_list"
-conf_files=("$source_root"/conf/*.default "$source_root"/conf/menu.conf)
-data_files=("$source_root"/data/*.txt)
+# Named one by one, like the reference's dist_ lists: a glob would also take a file a
+# developer left in conf/ or data/, and the installed tree is meant to be reproducible.
+conf_files=(conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/menu.conf)
+data_files=(data/active_board.txt data/copyright.txt data/editor_help.txt data/eula.txt
+	data/goodbye.txt data/license.txt data/login_error.txt data/read_help.txt data/register.txt
+	data/version.txt data/welcome.txt)
 
 if [ "$action" = uninstall ]; then
 	for bin in $bins; do
 		rm -f "$pkg_root/bin/$bin"
 	done
-	for file in "${conf_files[@]}"; do
-		rm -f "$pkg_root/conf/${file##*/}"
+	for file in "${conf_files[@]}" "${data_files[@]}"; do
+		rm -f "$pkg_root/$file"
 	done
 	rm -f "$pkg_root/conf/lbbs.service" "$pkg_root/conf/lbbs.logrotate"
-	for file in "${data_files[@]}"; do
-		rm -f "$pkg_root/data/${file##*/}"
-	done
 	if [ -n "$systemd_dir" ]; then
 		rm -f "$destdir$systemd_dir/lbbs.service"
 	fi
@@ -138,16 +139,16 @@ for bin in $bins; do
 	[ -x "$bin_dir/$bin" ] || die "$bin_dir/$bin is missing; run cargo build --release first"
 done
 
+for file in "${conf_files[@]}" "${data_files[@]}"; do
+	[ -f "$source_root/$file" ] || die "$file is part of the install and missing from $source_root"
+done
 install -d -m 0750 "$pkg_root" "$pkg_root/bin" "$pkg_root/conf" "$pkg_root/data" "$pkg_root/log" \
 	"$pkg_root/var" "$pkg_root/var/articles" "$pkg_root/var/chicken" "$pkg_root/var/gen_ex"
 for bin in $bins; do
 	install -m 0755 "$bin_dir/$bin" "$pkg_root/bin/"
 done
-for file in "${conf_files[@]}"; do
-	install -m 0644 -p "$file" "$pkg_root/conf/"
-done
-for file in "${data_files[@]}"; do
-	install -m 0644 -p "$file" "$pkg_root/data/"
+for file in "${conf_files[@]}" "${data_files[@]}"; do
+	install -m 0644 -p "$source_root/$file" "$pkg_root/${file%%/*}/"
 done
 
 render() {
@@ -168,7 +169,7 @@ fi
 
 echo "Installed $prefix${destdir:+ (staged under $destdir)}:"
 echo "  bin/    $bins"
-echo "  conf/   *.default, menu.conf, and the rendered lbbs.service / lbbs.logrotate"
+echo "  conf/   ${conf_files[*]#conf/}, and the rendered lbbs.service / lbbs.logrotate"
 echo "  data/   ${#data_files[@]} texts"
 echo "  log/, var/{articles,chicken,gen_ex}"
 [ -z "$systemd_dir" ] || echo "  unit    $destdir$systemd_dir/lbbs.service"

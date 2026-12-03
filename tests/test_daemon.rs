@@ -135,3 +135,129 @@ fn the_root_errors_use_the_c_messages() {
     assert_eq!(RootError::Parent(13).to_string(), "chdir(..) error: 13");
     assert_eq!(RootError::ExecDir("x".into(), 1).exit_code(), -1);
 }
+
+fn scratch_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lbbs-instance-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // The lock lives in `var/`, next to the pool anchors of the C install directory.
+    std::fs::create_dir_all(dir.join("var")).expect("create the scratch install directory");
+    dir
+}
+
+#[test]
+fn the_lock_name_stays_inside_the_install_directory() {
+    // common.c:68-73: next to the pool anchors, so a second install on the same host gets its own.
+    assert_eq!(crate::paths::VAR_BBSD_LOCK, "var/bbsd.lock");
+}
+
+#[test]
+fn a_missing_directory_fails_on_the_open() {
+    // The case the C test reports as "fails on the open, not on the lock" (`common.c:150-155`).
+    let missing =
+        std::env::temp_dir().join(format!("lbbs-instance-no-such-dir-{}", std::process::id()));
+    let err = match acquire_instance_lock(&missing.join(crate::paths::VAR_BBSD_LOCK)) {
+        Ok(_) => panic!("a lock in a directory that is not there cannot be taken"),
+        Err(err) => err,
+    };
+    let errno = match err {
+        InstanceLockError::Unavailable(errno) => errno,
+        InstanceLockError::Contended { .. } => panic!("nothing holds that path"),
+    };
+    #[cfg(unix)]
+    assert_eq!(errno, libc::ENOENT);
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "bbsd_instance_lock({}) error ({errno}): cannot open the install directory lock, \
+             refusing to start",
+            crate::paths::VAR_BBSD_LOCK
+        )
+    );
+}
+
+#[test]
+fn a_holder_of_the_file_is_contention() {
+    let dir = scratch_dir("contended");
+    let lock = dir.join(crate::paths::VAR_BBSD_LOCK);
+
+    let holder = match acquire_instance_lock(&lock) {
+        Ok(holder) => holder,
+        Err(err) => panic!("the first holder takes the lock: {err}"),
+    };
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // `open(..., 0600)`: the lock belongs to the instance, not to whoever can read the file.
+        assert_eq!(
+            std::fs::metadata(&lock).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    // common.c:156-172, with the second descriptor standing in for the second `bbsd`. A refused
+    // attempt leaves nothing half taken, so asking again gives the same answer.
+    let err = match acquire_instance_lock(&lock) {
+        Ok(_) => panic!("the directory is held by another descriptor"),
+        Err(err) => err,
+    };
+    let errno = match err {
+        InstanceLockError::Contended { errno, .. } => errno,
+        InstanceLockError::Unavailable(errno) => {
+            panic!("contention is not an open failure: {errno}")
+        }
+    };
+    #[cfg(unix)]
+    assert_eq!(errno, libc::EWOULDBLOCK);
+    let text = err.to_string();
+    assert!(
+        text.starts_with(&format!(
+            "bbsd_instance_lock({}) error ({errno}): another bbsd is running from this install directory (",
+            crate::paths::VAR_BBSD_LOCK
+        )),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "), refusing to start; fuser(1) on that file lists the processes holding the lock"
+        ),
+        "{text}"
+    );
+    match acquire_instance_lock(&lock) {
+        Ok(_) => panic!("a second attempt while contended"),
+        Err(InstanceLockError::Contended { .. }) => {}
+        Err(other) => panic!("the second attempt reports contention too: {other}"),
+    }
+
+    // The holder's last descriptor is gone, so the kernel dropped the lock with it.
+    drop(holder);
+    match acquire_instance_lock(&lock) {
+        Ok(again) => drop(again),
+        Err(err) => panic!("the lock is free once the holder is gone: {err}"),
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_instance_holds_the_directory_once_and_gives_it_back() {
+    // common.c:145-148 and :175-185, through the slot the daemon keeps the descriptor in.
+    let dir = scratch_dir("slot");
+
+    instance_unlock();
+    instance_lock(&dir).expect("the daemon takes its own install directory");
+    instance_lock(&dir).expect("holding it twice does not fail");
+
+    // main.c:619-621: the release is the descriptor going away, and releasing it twice is allowed.
+    instance_unlock();
+    instance_unlock();
+
+    // common.c:68-70: the file is never unlinked, because a replaced lock file lets two holders
+    // lock two different inodes.
+    assert!(
+        dir.join(crate::paths::VAR_BBSD_LOCK).exists(),
+        "the lock file outlives the holder"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

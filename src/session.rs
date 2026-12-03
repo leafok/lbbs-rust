@@ -10,7 +10,7 @@
 //! # Deviations from C
 //!
 //! * `user_online.SID` is `Telnet_Process_<n>` with a per-connection number instead of
-//!   `getpid()` (`login.c:546`), because one process serves every session. The prefix stays
+//!   `getpid()` (`login.c:547`), because one process serves every session. The prefix stays
 //!   so the web application's online list keeps recognising the row.
 //! * `check_user` pushes the user's timezone into the process with `setenv("TZ", …)` plus
 //!   `tzset()` (`login.c:391-405`). That is a process-wide mutation, so the port records
@@ -73,7 +73,7 @@ pub struct Session {
     pub state: Arc<AppState>,
     /// The `BBS_*` snapshot this session prints from, refreshed at [`Session::refresh_config`].
     pub config: Arc<crate::config::Config>,
-    /// The directory `data/`, `var/` and `conf/` hang off, as in `main.c:226-238`.
+    /// The directory `data/`, `var/` and `conf/` hang off, as in `main.c:227-239`.
     pub root: PathBuf,
     pub sid: String,
     pub hostaddr: String,
