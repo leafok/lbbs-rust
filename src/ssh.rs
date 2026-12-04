@@ -90,7 +90,7 @@ impl std::fmt::Display for HostKeyError {
 
 impl std::error::Error for HostKeyError {}
 
-/// `net_server.c:584-616`: the three packaged key types, in the order libssh was offered them.
+/// `net_server.c:584-617`: the three packaged key types, in the order libssh was offered them.
 ///
 /// A key that is not there is logged and skipped, exactly as a failed
 /// `ssh_bind_options_set()` was; only an empty set is fatal, because a server that cannot sign
@@ -113,7 +113,7 @@ pub fn load_host_keys(root: &Path) -> Result<Vec<russh::keys::PrivateKey>, HostK
     Ok(keys)
 }
 
-/// The `sshbind` options of `net_server.c:584-626` plus the child's session options.
+/// The `sshbind` options of `net_server.c:584-627` plus the child's session options.
 ///
 /// The host key algorithms are the same list C appended with `+ssh-ed25519,ecdsa-sha2-nistp256,
 /// ssh-rsa`: `Config::preferred` takes `Cow`ed algorithm lists, and the default already offers

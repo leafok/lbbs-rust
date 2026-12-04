@@ -147,8 +147,18 @@ install -d -m 0750 "$pkg_root" "$pkg_root/bin" "$pkg_root/conf" "$pkg_root/data"
 for bin in $bins; do
 	install -m 0755 "$bin_dir/$bin" "$pkg_root/bin/"
 done
-for file in "${conf_files[@]}" "${data_files[@]}"; do
-	install -m 0644 -p "$source_root/$file" "$pkg_root/${file%%/*}/"
+for file in "${conf_files[@]}"; do
+	install -m 0644 -p "$source_root/$file" "$pkg_root/conf/"
+done
+# data/ is copied only where the content differs, and with -p when it does. The daemon reads the
+# EULA clock from data/eula.txt's mtime (main.c:287, net_server.c:977) and makes every user who
+# last signed in before it re-read the agreement (login.c:474), so rewriting the file on every
+# install resets that clock; a stale source mtime must not hide a real change either, which is
+# why the comparison comes first instead of an unconditional -p copy. GNU install has -C for the
+# comparison but it cannot combine with -p, and BSD release builds run here too.
+for file in "${data_files[@]}"; do
+	cmp -s "$source_root/$file" "$pkg_root/$file" ||
+		install -m 0644 -p "$source_root/$file" "$pkg_root/$file"
 done
 
 render() {

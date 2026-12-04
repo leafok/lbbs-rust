@@ -352,7 +352,7 @@ impl OnlineList {
         let Ok(start) = usize::try_from(start_id) else {
             return Vec::new();
         };
-        // A start past the table leaves C comparing `index_uid[left]` outside it (`:1521`)
+        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1585`)
         // before its copy loop gives up; the empty answer is what that loop would have returned.
         let Some(rest) = self.index_uid.get(start..) else {
             return Vec::new();

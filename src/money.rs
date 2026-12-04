@@ -4,9 +4,9 @@
 //! Port of `utils/game/money.c` — `money_balance` (`:23-26`), `money_deposit` (`:28-116`),
 //! `money_withdraw` (`:118-201`) and `money_refresh` (`:203-239`) — with `USER_MONEY_MAX`
 //! from `utils/game/money.h:14`. The only caller in the reference tree is
-//! `utils/game/chicken.c`, which refreshes at entry (`:62-65`), reads the balance onto its
-//! status line (`:220`) and spends it on feed (`:534`), snacks (`:548`) and a rest (`:595`),
-//! and sells a chicken into it (`:834`).
+//! `utils/game/chicken.c`, which refreshes at entry (`:63-65`), reads the balance onto its
+//! status line (`:251`) and spends it on feed (`:635`), snacks (`:649`) and a rest (`:696`),
+//! and sells a chicken into it (`:935`).
 //!
 //! # Deviations from C
 //!
@@ -57,7 +57,7 @@ impl Wallet {
 }
 
 /// `money_refresh` (`:203-239`): the one money call that runs outside a transaction, and the one
-/// `chicken_main` (`:62-65`) refuses to start the game without.
+/// `chicken_main` (`chicken.c:63-65`) refuses to start the game without.
 pub async fn money_refresh(session: &Session, wallet: &mut Wallet) -> i32 {
     match session.state.db.game_money(session.privs.uid).await {
         Ok(Some(money)) => wallet.balance = money,

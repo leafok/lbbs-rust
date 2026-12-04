@@ -32,8 +32,8 @@
 //!   target architecture without the `on Nov 19 2026 09:41:02` tail.
 //!
 //! Once the startup directories exist, the daemon takes the install-directory lock
-//! ([`instance_lock`], `main.c:317-349`) before it touches anything a running instance of the same
-//! directory also owns, and releases it on the way out (`main.c:619-621`).
+//! ([`instance_lock`], `main.c:319-351`) before it touches anything a running instance of the same
+//! directory also owns, and releases it on the way out (`main.c:637-638`).
 
 use std::io::Write;
 #[cfg(unix)]
@@ -44,7 +44,7 @@ use std::path::{Path, PathBuf};
 
 /// What `arg_usage()` prints as the program name (`main.c:89`): the literal string, not
 /// `argv[0]`, so a call through a path or a symlink still reads the way the C help does. The
-/// server root, by contrast, really is derived from `argv[0]` (`main.c:228`).
+/// server root, by contrast, really is derived from `argv[0]` (`main.c:230`).
 pub const PROG_NAME: &str = "bbsd";
 
 /// `arg_options` (`main.c:60-67`), in order and with the same descriptions.
@@ -91,7 +91,7 @@ impl Args {
     }
 }
 
-/// `main.c:198-218`: the two nested scans, with the handlers applied as they are matched.
+/// `main.c:200-220`: the two nested scans, with the handlers applied as they are matched.
 pub fn parse(argv: &[String]) -> Args {
     let mut flags = Flags::default();
 
@@ -210,7 +210,7 @@ fn flag_line(key: &str, value: &str) -> String {
     out
 }
 
-/// `main.c:227-239`: `chdir(dirname(argv[0]))` and then `chdir("..")`.
+/// `main.c:229-241`: `chdir(dirname(argv[0]))` and then `chdir("..")`.
 ///
 /// The daemon loads every path relative to the server root, which the C executable assumes is
 /// one level above the directory it was started from.
@@ -258,7 +258,7 @@ pub fn enter_server_root(argv0: &str) -> Result<PathBuf, RootError> {
     Ok(root.canonicalize().unwrap_or(root))
 }
 
-/// `main.c:242-247`: the locale C installs, and refuses to start without. It is the locale
+/// `main.c:244-249`: the locale C installs, and refuses to start without. It is the locale
 /// libc's `strftime` writes an article cache header in, which is the one place the port hands a
 /// formatted string rather than a byte it copied.
 #[cfg(unix)]
@@ -349,12 +349,12 @@ unsafe fn fork() -> Result<i32, DaemonError> {
 }
 
 /// The descriptor of the install-directory lock, the port of the `bbsd_lock_fd` static
-/// (`common.c:129-133`). C caches it so one process can ask twice (`common.c:145-148`); the port
+/// (`common.c:130-134`). C caches it so one process can ask twice (`common.c:146-149`); the port
 /// caches the `File` that owns it, so closing — and with it releasing — happens when the slot is
 /// emptied or the process leaves.
 static INSTANCE_LOCK: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 
-/// `main.c:330-346`: the two refusals are picked by the `errno` the lock call leaves behind.
+/// `main.c:332-348`: the two refusals are picked by the `errno` the lock call leaves behind.
 #[derive(Debug)]
 pub enum InstanceLockError {
     /// Another `bbsd` of this install directory holds it. C reports `EWOULDBLOCK`; the port keeps
@@ -388,7 +388,7 @@ impl std::fmt::Display for InstanceLockError {
 impl std::error::Error for InstanceLockError {}
 
 impl InstanceLockError {
-    /// `main.c:332-336`: the contended refusal names the directory it could not take, and falls
+    /// `main.c:334-338`: the contended refusal names the directory it could not take, and falls
     /// back to `"?"` when even the current one cannot be read.
     fn contended(errno: i32) -> Self {
         let install_dir = std::env::current_dir()
@@ -399,7 +399,7 @@ impl InstanceLockError {
 }
 
 /// Open `path` and take its non-blocking exclusive lock, the body of `bbsd_instance_lock()`
-/// (`common.c:150-172`). The caller owns the returned descriptor: closing it is the release.
+/// (`common.c:151-173`). The caller owns the returned descriptor: closing it is the release.
 ///
 /// `flock` is per open file description, so a second handle to the same file within one process
 /// contends exactly as another process would — which is what makes `acquire_instance_lock` the
@@ -442,7 +442,7 @@ pub fn acquire_instance_lock(path: &Path) -> Result<std::fs::File, InstanceLockE
     }
 }
 
-/// `bbsd_instance_lock()` (`common.c:135-173`), for the daemon that takes the directory once at
+/// `bbsd_instance_lock()` (`common.c:136-174`), for the daemon that takes the directory once at
 /// startup and keeps it until it exits. `install_dir` is the server root, so the lock sits next to
 /// the pool anchors like C's relative `VAR_BBSD_LOCK` does.
 pub fn instance_lock(install_dir: &Path) -> Result<(), InstanceLockError> {
@@ -455,9 +455,9 @@ pub fn instance_lock(install_dir: &Path) -> Result<(), InstanceLockError> {
     Ok(())
 }
 
-/// `bbsd_instance_unlock()` (`common.c:175-185`): drop this process' reference, idempotent.
+/// `bbsd_instance_unlock()` (`common.c:176-186`): drop this process' reference, idempotent.
 /// Anything that inherited the descriptor keeps the lock until it is gone, which is the note the C
-/// parent carries at `main.c:619`.
+/// parent carries at `main.c:637`.
 pub fn instance_unlock() {
     let mut slot = INSTANCE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     *slot = None;
@@ -468,6 +468,41 @@ pub fn print_stderr(text: &str) {
     let mut stderr = std::io::stderr();
     let _ = stderr.write_all(text.as_bytes());
     let _ = stderr.flush();
+}
+
+/// `main.c:642-651`, the tail of a run that *did* reach the accept loop and then gave up: C keeps
+/// `net_server`'s code because the server failure is not a refusal to start, and says so on both
+/// the error stream and stderr. `main.c:675` still answers `1`, so a supervisor restarts.
+pub fn server_failure(status: i32, error_log_on_console: bool) {
+    tracing::error!("Main process exit after the socket server returned ({status})");
+    if !error_log_on_console {
+        print_stderr(&format!(
+            "bbsd: server failed, see {}\n",
+            crate::paths::LOG_FILE_ERROR
+        ));
+    }
+}
+
+/// `main.c:663-667`, the middle case: the stop was asked for and every stage of it ran, but the
+/// escalation abandoned a process on the way out. C's exit code is still the ordinary one
+/// (`main.c:675` fails only a daemon that never served), but the line says the shutdown was not
+/// clean, so the log does not read as a normal stop.
+pub fn shutdown_incomplete() {
+    tracing::error!("Main process exit with a child process left unresolved");
+}
+
+/// `main.c:640-662`, the tail of a start-up that never reached the accept loop: the refusal on the
+/// error stream and, unless `--display-error-log` already put that stream on stderr, the same words
+/// there too — a supervisor that restarts on any status has to tell refusal from shutdown.
+/// `main.c:675` turns this into the status the process leaves with.
+pub fn startup_refusal(error_log_on_console: bool) {
+    tracing::error!("Main process exit after startup failure");
+    if !error_log_on_console {
+        print_stderr(&format!(
+            "bbsd: startup failed, see {}\n",
+            crate::paths::LOG_FILE_ERROR
+        ));
+    }
 }
 
 #[cfg(test)]

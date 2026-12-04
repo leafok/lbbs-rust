@@ -143,6 +143,17 @@ jobs:
         test -f "${stage}/etc/systemd/system/lbbs.service"
         test -f "${stage}/etc/logrotate.d/lbbs"
         grep -qx 'ExecStart=/usr/local/lbbs/bin/bbsd -f' "${stage}/etc/systemd/system/lbbs.service"
+        # the EULA clock is data/eula.txt's mtime, so a second install must leave an unchanged
+        # file exactly where the operator or a previous install left it, and must carry the
+        # source stamp when it does copy
+        touch -d '2020-01-01 00:00:00' "${stage}/usr/local/lbbs/data/eula.txt"
+        utils/install.sh --bin-dir "target/${{ matrix.target }}/debug" \
+        	--prefix /usr/local/lbbs --destdir "${stage}" \
+        	--systemd-dir /etc/systemd/system --logrotate-dir /etc/logrotate.d
+        test "$(stat -c %Y "${stage}/usr/local/lbbs/data/eula.txt")" = \
+        	"$(date -d '2020-01-01 00:00:00' +%s)"
+        test "$(stat -c %Y "${stage}/usr/local/lbbs/data/welcome.txt")" = \
+        	"$(stat -c %Y data/welcome.txt)"
         utils/install.sh --uninstall --prefix /usr/local/lbbs --destdir "${stage}" \
         	--systemd-dir /etc/systemd/system --logrotate-dir /etc/logrotate.d
         test ! -e "${stage}/usr/local/lbbs/bin/bbsd"

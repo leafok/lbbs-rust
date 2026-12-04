@@ -765,7 +765,7 @@ async fn handle_key(
             }
         }
         b'c' => {
-            // `:710-713`: the rename starts from the name the record already has.
+            // `chicken.c:710-713`: the rename starts from the name the record already has.
             screen::clrline(term, 22, 22);
             let Some(typed) = screen::get_data(
                 term,
@@ -786,13 +786,13 @@ async fn handle_key(
             }
             let mut masked = typed.clone();
             if session.state.badwords().mask(&mut masked, b'*') == 0 {
-                // `:721-725`: a hit leaves the old name in place — unlike the naming loop, which asks
+                // `chicken.c:721-725`: a hit leaves the old name in place — unlike the naming loop, which asks
                 // again.
                 chicken.name = typed;
             }
         }
         b'q' => return false,
-        // `:731`: any other byte is no action at all, and the screen is redrawn.
+        // `chicken.c:731-736`: any other byte is no action at all, and the screen is redrawn.
         _ => {}
     }
 

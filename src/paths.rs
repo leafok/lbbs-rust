@@ -1,6 +1,6 @@
 //! Filesystem layout, mirroring the `CONF_*` / `DATA_*` / `VAR_*` tables in `src/common.c`.
 //! All paths are relative to the server root, which the C daemon derives from its own
-//! executable location (`main.c:227-239`).
+//! executable location (`main.c:229-241`).
 
 pub const CONF_BBSD: &str = "conf/bbsd.conf";
 pub const CONF_MENU: &str = "var/menu_merged.conf";

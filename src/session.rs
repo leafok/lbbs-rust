@@ -73,7 +73,7 @@ pub struct Session {
     pub state: Arc<AppState>,
     /// The `BBS_*` snapshot this session prints from, refreshed at [`Session::refresh_config`].
     pub config: Arc<crate::config::Config>,
-    /// The directory `data/`, `var/` and `conf/` hang off, as in `main.c:227-239`.
+    /// The directory `data/`, `var/` and `conf/` hang off, as in `main.c:229-241`.
     pub root: PathBuf,
     pub sid: String,
     pub hostaddr: String,
@@ -269,7 +269,7 @@ impl Session {
     }
 
     /// `snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid)`
-    /// (`section_list_display.c:1733`, `:1777`): one file per account, guests (uid 0) included.
+    /// (`section_list_display.c:1737`, `:1781`): one file per account, guests (uid 0) included.
     fn aid_locations_path(&self) -> PathBuf {
         self.root
             .join(VAR_SECTION_AID_LOC_DIR)
@@ -329,7 +329,7 @@ impl Session {
     /// child at the `goto cleanup`, so here a database that is briefly unreachable costs the
     /// reader its `n` marks and `@` stars for this session, not the session itself.
     ///
-    /// The board reading positions come first, at `bbs_main.c:396`, because they are what the
+    /// The board reading positions come first, at `bbs_main.c:420`, because they are what the
     /// first board list of the session opens at.
     pub async fn load_user_logs(&mut self) {
         self.load_aid_locations();
@@ -393,7 +393,7 @@ impl Session {
         }
     }
 
-    /// The line `bbs_main.c:385` writes for every accepted session.
+    /// The line `bbs_main.c:409` writes for every accepted session.
     pub fn log_login(&self) {
         tracing::info!(
             "User [{}] (uid={}) login from {}:{}",

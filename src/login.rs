@@ -21,7 +21,7 @@
 //!   with `setenv("TZ", …)` (`login.c:391-405`), which a shared process cannot do. The
 //!   original also applied it only after the dead-account check, so no ordering is lost.
 //! * The EULA exchange returns its verdict to the caller. C logged it and discarded it
-//!   (`bbs_main.c:391`), ending the session either way.
+//!   (`bbs_main.c:413-417`), ending the session either way.
 
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -134,7 +134,7 @@ pub fn password_ok(password: &str) -> bool {
         && bytes.iter().all(u8::is_ascii_alphanumeric)
 }
 
-/// `BBS_eula_tm` (`main.c:286`): the agreement counts as updated when `data/eula.txt` is
+/// `BBS_eula_tm` (`main.c:288`): the agreement counts as updated when `data/eula.txt` is
 /// newer than the account's last login.
 pub fn eula_mtime(root: &Path) -> i64 {
     std::fs::metadata(root.join(DATA_EULA))

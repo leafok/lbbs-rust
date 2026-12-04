@@ -454,7 +454,7 @@ async fn a_session_waits_on_the_client_not_on_the_shutdown() {
     drop(client);
 }
 
-/// `bbs_main.c:378-379` hands the greeting to `press_any_key_ex`, and `screen.c:101-104` moves
+/// `bbs_main.c:402-403` hands the greeting to `press_any_key_ex`, and `screen.c:101-104` moves
 /// to the bottom row and clears that row *before* printing. Printing the greeting at whatever
 /// cursor position the welcome left, and then clearing the row for an empty prompt, is what
 /// made the line never reach the client.

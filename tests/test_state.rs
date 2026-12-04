@@ -104,3 +104,28 @@ async fn the_badwords_are_swapped_as_a_whole() {
     state.publish_badwords(Badwords::empty());
     assert_eq!(state.badwords().patterns, 0);
 }
+
+#[tokio::test]
+async fn a_run_ends_with_what_the_loops_recorded() {
+    // `net_server.c:596` starts at 0 and `:793`/`:805` record the give-up; `common.c:112` is a
+    // second, separate flag — a stop that abandoned a process still leaves happily.
+    let state = state();
+    assert_eq!(
+        state.server_status(),
+        0,
+        "a run that never gave up reports 0"
+    );
+    assert!(
+        !state.is_shutdown_incomplete(),
+        "an orderly drain is not an incomplete one"
+    );
+    state.mark_shutdown_incomplete();
+    assert!(state.is_shutdown_incomplete());
+    assert_eq!(
+        state.server_status(),
+        0,
+        "an abandoned process is not a failed start"
+    );
+    state.server_gave_up(-2);
+    assert_eq!(state.server_status(), -2);
+}

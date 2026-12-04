@@ -25,7 +25,7 @@
 //!   never found to `strcasecmp`; the port reports the empty entry name instead of crashing.
 //! * The relay is one `tokio::select!` over the two reads instead of an `epoll`/`poll` round over
 //!   three descriptors, so `stdout_write_wait` and the `O_NONBLOCK` toggling of `STDIN`/`STDOUT`
-//!   (`:665-684`) have no counterpart: output goes through [`Terminal`], which owns the buffer
+//!   (`bbs_net.c:673-707`) have no counterpart: output goes through [`Terminal`], which owns the buffer
 //!   and the socket. A `sleep` arm stands in for `epoll_wait`'s 100 ms deadline (`:1210`), so the
 //!   500 ms resize debounce still elapses on a quiet link; a key typed during the connect wait is
 //!   also looked at once per 100 ms round rather than the instant `poll` reports it.

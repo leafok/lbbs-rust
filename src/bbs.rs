@@ -231,7 +231,7 @@ fn panel_due(depth: usize, since_last_tick: i64) -> bool {
     depth == 0 && since_last_tick >= PANEL_TICK_SECS
 }
 
-/// `bbs_center` (`bbs_main.c:153-234`), the menu loop a user lives in.
+/// `bbs_center` (`bbs_main.c:153-249`), the menu loop a user lives in.
 pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
     let menus = session.state.menus();
     let mut nav = MenuNav::new(&menus);
@@ -297,7 +297,7 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
             MenuFlow::Run(action, param) => {
                 match bbs_do_choice(term, session, action, &param, false).await {
                     MenuReturn::ExitBbs | MenuReturn::ExitMenu => break,
-                    // `bbs_main.c:216-223`: the handler that finished a file or a list asks for
+                    // `bbs_main.c:231-237`: the handler that finished a file or a list asks for
                     // the whole screen, menu included.
                     MenuReturn::Redraw => {
                         last_action = session::now();
@@ -311,7 +311,7 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
     }
 }
 
-/// The `REDRAW` branch (`bbs_main.c:220-226`): header, panel, footer, menu.
+/// The `REDRAW` branch (`bbs_main.c:231-238`): header, panel, footer, menu.
 async fn redraw(
     term: &mut Terminal,
     session: &mut Session,
@@ -613,7 +613,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     // the six bytes C's client would have read.
     screen::set_input_echo(term, false).await;
 
-    // `bbs_main.c:370-380`: apply the size the transport learned before the session loop, then
+    // `bbs_main.c:372-379`: apply the size the transport learned before the session loop, then
     // park on the "window too small" page until the client reports a usable one.
     let _ = term.screen().take();
     if screen::screen_wait_min_size(term).await < 0 {
@@ -628,7 +628,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     bbs_welcome(term, session).await;
 
     if session.is_ssh {
-        // `bbs_main.c:376-380` and `screen.c:99-108`: the transport authenticated the account, so
+        // `bbs_main.c:400-408` and `screen.c:99-108`: the transport authenticated the account, so
         // the login prompt is replaced by a greeting — and C hands that greeting to
         // `press_any_key_ex`, which parks the cursor on the bottom row and clears it first.
         // Printing it at wherever the pager left the cursor instead lets that clear erase it.

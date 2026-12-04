@@ -8,7 +8,7 @@
 //! symmetric difference (`article_favor_merge_inc`, `:225-291`).
 //!
 //! Only a topic root can be starred: every caller passes `aid` when `tid == 0` and `tid`
-//! otherwise (`section_list_display.c:1306`, `:1317`), and the table's own key is the root
+//! otherwise (`section_list_display.c:1310`, `:1321`), and the table's own key is the root
 //! article's id.
 //!
 //! # Deviations from C

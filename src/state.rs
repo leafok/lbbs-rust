@@ -74,6 +74,12 @@ pub struct AppState {
     reloading: AtomicBool,
     /// The wake-up behind that flag.
     reload: Notify,
+    /// `net_server.c:596`: non-zero once the loops gave up on the loader instead of on a
+    /// shutdown request, which is the difference the exit tail reports.
+    server_status: AtomicI32,
+    /// `SYS_shutdown_incomplete` (`common.c:112`, `common.h:110`): the stop was asked for and
+    /// honoured, but an escalation ran out of patience and left a process behind.
+    shutdown_incomplete: AtomicBool,
 }
 
 /// A lock guard is only poisoned by a task that panicked while holding it. The C daemon would
@@ -108,6 +114,8 @@ impl AppState {
             exit: crate::term::ExitWatch::default(),
             reloading: AtomicBool::new(false),
             reload: Notify::const_new(),
+            server_status: AtomicI32::new(0),
+            shutdown_incomplete: AtomicBool::new(false),
         }
     }
 
@@ -258,6 +266,28 @@ impl AppState {
     /// `net_server()` set the flag and then `kill(0, SIGTERM)`; one notify does both.
     pub fn exit(&self) {
         self.exit.exit();
+    }
+
+    /// `net_server.c:793`/`:805`, reached by C's caller through the return of `net_server()`
+    /// (`:1189`): the loop gave up on the loader, which `main.c:642-651` reports as a server
+    /// failure rather than as a refusal to start.
+    pub fn server_gave_up(&self, status: i32) {
+        self.server_status.store(status, Ordering::Release);
+    }
+
+    /// `main.c:561` and `net_server.c:942`, the two points where waiting for a process was
+    /// given up on; `main.c:663-667` turns it into a line rather than a status.
+    pub fn mark_shutdown_incomplete(&self) {
+        self.shutdown_incomplete.store(true, Ordering::Release);
+    }
+
+    pub fn is_shutdown_incomplete(&self) -> bool {
+        self.shutdown_incomplete.load(Ordering::Acquire)
+    }
+
+    /// What `net_server()` would have returned to `main.c:533`.
+    pub fn server_status(&self) -> i32 {
+        self.server_status.load(Ordering::Acquire)
     }
 
     /// The flag a transport watches so its waits end with the daemon's, rather than running out

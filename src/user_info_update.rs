@@ -22,23 +22,23 @@
 //! * The two connections C opens per save (`:53`, `:159`) and the `goto cleanup` ladder between
 //!   them become one method each on [`crate::db::Db`] and a `match` on its `Result`; a pooled
 //!   connection is not closed on the way out.
-//! * C splices the text in after `db_escape_string` (`:168`, `:343`); the port binds it,
+//! * C splices the text in after `db_escape_string` (`user_info_update.c:168`, `:343`); the port binds it,
 //!   which lands the same bytes in the column. The `sign_%d` name is the part that cannot be
 //!   bound, and [`crate::db::SignSlot`] is what keeps it to three spelled-out statements.
 //! * `check_badwords` returning negative is C's `BWF not loaded` (`bwf.c:141-145`) or an offset
 //!   vector too small for one match (`bwf.c:167-171`); the port's mask answers with a count and
-//!   cannot fail, so `:117-122` and `:292-297` have no counterpart. A site with no patterns is
+//!   cannot fail, so `user_info_update.c:117-122` and `:292-297` have no counterpart. A site with no patterns is
 //!   not that case: `bwf_compile` compiles the empty pattern string (`bwf.c:112`) rather than
 //!   leaving it unset, and C counts zero matches.
 //! * `lml_render`'s negative return is the one given up on in [`crate::lml::render`], so C's
-//!   unchecked calls at `:124` and `:299` are plain bindings here.
-//! * The over-length test (`:126-136`, `:301-311`) hands the rendered text to `split_data_lines`
+//!   unchecked calls at `user_info_update.c:124` and `:299` are plain bindings here.
+//! * The over-length test (`user_info_update.c:126-136`, `:301-311`) hands the rendered text to `split_data_lines`
 //!   with `BBS_user_*_max_line + 2` slots — one more display line than it is willing to count —
 //!   and then looks only at whether the count it gets back is above ten. [`edit_round`] asks for
 //!   the same two numbers for the same reason, including what that count is made of: the
 //!   do/while of `str_process.c:222` yields a line after a closing newline, so ten
 //!   newline-terminated lines are eleven and the limit admits nine.
-//! * Both functions now have `data_file_mgr.c:201`'s guard (`:154-157`, `:329-332`): a loop the
+//! * Both functions now have `data_file_mgr.c:228-231`'s guard (`user_info_update.c:154-157`, `:329-332`): a loop the
 //!   shutdown ended reaches `cleanup` with `ret` still `0` and no `UPDATE` at all. The text that
 //!   the last `editor_data_save` filled in is dropped with the editor, which is why
 //!   [`Outcome::Update`] still covers both ways out of the loop and the callers look at

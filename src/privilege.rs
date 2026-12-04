@@ -20,7 +20,7 @@
 //!   `load_priv` returns `1` when the connection is `NULL` and `-1` on a query error; the
 //!   port returns the [`sqlx::Error`] instead, since every caller only tested `!= 0`.
 //! * `load` builds a fresh record instead of resetting the fields of a reused global; C
-//!   zeroes `s_priv_list` at the top of `load_priv` (`:157`), so both start from the same
+//!   zeroes `s_priv_list` at the top of `load_priv` (`user_priv.c:157`), so both start from the same
 //!   place.
 
 use crate::db::Db;

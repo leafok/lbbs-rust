@@ -152,7 +152,7 @@ fn the_lock_name_stays_inside_the_install_directory() {
 
 #[test]
 fn a_missing_directory_fails_on_the_open() {
-    // The case the C test reports as "fails on the open, not on the lock" (`common.c:150-155`).
+    // The case the C test reports as "fails on the open, not on the lock" (`common.c:151-156`).
     let missing =
         std::env::temp_dir().join(format!("lbbs-instance-no-such-dir-{}", std::process::id()));
     let err = match acquire_instance_lock(&missing.join(crate::paths::VAR_BBSD_LOCK)) {
@@ -260,4 +260,53 @@ fn the_instance_holds_the_directory_once_and_gives_it_back() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_refusal_says_so_on_the_error_stream() {
+    // main.c:627-636: the refusal is an error line, not a common one, so the closing
+    // "exit normally" never appears beside it.
+    let (common, error) = crate::log::captured(|| startup_refusal(true));
+    assert_eq!(common, "", "{common}");
+    assert_eq!(
+        error
+            .matches("Main process exit after startup failure")
+            .count(),
+        1,
+        "{error}"
+    );
+    assert!(!error.contains("Main process exit normally"), "{error}");
+}
+
+#[test]
+fn a_server_that_gave_up_says_which_it_was() {
+    // main.c:641-650 against main.c:651-661: the two tails never share a line.
+    let (common, error) = crate::log::captured(|| server_failure(-2, true));
+    assert_eq!(common, "", "{common}");
+    assert!(
+        error.contains("Main process exit after the socket server returned (-2)"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("Main process exit after startup failure"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_stop_that_abandoned_a_process_says_so() {
+    // main.c:663-667: the middle case is an error line, and it never borrows either of the
+    // two closings it sits between.
+    let (common, error) = crate::log::captured(shutdown_incomplete);
+    assert_eq!(common, "", "{common}");
+    assert!(
+        error.contains("Main process exit with a child process left unresolved"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("Main process exit normally")
+            && !error.contains("startup failure")
+            && !error.contains("socket server returned"),
+        "{error}"
+    );
 }

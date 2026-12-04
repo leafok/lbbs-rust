@@ -16,8 +16,8 @@
 //!   because the forked child inherited the op-log cursor it had just read, and a periodic pass
 //!   without that cursor appends new articles but never replays a change. A loader task that dies
 //!   with the daemon still serving is relaunched under [`crate::loader::supervise`], which is
-//!   the reap-and-relaunch branch of `net_server.c:767-804`.
-//! * The `SYS_conf_reload` branch of `net_server.c:942-1017` — `log_restart`, `load_conf`,
+//!   the reap-and-relaunch branch of `net_server.c:768-807`.
+//! * The `SYS_conf_reload` branch of `net_server.c:946-1021` — `log_restart`, `load_conf`,
 //!   `bwf_load`, the EULA `stat`, both menu trees, `load_file`, `load_section_config_from_db`,
 //!   then `kill(0, SIGUSR1)` so the children picked up the same — is [`reload_configuration`],
 //!   run by `SIGHUP`. The last step has no equivalent: there are no children to tell, and the
@@ -28,12 +28,12 @@
 //! * The runtime is built here by hand rather than with `#[tokio::main]`, because `init_daemon()`
 //!   is still a `fork()`: a runtime built before it would leave its worker threads nonexistent
 //!   in the process that goes on serving.
-//! * Every startup failure leaves with a non-zero status. C's `goto cleanup` path unloads the
-//!   shared-memory pools and returns `0` (`main.c:521-627`), which tells a supervisor that a
-//!   daemon which never bound a socket exited happily; there is nothing to unload here, so the
-//!   failure is what the status reports. The codes still match the original where it had a
-//!   distinct one: `1` for a bad argument, `255` for `-1`, `254` for `-2`.
-//! * The four `var/*.shm` files `main.c:304-361` truncates are the SysV segment backing files
+//! * A start-up that never reached the accept loop leaves through C's `cleanup:` tail: the reason
+//!   on the error stream, then `Main process exit after startup failure` and status `1`, which is
+//!   what `main.c:197`/`:640-675` settled on for every `goto cleanup`. The codes still match the
+//!   original where it has a distinct one: `1` for a bad argument and for a refusal, `255` for the
+//!   `-1` returns before the log is open, `254` for its `-2`.
+//! * The four `var/*.shm` files `main.c:353-377` truncate are the SysV segment backing files
 //!   and are not created at all. `trie_dict_init`, `article_block_init`, `section_list_init` and
 //!   `lml_init` need no startup step either, since the pools are ordinary memory.
 
@@ -61,10 +61,21 @@ use lbbs::systemd;
 const EXIT_OK: u8 = 0;
 /// `arg_error()`'s `exit(1)`.
 const EXIT_USAGE: u8 = 1;
-/// The `-1` returns of `main.c:234`, `:239`, `:246` and `net_server()`'s own failures.
+/// The `-1` returns of `main.c:236`, `:241`, `:248` and `net_server()`'s own failures.
 const EXIT_STARTUP: u8 = 255;
-/// `load_conf()` or `bwf_load()` failing, which `main.c:270`/`:266` answered with `-2`.
+/// `load_conf()` or `bwf_load()` failing, which `main.c:273`/`:279` answered with `-2`.
 const EXIT_CONFIG: u8 = 254;
+/// `main.c:675`, `startup_failed ? 1 : 0`: a daemon that never served.
+const EXIT_REFUSAL: u8 = 1;
+
+/// The `cleanup:` tail of a refusal (`main.c:640-662`). The reason is already on the error
+/// stream, so what goes here is that the run ended *before* it served, plus — when the error
+/// stream was not redirected there — the same words on stderr, because a supervisor that
+/// restarts on any status must be able to tell refusal from shutdown.
+fn refuse(display_error_log: bool) -> ExitCode {
+    daemon::startup_refusal(display_error_log);
+    code(EXIT_REFUSAL)
+}
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
@@ -164,35 +175,36 @@ fn main() -> ExitCode {
         }
     };
 
-    // main.c:279-300: the EULA timestamp and the two directories the article cache uses.
+    // main.c:281-316: the EULA timestamp and the directories the article cache uses. From here
+    // on a failure goes through `refuse`, which is where C's `goto cleanup` leads.
     let eula_tm = match file_mtime(&root.join(DATA_EULA)) {
         Some(tm) => tm,
         None => {
             tracing::error!("stat({DATA_EULA}) error");
-            return code(EXIT_STARTUP);
+            return refuse(flags.display_error_log);
         }
     };
     if let Err(err) = create_dir(&root.join(VAR_ARTICLE_CACHE_DIR)) {
         tracing::error!("mkdir({VAR_ARTICLE_CACHE_DIR}) error: {err}");
-        return code(EXIT_STARTUP);
+        return refuse(flags.display_error_log);
     }
-    // main.c:295-304: one directory per cache width under the base one.
+    // main.c:297-308: one directory per cache width under the base one.
     for cols in lbbs::cache::ARTICLE_CACHE_WIDTHS {
         let dir = format!("{VAR_ARTICLE_CACHE_DIR}/{cols}");
         if let Err(err) = create_dir(&root.join(&dir)) {
             tracing::error!("mkdir({dir}) error: {err}");
-            return code(EXIT_STARTUP);
+            return refuse(flags.display_error_log);
         }
     }
     if let Err(err) = create_dir(&root.join(VAR_SECTION_AID_LOC_DIR)) {
         tracing::error!("mkdir({VAR_SECTION_AID_LOC_DIR}) error: {err}");
-        return code(EXIT_STARTUP);
+        return refuse(flags.display_error_log);
     }
     // The chicken records and the one log they share (`chicken.c:31-32`); without the directory
     // `create_a_egg` cannot write its egg and `chicken_main` answers its `-2`.
     if let Err(err) = create_dir(&root.join(VAR_CHICKEN_DIR)) {
         tracing::error!("mkdir({VAR_CHICKEN_DIR}) error: {err}");
-        return code(EXIT_STARTUP);
+        return refuse(flags.display_error_log);
     }
 
     // main.c:317-349: the install directory is claimed before the daemon touches anything a
@@ -215,7 +227,8 @@ fn main() -> ExitCode {
         Ok(runtime) => runtime,
         Err(err) => {
             tracing::error!("runtime construction error: {err}");
-            return code(EXIT_STARTUP);
+            daemon::instance_unlock();
+            return refuse(flags.display_error_log);
         }
     };
 
@@ -227,15 +240,28 @@ fn main() -> ExitCode {
         sink,
     };
     match runtime.block_on(serve(startup)) {
-        Ok(()) => code(EXIT_OK),
+        // `main.c:533-534` keeps the server's code so the tail can tell three endings apart
+        // (`main.c:640-671`): a start that never came up, a server that gave up on its loader,
+        // and a stop that had to abandon a process. The first two leave with `1` and differ only
+        // in wording; the third leaves with `0`, because that daemon did run.
+        Ok((0, false)) => {
+            tracing::info!("Main process exit normally");
+            code(EXIT_OK)
+        }
+        Ok((0, true)) => {
+            daemon::shutdown_incomplete();
+            code(EXIT_OK)
+        }
+        Ok((status, _)) => {
+            daemon::server_failure(status, flags.display_error_log);
+            code(EXIT_REFUSAL)
+        }
         Err(err) => {
             tracing::error!("{err}");
-            // A startup failure after the lock reaches the same `cleanup:` tail as a normal exit,
-            // so the install directory goes back even though the port does not print the closing
-            // line here. serve() already released it on the path that completed.
+            // The install directory goes back before the refusal is written, which is the order
+            // of C's `cleanup:` label; serve() already released it on the path that completed.
             daemon::instance_unlock();
-            // C returned -1 from the `cleanup:` label after logging; the port says so too.
-            code(EXIT_STARTUP)
+            refuse(flags.display_error_log)
         }
     }
 }
@@ -250,7 +276,7 @@ struct Startup {
 }
 
 /// The database, the in-memory state, both listeners and the loader task, then the drain.
-async fn serve(startup: Startup) -> Result<(), StartupError> {
+async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     let Startup {
         root,
         config,
@@ -286,7 +312,7 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
     // main.c:394-431: the two user tables, the boards, the op cursor, all articles and the
     // per-user counters, before the first client can be accepted. The `Arc` comes first because
     // the loader that does this pass is the one that carries on doing them: C's
-    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:453` had read
+    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:457` had read
     // — and a loader that starts a second one from scratch never replays an article change.
     let state = std::sync::Arc::new(state);
     let mut loader = Loader::new(std::sync::Arc::clone(&state), &root);
@@ -300,7 +326,7 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
     spawn_signal_handlers(std::sync::Arc::clone(&state), sink.clone());
 
     // net_server.c:623-698: bind both sockets, or the daemon does not start. The two addresses
-    // are kept because the startup `READY=1` of `net_server.c:734-740` reports them.
+    // are kept because the startup `READY=1` of `net_server.c:735-741` reports them.
     let ports = state.config();
     let telnet_addr = listener_addr(&ports, ports.telnet_port);
     let ssh_addr = listener_addr(&ports, ports.ssh_port);
@@ -362,13 +388,15 @@ async fn serve(startup: Startup) -> Result<(), StartupError> {
     // loader's own two clocks, so this await is bounded whether or not the pass finished.
     let _ = loader_task.await;
 
-    // main.c:619-621: the reference this process took at startup goes back before the closing log
+    // main.c:636-637: the reference this process took at startup goes back before the closing log
     // line. A child that inherited the descriptor would keep the directory from a second instance
     // anyway, and by here every one of them is drained.
     daemon::instance_unlock();
 
-    tracing::info!("Main process exit normally");
-    Ok(())
+    // `net_server.c:1189`: what the parent's tail is told — `0` for a run that ended on a
+    // shutdown request and `-2` for one that gave up on its loader — beside whether the escalation
+    // abandoned a process (`net_server.c:942`, `main.c:561`).
+    Ok((state.server_status(), state.is_shutdown_incomplete()))
 }
 
 /// The reload branch of the C accept loop, minus the `kill(0, SIGUSR1)` that told the children.
@@ -431,7 +459,7 @@ fn read_menu_file(root: &Path, path: &str, name: &str) -> Result<MenuSet, Startu
     })
 }
 
-/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:664`):
+/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:665`):
 /// an empty `bbs_ip`/`bbs_address` means every v4 address, not the local host.
 fn listener_addr(config: &Config, port: u16) -> String {
     if config.bbs_address.is_empty() {
@@ -441,7 +469,7 @@ fn listener_addr(config: &Config, port: u16) -> String {
     }
 }
 
-/// `stat(path).st_mtim.tv_sec`, which `main.c:280` and the reload branch both read.
+/// `stat(path).st_mtim.tv_sec`, which `main.c:282` and the reload branch both read.
 fn file_mtime(path: &Path) -> Option<i64> {
     let tm = std::fs::metadata(path)
         .ok()?
@@ -470,7 +498,7 @@ fn create_dir(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The `sigaction` table of `main.c:465-495`, as tasks.
+/// The `sigaction` table of `main.c:493-523`, as tasks.
 fn spawn_signal_handlers(state: std::sync::Arc<AppState>, sink: LogSink) {
     #[cfg(unix)]
     tokio::spawn(async move {

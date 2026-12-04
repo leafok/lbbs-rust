@@ -122,7 +122,7 @@ fn an_unknown_board_stops_the_article_load() {
     assert_eq!(common, "", "{common}");
     assert!(
         error.contains(
-            "section_list_find_by_sid(7) error: unknown section, try reloading section config"
+            "section_list_find_by_sid(7) error: unknown section (no section_config row, or its CID has no section_class row)"
         ),
         "{error}"
     );
@@ -130,7 +130,7 @@ fn an_unknown_board_stops_the_article_load() {
     assert_eq!(board.article_count(), 1);
 }
 
-/// `section_list_loader.c:337-342`: a row the arena refuses is not a quiet end of the batch. C
+/// `section_list_loader.c:338-343`: a row the arena refuses is not a quiet end of the batch. C
 /// logs the refusal, leaves the pass with `ret = -3`, and keeps what already landed — the count
 /// the loop prints comes from the pool, not from the return value.
 #[test]
@@ -270,7 +270,7 @@ async fn a_stalled_op_log_only_alarms_after_sixty_passes_on_the_same_row() {
     assert_eq!(loader.blocked_ticks, 1);
 }
 
-/// `section_list_loader.c:838-845`: the loader child prints one line per config pass, and the
+/// `section_list_loader.c:842-849`: the loader child prints one line per config pass, and the
 /// success line is `log_common()` — the only C message the port routes to `bbs.log`.
 #[test]
 fn a_config_pass_announces_itself_once() {
@@ -346,7 +346,7 @@ async fn the_op_cursor_belongs_to_the_board_not_to_the_loader() {
     );
 }
 
-/// `net_server.c:786-796`, in the order the parent read it: `SYS_server_exit` first, so a loader
+/// `net_server.c:787-798`, in the order the parent read it: `SYS_server_exit` first, so a loader
 /// that stopped because the daemon asked is never the fault; then the ten seconds of
 /// `LOADER_PROCESS_RESTART_INTERVAL` (`:75`), measured with `<` so a loader that lasted exactly
 /// the interval is repairable; and only a reload of the same clock can make the next death fatal.
@@ -470,7 +470,7 @@ fn a_move_follows_the_sid_stored_in_bbs() {
     assert_eq!(board.section(2).unwrap().article_count, 2);
 
     // A `bbs` row that has since gone leaves the destination unreadable: the C pass logs the
-    // stall, sets `sid_dest = 0` and `ret = -4` (`section_list_loader.c:655-663`), so the batch
+    // stall, sets `sid_dest = 0` and `ret = -4` (`section_list_loader.c:658-668`), so the batch
     // ends on this op and the cursor never passes it.
     let replay = apply_ops(&mut board, &ops, &[OpExtra::default()], false);
     assert_eq!(replay.applied, 0);
@@ -491,12 +491,13 @@ fn a_move_to_an_unknown_board_asks_for_a_config_reload() {
         let replay = apply_ops(&mut board, &ops, &extras, false);
         assert_eq!(replay.stop, Some(Stop::UnknownSection));
     });
-    // `:673-678` names the row it could not place, which the pass-level line does not.
+    // `:673-682` names the row it could not place, which the pass-level line does not.
     assert_eq!(common, "", "{common}");
     assert!(
         error.contains(
-            "section_list_find_by_sid(9) error: unknown section, \
-             try reloading section config (op-log mid = 3, aid = 1, type = T)"
+            "section_list_find_by_sid(9) error: unknown section \
+             (no section_config row, or its CID has no section_class row) \
+             (op-log mid = 3, aid = 1, type = T)"
         ),
         "{error}"
     );
@@ -945,4 +946,38 @@ async fn live_load_fills_the_pools() {
     assert!(state.board().last_op_mid() >= before);
     assert_eq!(state.roster().count(), users);
     assert!(!state.board().sections.is_empty());
+}
+
+#[test]
+fn the_boot_seed_reports_the_watermark_or_the_replay_it_cost() {
+    // `main.c:455-465`: a read that lands names the cursor, and a read that fails is a line
+    // about the replay it costs — the boot is not refused, and the cursor stays where it is.
+    let mut board = Board::default();
+    board.set_last_op_mid(7);
+    let (common, error) = crate::log::captured(|| {
+        Loader::report_op_log_seed(&mut board, Ok(4096));
+    });
+    assert_eq!(board.last_op_mid(), 4096);
+    assert_eq!(error, "", "{error}");
+    assert!(
+        common.contains("Op-log watermark seeded to 4096"),
+        "{common}"
+    );
+
+    let (common, error) = crate::log::captured(|| {
+        Loader::report_op_log_seed(&mut board, Err("connection refused".into()));
+    });
+    assert_eq!(
+        board.last_op_mid(),
+        4096,
+        "a failed seed leaves the cursor alone"
+    );
+    assert_eq!(common, "", "{common}");
+    assert!(
+        error.contains(
+            "set_last_article_op_log_from_db() error (connection refused): the op-log watermark stays at 0, \
+             the section list loader will replay bbs_article_op from the beginning"
+        ),
+        "{error}"
+    );
 }
