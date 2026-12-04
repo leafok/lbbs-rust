@@ -75,7 +75,7 @@ pub struct Article {
 }
 
 impl Default for Article {
-    /// What the loader starts from (`section_list_loader.c:264` memsets the whole struct).
+    /// What the loader starts from (`section_list_loader.c:272` memsets the whole struct).
     /// The four links are placeholders: [`Section::append_article`] overwrites all of them
     /// before the article can be reached, so an unlinked article's links are never read.
     fn default() -> Self {
@@ -110,7 +110,7 @@ impl Article {
     }
 
     /// `strncpy` into the pool's `username` / `nickname` / `title` buffers
-    /// (`section_list_loader.c:279-284`), which is where the 12 / 40 / 160-byte limits bite.
+    /// (`section_list_loader.c:287-292`), which is where the 12 / 40 / 160-byte limits bite.
     /// The C original feeds `strncpy` whatever the server returned, so a `NULL` column would
     /// crash it; the port reads an absent value as empty.
     pub fn set_labels(
@@ -164,8 +164,8 @@ pub struct Section {
     /// `p_ontop_articles`, ascending by `aid`.
     pub ontop: Vec<Artp>,
     /// `MENU_SET ex_menu_set` (`section_list.h:78`): the board's digest menu, the parsed
-    /// `var/gen_ex/<sid>` that `section_list_loader.c:166-183` swaps in. C re-attached its shared
-    /// memory per reader (`section_list_display.c:1658-1667`); the port shares the parsed tree
+    /// `var/gen_ex/<sid>` that `section_list_loader.c:174-191` swaps in. C re-attached its shared
+    /// memory per reader (`section_list_display.c:1660-1669`); the port shares the parsed tree
     /// behind an `Arc`. `None` with a non-zero [`Section::ex_menu_tm`] is a failed `load_menu`.
     pub ex_menu_set: Option<std::sync::Arc<crate::menu::MenuSet>>,
     pub ex_menu_tm: i64,

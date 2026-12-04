@@ -8,7 +8,7 @@
 //! while the file it lives in says "favor articles".
 //!
 //! The star table is [`crate::favorlog`]; this module only reads it, plus the one write the
-//! `-` key makes. The page query is `query_favor_articles` (`article_favor.c:450-520`) with its
+//! `-` key makes. The page query is `query_favor_articles` (`article_favor.c:454-545`) with its
 //! flush-and-merge still at the front, which is what makes a removal permanent before the list
 //! is drawn again.
 //!
@@ -26,14 +26,20 @@
 //! * `static int display_sname` is [`Session::display_sname`]. C's static was per-fork, so it
 //!   already lasted across openings of the screen and across the boards it opened from; only its
 //!   lifetime is the port's, not its scope.
-//! * The `NULL` argument guards of `query_favor_articles` (`article_favor.c:458-461`) and the `-4` of
-//!   a failed `get_section_info` (`:511-514`, which is a shared-memory read lock) have no counterpart: the
-//!   page is a `Vec` and the board name is a field. Every *lookup* failure is reproduced — the
-//!   `-3` of an aid no longer in the pool, and the `-1` of a page id the list no longer has.
-//! * C abandons the screen on either of those (`article_favor_display` `:331-336`, `:405-409`),
-//!   and so does the port, including when the abandoned page is the one the removal just made
-//!   unreachable: unstar the last row of the last page and the `page_id` the key loop kept is out
-//!   of range for the shorter list, so the list exits instead of clamping to the new tail.
+//! * The `NULL` argument guards of `query_favor_articles` (`article_favor.c:464-467`) and the
+//!   `get_section_info` read that used to answer `-4` have no counterpart: the page is a `Vec` and
+//!   the board name is a field, so a row is listed as soon as its post and board are found.
+//! * A row the pool cannot answer no longer ends the screen. `:504-511` takes the star back,
+//!   `:513-526` skips a row whose board or name is unavailable, and `:528-541` reports how many
+//!   were skipped on the common stream before saving and folding the trimmed list. Only the
+//!   parameter guard, a failed flush (`:470-479`) and a page id the list no longer has
+//!   (`:490-494`) still return, and the screen ends on those
+//!   (`article_favor_display` `:331-336`, `:405-409`) — including when the abandoned page is the
+//!   one a removal just made unreachable: unstar the last row of the last page and the `page_id`
+//!   the key loop kept is out of range for the shorter list, so the list exits instead of clamping
+//!   to the new tail.
+//! * `article_favor_set` reports a failed save or merge as `-2` (`:415-425`); the port's merge is a
+//!   `Vec` fold that cannot fail, so only its database half has an error to report.
 //! * After `LOCATE_ARTICLE` C redraws only the list rows and the bottom row — no
 //!   `article_favor_draw_screen()`, unlike the help and `n` arms — so the board the reader came
 //!   back from leaves its own header and key line on the screen. Kept.
@@ -138,10 +144,11 @@ impl View {
             .map(|row| (row.sname.as_str(), row.article.aid))
     }
 
-    /// `article_favor_query_page` (`:61`) → `query_favor_articles` (`article_favor.c:450`):
+    /// `article_favor_query_page` (`:61`) → `query_favor_articles` (`article_favor.c:454`):
     /// flush what the `-` key queued, fold it into the saved set, and read a page of
-    /// `page_size` rows out of the pool. `false` is any of C's negative returns, each of which
-    /// ends the screen.
+    /// `page_size` rows out of the pool. `false` is one of C's negative returns, each of which
+    /// ends the screen — which since `f1d0272` is only the parameter guard, the failed flush and a
+    /// page id the list no longer has; a row the pool cannot answer is skipped instead.
     async fn query(&mut self, session: &mut Session) -> bool {
         let page_size = self.page_size;
         if page_size <= 0 {
@@ -171,28 +178,58 @@ impl View {
             return false;
         }
 
+        // `article_favor.c:498-542`: a row the pool can no longer answer is dropped from the page
+        // and from the list, not an end to the screen. The two later lookups only skip the row,
+        // because the star itself is still real — `article_favor_set(aid, p_favor, 0)` at `:508`
+        // runs for the aid that has left the pool alone.
         let offset = self.page_id * page_size;
-        let board = session.state.board();
-        for i in 0..page_size {
-            if offset + i >= aids.len() as i32 {
-                break;
+        let mut skipped = 0;
+        let mut unstar = Vec::new();
+        {
+            let board = session.state.board();
+            for i in 0..page_size {
+                if offset + i >= aids.len() as i32 {
+                    break;
+                }
+                let aid = aids[(offset + i) as usize];
+                let Some(article) = board.article_by_aid(aid) else {
+                    tracing::error!(
+                        "article_block_find_by_aid(aid={aid}) error: page_id={}, i={i}",
+                        self.page_id
+                    );
+                    unstar.push(aid);
+                    skipped += 1;
+                    continue;
+                };
+                let Some(section) = board.section(article.sid) else {
+                    tracing::error!("section_list_find_by_sid({}) error", article.sid);
+                    skipped += 1;
+                    continue;
+                };
+                self.rows.push(Row {
+                    article: article.clone(),
+                    sname: section.sname.clone(),
+                });
             }
-            let aid = aids[(offset + i) as usize];
-            let Some(article) = board.article_by_aid(aid) else {
-                tracing::error!(
-                    "article_block_find_by_aid(aid={aid}) error: page_id={}, i={i}",
-                    self.page_id
-                );
-                return false;
-            };
-            let Some(section) = board.section(article.sid) else {
-                tracing::error!("section_list_find_by_sid({}) error", article.sid);
-                return false;
-            };
-            self.rows.push(Row {
-                article: article.clone(),
-                sname: section.sname.clone(),
-            });
+        }
+        // Deferred past the pool read because C's `article_favor_set` may flush the increment,
+        // which writes; the list ends up the same either way, since the toggles it queues are
+        // exactly these aids.
+        for aid in unstar {
+            let db = session.state.db.clone();
+            if let Err(e) = session.favor.mark(&db, aid, false).await {
+                tracing::error!("article_favor_set(aid={aid}) error: {e}");
+            }
+        }
+        if skipped > 0 {
+            // C names the favorite list's own uid, not the session's (`article_favor.c:532`).
+            let uid = session.favor.uid();
+            tracing::info!("Skipped {skipped} unavailable favorite articles for uid={uid}");
+            let db = session.state.db.clone();
+            match session.favor.save_inc(&db).await {
+                Err(e) => tracing::error!("article_favor_save_inc() error: {e}"),
+                Ok(_) => session.favor.merge_inc(),
+            }
         }
 
         // `article_favor_display:410-418`: an empty page has nothing to select, and a removal

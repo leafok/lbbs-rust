@@ -264,14 +264,45 @@ async fn unstarring_the_last_row_of_the_last_page_closes_the_list() {
     );
 }
 
-#[tokio::test]
-async fn a_star_whose_article_left_the_pool_closes_the_list() {
-    // Nothing is typed: the failed lookup returns from the screen by itself.
-    let mut session = starred(&[999], &[post(101, 1, "t")]);
-    let screen = run(&mut session, b"").await;
+/// `article_favor.c:503-511` (`f1d0272`): a star whose post has left the pool used to be C's
+/// `-3`, which abandoned the screen with nothing but its header drawn. Now the row is skipped,
+/// the star is taken back, and the page goes on with the rows that do exist.
+#[test]
+fn a_star_whose_article_left_the_pool_is_dropped_and_the_page_survives() {
+    let mut outcome = None;
+    // `captured` puts the subscriber on this thread, so the session and its page both run on a
+    // runtime that never leaves it — the offline `Db` is built inside that runtime too.
+    let (common, error) = crate::log::captured(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime that stays on the thread carrying the log");
+        outcome = Some(rt.block_on(async {
+            let mut session = starred(&[999, 101], &[post(101, 1, "仍在的帖子")]);
+            let screen = run(&mut session, b"").await;
+            (screen, session.favor.is_favor(999))
+        }));
+    });
+    let (screen, still_starred) = outcome.expect("the page ran");
 
-    assert!(screen.contains("移除"), "the screen is drawn: {screen}");
-    assert!(!screen.contains("999"), "but no row is");
+    assert!(
+        screen.contains("仍在的帖子"),
+        "the surviving star is still listed: {screen}"
+    );
+    assert!(!screen.contains("999"), "the vanished one is not: {screen}");
+    assert!(
+        common.contains("Skipped 1 unavailable favorite articles for uid=0"),
+        "{common}"
+    );
+    assert!(
+        error.contains("article_block_find_by_aid(aid=999) error"),
+        "C keeps the per-row error line: {error}"
+    );
+    assert!(
+        !error.contains("article_favor_save_inc() error"),
+        "and the list it trimmed was flushed without complaint: {error}"
+    );
+    assert!(!still_starred, "the stale star is removed from the list");
 }
 
 #[tokio::test]

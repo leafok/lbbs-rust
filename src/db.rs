@@ -228,10 +228,12 @@ pub struct ContentRow {
     pub content: Option<String>,
 }
 
-/// The one column of the section-master query (`:90`).
+/// One row of the section-master query: the board the master belongs to and the name, which is
+/// `NULL` only if `user_list` holds one (`:89-96`).
 #[derive(Debug, Clone, sqlx::FromRow)]
-struct MasterNameRow {
-    #[sqlx(rename = "username")]
+struct SectionMasterRow {
+    #[sqlx(rename = "SID")]
+    sid: i16,
     username: Option<String>,
 }
 
@@ -252,6 +254,34 @@ fn append_bounded(dst: &mut String, src: &str, cap: usize) {
     dst.push_str(&src[..end]);
 }
 
+/// `section_list_loader.c:117-127`: the board's masters become one `"name "`-separated string,
+/// each append bounded by the room left in the buffer, so a third long name is cut short and
+/// loses its trailing space. `user_list.username` is `varchar(20)`, wider than the 12 the buffer
+/// budgets, which is what makes the truncation reachable; a `NULL` name is skipped, as C's
+/// `strncat` of a `NULL` pointer is not something the port reproduces.
+///
+/// Both inputs are ascending by `SID`, so one cursor walks the masters: rows of a board that
+/// `section_config` no longer lists are dropped as the cursor passes them.
+pub fn master_lists(sids: &[i16], masters: &[(i16, Option<String>)]) -> Vec<String> {
+    let mut lists = Vec::with_capacity(sids.len());
+    let mut at = 0;
+    for &sid in sids {
+        while at < masters.len() && masters[at].0 < sid {
+            at += 1;
+        }
+        let mut list = String::new();
+        while at < masters.len() && masters[at].0 == sid {
+            if let Some(name) = masters[at].1.as_deref() {
+                append_bounded(&mut list, name, MASTER_LIST_BYTES);
+                append_bounded(&mut list, " ", MASTER_LIST_BYTES);
+            }
+            at += 1;
+        }
+        lists.push(list);
+    }
+    lists
+}
+
 impl Db {
     pub async fn sections(&self) -> Result<Vec<SectionRow>, sqlx::Error> {
         sqlx::query_as(
@@ -266,27 +296,27 @@ impl Db {
         .await
     }
 
-    /// The masters of one section, joined into the single string the board list shows (`:89-94`).
-    pub async fn section_masters(&self, sid: i16) -> Result<String, sqlx::Error> {
-        let rows: Vec<MasterNameRow> = sqlx::query_as(
-            "SELECT username FROM section_master INNER JOIN user_list ON section_master.UID = user_list.UID
-             WHERE SID = ? AND section_master.enable AND (NOW() BETWEEN begin_dt AND end_dt)
-             ORDER BY major DESC, begin_dt ASC LIMIT 3",
+    /// Every board's masters in one query (`section_list_loader.c:89-96`): the window numbers each
+    /// board's rows in C's old per-board order — `major DESC, begin_dt ASC` — and `rn <= 3` is that
+    /// query's `LIMIT 3`, so one round trip replaces one per section_config row. The result comes
+    /// back ordered by `(SID, rn)`, which is what lets [`master_lists`] merge it into the ascending
+    /// config rows the way the reference walks them.
+    pub async fn masters(&self) -> Result<Vec<(i16, Option<String>)>, sqlx::Error> {
+        let rows: Vec<SectionMasterRow> = sqlx::query_as(
+            "SELECT SID, username FROM (SELECT section_master.SID AS SID, user_list.username AS username,
+                       ROW_NUMBER() OVER (PARTITION BY section_master.SID
+                                          ORDER BY section_master.major DESC, section_master.begin_dt ASC) AS rn
+                     FROM section_master INNER JOIN user_list ON section_master.UID = user_list.UID
+                     WHERE section_master.enable AND (NOW() BETWEEN section_master.begin_dt AND section_master.end_dt)
+                   ) AS masters
+             WHERE rn <= 3 ORDER BY SID, rn",
         )
-        .bind(sid)
         .fetch_all(&self.pool)
         .await?;
-
-        // `section_list_loader.c:114-117` appends `"<username> "` per row, each append bounded
-        // by the room left in the buffer, so a third long name is cut short and loses its
-        // trailing space. `user_list.username` is `varchar(20)`, wider than the 12 the buffer
-        // budgets, which is what makes the truncation reachable.
-        let mut list = String::new();
-        for name in rows.into_iter().map(|row| row.username).flatten() {
-            append_bounded(&mut list, &name, MASTER_LIST_BYTES);
-            append_bounded(&mut list, " ", MASTER_LIST_BYTES);
-        }
-        Ok(list)
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.sid, row.username))
+            .collect())
     }
 
     /// Keyset pagination over `AID`, which is sparse (`:226`).

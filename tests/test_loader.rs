@@ -130,7 +130,7 @@ fn an_unknown_board_stops_the_article_load() {
     assert_eq!(board.article_count(), 1);
 }
 
-/// `section_list_loader.c:338-343`: a row the arena refuses is not a quiet end of the batch. C
+/// `section_list_loader.c:346-351`: a row the arena refuses is not a quiet end of the batch. C
 /// logs the refusal, leaves the pass with `ret = -3`, and keeps what already landed — the count
 /// the loop prints comes from the pool, not from the return value.
 #[test]
@@ -270,7 +270,7 @@ async fn a_stalled_op_log_only_alarms_after_sixty_passes_on_the_same_row() {
     assert_eq!(loader.blocked_ticks, 1);
 }
 
-/// `section_list_loader.c:842-849`: the loader child prints one line per config pass, and the
+/// `section_list_loader.c:850-857`: the loader child prints one line per config pass, and the
 /// success line is `log_common()` — the only C message the port routes to `bbs.log`.
 #[test]
 fn a_config_pass_announces_itself_once() {
@@ -470,7 +470,7 @@ fn a_move_follows_the_sid_stored_in_bbs() {
     assert_eq!(board.section(2).unwrap().article_count, 2);
 
     // A `bbs` row that has since gone leaves the destination unreadable: the C pass logs the
-    // stall, sets `sid_dest = 0` and `ret = -4` (`section_list_loader.c:658-668`), so the batch
+    // stall, sets `sid_dest = 0` and `ret = -4` (`section_list_loader.c:666-676`), so the batch
     // ends on this op and the cursor never passes it.
     let replay = apply_ops(&mut board, &ops, &[OpExtra::default()], false);
     assert_eq!(replay.applied, 0);
@@ -605,7 +605,7 @@ fn a_second_load_of_the_same_config_does_not_duplicate_boards() {
     assert_eq!(board.sections.len(), 2);
 }
 
-/// `section_list_loader.c:167-184`: the row's stamp decides, `enable` gates, and a menu that
+/// `section_list_loader.c:175-192`: the row's stamp decides, `enable` gates, and a menu that
 /// will not read leaves the board with no tree and its stamp behind, so the next pass retries.
 #[test]
 fn a_digest_menu_loads_when_its_stamp_moves_and_not_otherwise() {

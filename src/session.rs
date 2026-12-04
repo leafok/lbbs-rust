@@ -269,7 +269,7 @@ impl Session {
     }
 
     /// `snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid)`
-    /// (`section_list_display.c:1737`, `:1781`): one file per account, guests (uid 0) included.
+    /// (`section_list_display.c:1739`, `1783`): one file per account, guests (uid 0) included.
     fn aid_locations_path(&self) -> PathBuf {
         self.root
             .join(VAR_SECTION_AID_LOC_DIR)

@@ -148,7 +148,15 @@ async fn live_database_decodes_as_the_reference_types() {
 
     let sections = db.sections().await.unwrap();
     assert!(!sections.is_empty());
-    db.section_masters(sections[0].sid).await.unwrap();
+    // One query for every board (`section_list_loader.c:89-96`), merged into the config order.
+    let masters = db.masters().await.unwrap();
+    let sids = sections.iter().map(|row| row.sid).collect::<Vec<i16>>();
+    let lists = crate::db::master_lists(&sids, &masters);
+    assert_eq!(
+        lists.len(),
+        sections.len(),
+        "the merge answers one master string per board"
+    );
     assert!(!db.section_levels().await.unwrap().is_empty());
 
     let articles = db.articles_from(0, 3).await.unwrap();
@@ -194,4 +202,66 @@ async fn live_database_decodes_as_the_reference_types() {
             .is_none()
     );
     drop(tx);
+}
+
+/// `section_list_loader.c:117-127`: the merged master string is what one board shows, built by
+/// walking the `(SID, rn)` rows with a single cursor.
+#[test]
+fn masters_merge_into_the_board_they_belong_to() {
+    let masters = [
+        (1, Some("first".to_string())),
+        (1, Some("second".to_string())),
+        (3, None),
+        (3, Some("ghost".to_string())),
+        (4, Some("kept".to_string())),
+    ];
+    let lists = master_lists(&[1, 2, 4], &masters);
+
+    assert_eq!(
+        lists[0], "first second ",
+        "two names, each with its separator"
+    );
+    assert_eq!(
+        lists[1], "",
+        "a board the query has nothing for keeps an empty list"
+    );
+    assert_eq!(
+        lists[2], "kept ",
+        "SID 3 — the `NULL` name and all — is dropped as the cursor passes it"
+    );
+}
+
+/// The buffer is `(BBS_username_max_len + 1) * 3` bytes and every append is bounded by the room
+/// left in it, so a master that no longer fits is cut mid-name and loses its separator
+/// (`section_list_loader.c:125-126`). `user_list.username` is `varchar(20)`, wider than the 12
+/// the budget assumes, which is what makes this reachable.
+#[test]
+fn a_master_past_the_buffer_is_cut_and_loses_its_space() {
+    let name = "n".repeat(13);
+    let lists = master_lists(
+        &[7],
+        &[
+            (7, Some(name.clone())),
+            (7, Some(name.clone())),
+            (7, Some(name.clone())),
+        ],
+    );
+    let list = &lists[0];
+
+    assert_eq!(list.len(), crate::paths::MASTER_LIST_BYTES, "{list}");
+    assert_eq!(
+        list.get(..14).unwrap(),
+        &format!("{name} "),
+        "the first master is whole"
+    );
+    assert_eq!(&list[14..27], &name[..13], "the second is whole too");
+    assert!(
+        !list.ends_with(' '),
+        "the third has no room left for its separator"
+    );
+    assert_eq!(
+        &list[28..],
+        &name[..11],
+        "the third keeps only the 11 bytes still in the buffer"
+    );
 }

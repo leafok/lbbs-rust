@@ -8,7 +8,7 @@
 //! symmetric difference (`article_favor_merge_inc`, `:225-291`).
 //!
 //! Only a topic root can be starred: every caller passes `aid` when `tid == 0` and `tid`
-//! otherwise (`section_list_display.c:1310`, `:1321`), and the table's own key is the root
+//! otherwise (`section_list_display.c:1312`, `1323`), and the table's own key is the root
 //! article's id.
 //!
 //! # Deviations from C
@@ -41,7 +41,7 @@ pub const MAX_FAVOR_AID_BASE_CNT: usize = 10000;
 pub enum Marked {
     /// `return 0` (`article_favor.c:392-395`): the thread already looked like `state`.
     Unchanged,
-    /// `return 1` (`:447`): the toggle now sits in the increment, waiting for a flush.
+    /// `return 1` (`:451`): the toggle now sits in the increment, waiting for a flush.
     Pending,
     /// `return 2` (`:408`): the increment held the toggle, so dropping it restores the saved
     /// answer and nothing needs writing.
@@ -76,6 +76,11 @@ impl FavorLog {
     }
 
     /// `aid_base_cnt` plus `aid_inc_cnt`.
+    /// `ARTICLE_FAVOR::uid`, the account the message about a skipped page names.
+    pub fn uid(&self) -> i32 {
+        self.uid
+    }
+
     pub fn len(&self) -> usize {
         self.base.len() + self.inc.len()
     }
@@ -126,7 +131,7 @@ impl FavorLog {
     }
 
     /// The merged, ascending star list — what `query_favor_articles` walks after flushing
-    /// (`article_favor.c:463-494`).
+    /// (`article_favor.c:469-500`).
     pub fn favor_aids(&self) -> Vec<i32> {
         let mut aids: Vec<i32> = self
             .inc
@@ -144,7 +149,7 @@ impl FavorLog {
         aids
     }
 
-    /// `article_favor_set` (`article_favor.c:344-448`) minus the flush.
+    /// `article_favor_set` (`article_favor.c:344-452`) minus the flush.
     ///
     /// Callers that want C's whole sequence use [`mark`](Self::mark).
     pub fn set(&mut self, aid: i32, state: bool) -> Marked {
@@ -183,7 +188,7 @@ impl FavorLog {
         Ok((inserted, deleted))
     }
 
-    /// `article_favor.c:411-426`: make room if the increment is full, then toggle.
+    /// `article_favor.c:411-430`: make room if the increment is full, then toggle.
     pub async fn mark(&mut self, db: &Db, aid: i32, state: bool) -> Result<Marked, sqlx::Error> {
         if self.is_favor(aid) == state {
             return Ok(Marked::Unchanged);
