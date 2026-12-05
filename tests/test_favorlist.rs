@@ -159,7 +159,7 @@ fn the_flag_reads_the_digest_the_lock_and_the_view_log() {
     let unseen = ViewLog::anonymous();
     let seen = ViewLog::from_base(2, vec![12345]);
     let plain = post(12345, 1, "t");
-    // The reader's own post counts as read whatever the view log says (`article_favor_display.c:89-91`).
+    // The reader's own post counts as read whatever the view log says (`article_favor_display.c:90-92`).
     let mine = Article {
         uid: 2,
         ..plain.clone()
@@ -316,7 +316,7 @@ async fn the_help_page_leaves_the_list_redrawn_behind_it() {
     assert_eq!(count(&screen, &row_marker(101)), 2);
 }
 
-/// `article_favor_display.c:276` and `:421-441`: the first key read applies the transport's
+/// `article_favor_display.c:277` and `422-442`: the first key read applies the transport's
 /// new size, answers `KEY_RESIZE`, and the redraw arm rebuilds the page around the selected
 /// row — a 30-row window lists 26 stars a page instead of 20.
 #[tokio::test]

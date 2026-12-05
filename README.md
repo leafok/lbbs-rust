@@ -15,8 +15,8 @@ The sections build on each other, so reading top to bottom works.
 | Item | Value |
 | --- | --- |
 | Name | LBBS (Leaflet BBS Daemon) |
-| Version | 1.10.1 |
-| Language | C (47,508 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 30,578 of them the server, the rest its own test programs) |
+| Version | 1.10.2 |
+| Language | C (48,773 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 31,062 of them the server, the rest its own test programs) |
 | License | GPL-3.0-or-later |
 | Author | Leaflet &lt;leaflet@leafok.com&gt; |
 | Reference copy, alongside this repo | `../lbbs` — the C checkout every `file.c:NNN` citation points into; when a round has to change it, the change is committed there |
@@ -162,7 +162,7 @@ differently from C, read the deviations section first — the reason is written 
 | Rust file | Source lines | Original C | Responsibility | Status |
 | --- | ---:| --- | --- | --- |
 | [src/paths.rs](src/paths.rs) | 126 | `include/bbs.h` etc. | screen defaults, field lengths, path names | done |
-| [src/daemon.rs](src/daemon.rs) | 510 | `src/main.c`, `src/init.c` (`init_daemon`) | command line, `--help`/`--version`, `fork` into background | done |
+| [src/daemon.rs](src/daemon.rs) | 513 | `src/main.c`, `src/init.c` (`init_daemon`) | command line, `--help`/`--version`, `fork` into background | done |
 | [src/systemd.rs](src/systemd.rs) | 127 | the `HAVE_SYSTEMD_SD_DAEMON_H` blocks of `src/net_server.c` | `READY=1`, `RELOADING=1`, `STOPPING=1` written to `NOTIFY_SOCKET` without libsystemd | done |
 | [src/config.rs](src/config.rs) | 321 | `src/init.c` | reads `conf/bbsd.conf` | done |
 | [src/log.rs](src/log.rs) | 404 | `src/log.c` | the two append-mode log files, `log_restart()` | done |
@@ -171,10 +171,10 @@ differently from C, read the deviations section first — the reason is written 
 | [src/term/key.rs](src/term/key.rs) | 493 | `src/io.c` | turns ESC sequences into key codes, and drops a sequence whose payload never arrives | done |
 | [src/screen.rs](src/screen.rs) | 910 | `src/screen.c` | clearing, the echo handoff `set_input_echo`, line input `str_input`, pager `display_data`, the minimum-size page | done |
 | [src/db.rs](src/db.rs) | 1444 | `src/database.c` etc. | MySQL queries through sqlx | done |
-| [src/board.rs](src/board.rs) | 1169 | `src/section_list.c` | in-memory pools of sections, articles, users | done |
-| [src/browse.rs](src/browse.rs) | 2358 | `src/section_list_display.c`, `src/section_list_loader.c`, `src/menu_proc.c` (the two digest items) | the article list, its keys, reading a post, the saved reading position, and a board's digest tree | done |
+| [src/board.rs](src/board.rs) | 1171 | `src/section_list.c` | in-memory pools of sections, articles, users | done |
+| [src/browse.rs](src/browse.rs) | 2362 | `src/section_list_display.c`, `src/section_list_loader.c`, `src/menu_proc.c` (the two digest items) | the article list, its keys, reading a post, the saved reading position, and a board's digest tree | done |
 | [src/editor.rs](src/editor.rs) | 1872 | `src/editor.c` | the full-screen editor: rows, window, status row, key handling, the ESC colour assistant, the reload after a window change | done |
-| [src/post.rs](src/post.rs) | 1088 | `src/article_post.c`, `src/article_del.c`, `src/article_op.c` | post, reply, modify, delete, the 精华 toggle, the article's web link, and the transaction each write runs in | done |
+| [src/post.rs](src/post.rs) | 1095 | `src/article_post.c`, `src/article_del.c`, `src/article_op.c` | post, reply, modify, delete, the 精华 toggle, the article's web link, and the transaction each write runs in | done |
 | [src/viewlog.rs](src/viewlog.rs) | 210 | `src/article_view_log.c` | which posts this user has read | done |
 | [src/favorlog.rs](src/favorlog.rs) | 271 | `src/article_favor.c` | which posts this user starred | done |
 | [src/favorlist.rs](src/favorlist.rs) | 587 | `src/article_favor_display.c`, `src/article_favor.c` (the page query), `src/menu_proc.c` (the `FAVOR_TOPIC` item) | the 我收藏的主题 list: two name columns, the star removed in place, the board each row opens, and a page that follows a window change | done |
@@ -207,8 +207,8 @@ differently from C, read the deviations section first — the reason is written 
 | [src/gen_ex_list.rs](src/gen_ex_list.rs) | 287 | `utils/bin/gen_ex_list.php` | one `var/gen_ex/<SID>` digest tree per board the daemon flagged | done |
 | [src/bin/gen_top.rs](src/bin/gen_top.rs), [gen_section_menu.rs](src/bin/gen_section_menu.rs), [gen_ex_list.rs](src/bin/gen_ex_list.rs) | 30 | the `php utils/bin/*.php` cron lines | three binaries that call the three generators and return the script's exit byte | done |
 
-27 639 lines of server code in `src/`, plus 19 191 lines of tests in `tests/test_<module>.rs` — one file per
-module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 46 830 in total. Each test
+27 655 lines of server code in `src/`, plus 19 191 lines of tests in `tests/test_<module>.rs` — one file per
+module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 46846 in total. Each test
 file is pulled back into the module it tests by `#[cfg(test)] #[path = "../tests/test_<module>.rs"] mod tests;`,
 so it still sees that module's private items. There are 702 tests: 696 in the library and 6 in the binary. 688
 of them need nothing but the checked-out tree; the other 14 are ignored because they read the real database and
@@ -293,7 +293,7 @@ that does not run is described as if it did.
     that moves it, the thread colours, the `[提示]`/`@`/`N`/`x` markers, the two date shapes, and the
     scans by author, title and unread posts. A page is `screen_list_rows()` rows — the client's window minus
     four header and footer rows — and a window change redraws the frame and re-numbers the page under the
-    cursor's article (`section_list_display.c:876-909`, `783-808`), as C does. Returning from a post, the
+    cursor's article (`section_list_display.c:877-910`, `783-808`), as C does. Returning from a post, the
     editor or a search re-reads the page only when the window's row count changed, so a width-only change keeps
     the rows already on screen (`:102-122`). Reading a post goes through
     `var/articles/<cols>/<CID>` and the same pager, and leaving the board writes `var/section_aid_loc/<UID>`
@@ -304,13 +304,13 @@ that does not run is described as if it did.
    and `article_del`, each behind the same privilege gate as C, with the title/class prompts, the post header,
    the `article`/`thread`/`section` index updates, the experience change and the `article_log` row in one
    transaction — the shape of C's `*_tx` helpers. A guest pressing `^P` gets `您没有权限在本版块发表文章`
-   before any SQL runs. The `m` key is `article_excerption_set` (`article_op.c:34-280`), the 精华 toggle: the
+   before any SQL runs. The `m` key is `article_excerption_set` (`article_op.c:115-338`), the 精华 toggle: the
    locked row's five columns, the flag, the generated-digest columns and the `ex_file` row on the way out, the
    attachments' owner, the author's experience — 50 for an original topic, 20 for a reprint, 10 for a reply, all
    of it at the same rate backwards — and the `'E'`/`'O'` audit row, then the pool's copy of the flag before the
    commit that C's failed commit gives back. It draws nothing: the row's marker is the whole response, and for a
    user who fails `S_POST | S_MAN_S` the response is the list as it was, without a word or a bell.
-   `Ctrl-Q` is the same file's other function, `display_article_meta` (`article_op.c:22-32`): the cleared screen,
+   `Ctrl-Q` is the same file's other function, `display_article_meta` (`article_op.c:103-113`): the cleared screen,
    the `Web版 文章链接:` label on row 3, the site's own `https://<BBS_server>/bbs/view_article.php?id=<AID>#<AID>`
    on row 4, then the wait for a key. C's `log_error` on its return cannot fire — the function only ever
    answers `0` — so the port has nothing to report either.
@@ -376,7 +376,7 @@ that does not run is described as if it did.
    (`:1193-1207`), each once a burst of changes has been still for `RESIZE_DEBOUNCE_MS` (`:62`). A key typed while
    the bar is running is spent on the connect, as in C;
    `Ctrl+C` and `Esc` cancel it, and every answer redraws the frame.
-24. **The 我收藏的主题 list** — `article_favor_display` (`article_favor_display.c:308-469`) behind the top menu's
+24. **The 我收藏的主题 list** — `article_favor_display` (`article_favor_display.c:309-470`) behind the top menu's
    `@FAVOR_TOPIC` item (`menu_proc.c:408-416`), whose parameter C ignores. Each row is `"  %7d %c %s%*s %s %s"` of
    the article number, the read flag, whichever of the two columns `n` has chosen (the poster in 12 cells, the board
    name in 20), the date and the title cut to the 59 cells that are left — with `● ` for a thread head and `[转载]`
@@ -405,8 +405,8 @@ that does not run is described as if it did.
    it; `str_repeat` of a negative count is a fatal error that leaves the boards after it unwritten; an escaped title
    keeps the padding it was measured with before the backslash went in; a `NULL` date prints the current time; and
    `intval(log10($n))` counts the digits of a float, with `0` measured as if it were `1`.
-26. **A board's digest tree** — `section_list_ex_dir_display` (`section_list_display.c:1639-1730`), entered from the
-   article list's `x` key (`VIEW_EX_DIR`, `section_list_display.c:1612-1622`) and from the top menu's
+26. **A board's digest tree** — `section_list_ex_dir_display` (`section_list_display.c:1641-1732`), entered from the
+   article list's `x` key (`VIEW_EX_DIR`, `section_list_display.c:1614-1624`) and from the top menu's
    `@LIST_EX_SECTION` (`menu_proc.c:284-301`), its posts read by `view_ex_article` (`menu_proc.c:219-282`). The tree
    is the `var/gen_ex/<SID>` file of item 25, parsed once per board by the loader — C's `update_gen_ex` half of
    `load_section_config_from_db` (`section_list_loader.c:175-192`) — and shared behind an `Arc` in place of the
@@ -473,7 +473,7 @@ that does not run is described as if it did.
     footer and menu for the root screen (`bbs_main.c:208-222`), header, footer and the ten rows for the top-ten
     list (`menu_proc.c:350-360`).
 31. **累计访问人次** — the visit total the welcome page quotes, which C loads in the same pass as the online list
-    and not on its own schedule ([`user_list.c:375`](../lbbs/src/user_list.c), reached from `:662-711`). The
+    and not on its own schedule ([`user_list.c:385`](../lbbs/src/user_list.c), reached from `691-740`). The
     reload queries the list, then `SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1`, and publishes the two
     together ([`loader::Loader::reload_online`](src/loader.rs)); `:399-406` assigns in both branches, so an empty
     log is published as `0` rather than left at whatever the previous pass measured.
@@ -483,11 +483,11 @@ that does not run is described as if it did.
     on the screen with `已发送指令` before it returns to the menu
     ([`bbs::Action::ReloadConf`](src/bbs.rs), `menu_proc.c:157-175`), instead of asking a key press of nobody.
 33. **The lines the load paths write** — the pool loads report themselves as C reported them: the roster's
-    `Rebuild index of %d users, last_uid=%d` and `Loaded %d users` (`user_list.c:248`/`:253`), the two
+    `Rebuild index of %d users, last_uid=%d` and `Loaded %d users` (`user_list.c:258`/`263`), the two
     `Inconsistent state found: article %d …` answers a sticky list gives when the flags and the index disagree
-    (`section_list.c:1184`/`:1227`), and `Reload section config successfully` on the common stream when a config
+    (`section_list.c:1182`/`1225`), and `Reload section config successfully` on the common stream when a config
     pass comes back (`section_list_loader.c:857`) — each pinned by a test that captures both streams and compares
-    them byte for byte. `Count of page exceed limit in section %d` (`section_list.c:1442`) is the exception: it
+    them byte for byte. `Count of page exceed limit in section %d` (`section_list.c:1440`) is the exception: it
     fires only past `PAGE_INDEX_CAPACITY` ([`paths.rs`](src/paths.rs), 2 500 pages because
     `section_list.h:26-27` says 50 000 articles per board and 20 per page), so the line is ported and
     unrehearsed. The loader's own counts are formatted into the message rather than passed as tracing fields,
@@ -958,7 +958,8 @@ The cells that are still ⬜ are the screens behind those keys — see §6.3.
 | `fork()` per connection | Tokio tasks, one process | safety, resource use, and far fewer MySQL connections |
 | process-global `BBS_*` | `Session` / `AppState` fields | state must be explicit once many sessions share a process |
 | POSIX shared memory + semaphores + `mprotect` | `Arc<RwLock<...>>` | same reason |
-| `shm_name_set()` folds the install directory into every pool name — FNV-1a of that directory plus the file base, written as `/%s_%.*s_%08llX` (`shm_name.h:51-109`), or a 48-bit hash of the whole path where macOS caps a name at 31 characters — and the two semaphore sets use fixed `ftok` project ids (`SECTION_LIST_SEM_PROJ_ID`, `section_list.c:49`; `USER_LIST_SEM_PROJ_ID`, `user_list.c:55`) so the set a killed run left behind is found again and reclaimed only when `sem_perm.cuid` is ours (`section_list.c:551-588`, `user_list.c:509-547`) | one `Arc<RwLock<...>>` per pool inside the process ([`state.rs`](src/state.rs)) | the port names no kernel object, so nothing of it can collide with another install's or sit stale after a kill. What it does share is the files under its own `var/`, and the install-directory lock ([`daemon::instance_lock`](src/daemon.rs)) is what keeps a second `bbsd` from rewriting them (`main.c:319-351`) |
+| a 精华 toggle is visible only to the process that made it: the article blocks are `mprotect`-ed read-only for a session (`section_list.c:256-276`), with the lock words moved into their own page-aligned block past the data so protecting one does not protect the other (`lbbs_sem.h:8-24`), and the change waits in a process-local LRU keyed by aid until the loader's op-log watermark passes its mid (`article_op.c:36-68`, `:70-101`) | the pool is written where it stands ([`post::article_excerption_set`](src/post.rs)), and the loader's `E`/`O` replay is then a no-op | one address space has no other copy to be late for; what differs is that a second reader here sees the marker before the next loader pass |
+| `shm_name_set()` folds the install directory into every pool name — FNV-1a of that directory plus the file base, written as `/%s_%.*s_%08llX` (`shm_name.h:51-109`), or a 48-bit hash of the whole path where macOS caps a name at 31 characters — and the two semaphore sets use fixed `ftok` project ids (`SECTION_LIST_SEM_PROJ_ID`, `section_list.c:49`; `USER_LIST_SEM_PROJ_ID`, `user_list.c:55`) so the set a killed run left behind is found again and reclaimed only when `sem_perm.cuid` is ours (`section_list.c:569-606`, `user_list.c:525-563`) | one `Arc<RwLock<...>>` per pool inside the process ([`state.rs`](src/state.rs)) | the port names no kernel object, so nothing of it can collide with another install's or sit stale after a kill. What it does share is the files under its own `var/`, and the install-directory lock ([`daemon::instance_lock`](src/daemon.rs)) is what keeps a second `bbsd` from rewriting them (`main.c:319-351`) |
 | the screen grid as process globals, `screen_rows`/`screen_cols` (`io.c:65-66`), with `io_screen_set_size` only recording a request and `io_screen_take_resize` applying it (`io.c:91-152`) | one `Arc<ScreenSize>` per session, handed to its transport as well ([`term::ScreenSize`](src/term/mod.rs)) | C's two steps have to stay — a resize arrives from another thread while a reader still holds positions computed for the old grid — and keeping the grid per session rather than per process is what lets two clients at different sizes share one daemon |
 | `db_escape_string` (`database.c:38-48`) + `sprintf` SQL | sqlx **bound parameters** | removes the SQL-injection class of bugs at the root |
 | transactions left open until `mysql_close` | explicit `commit` / `rollback` on every path | a pooled connection handed back with an open transaction corrupts the next user |

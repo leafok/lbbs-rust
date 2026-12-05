@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! The 我收藏的主题 page: the threads this reader starred, one row each.
 //!
-//! Port of `src/article_favor_display.c` — the screen `article_favor_draw_screen` (`:38`),
-//! the rows `article_favor_draw_items` (`:69`), the key loop `article_favor_select`
-//! (`:154`) and the driver `article_favor_display` (`:308`) — reached from the top
+//! Port of `src/article_favor_display.c` — the screen `article_favor_draw_screen` (`39`),
+//! the rows `article_favor_draw_items` (`:70`), the key loop `article_favor_select`
+//! (`:155`) and the driver `article_favor_display` (`:309`) — reached from the top
 //! menu's `FAVOR_TOPIC` item (`menu_proc.c:408-416`), which is the name the C table gives it
 //! while the file it lives in says "favor articles".
 //!
@@ -12,10 +12,10 @@
 //! flush-and-merge still at the front, which is what makes a removal permanent before the list
 //! is drawn again.
 //!
-//! A page is one screen tall: `article_favor_query_page` (`article_favor_display.c:61`) asks for `screen_list_rows()`
-//! rows, the row drawer wipes `clrline(4, screen_rows - 1)` (`:85`), and a window change between
+//! A page is one screen tall: `article_favor_query_page` (`article_favor_display.c:62`) asks for `screen_list_rows()`
+//! rows, the row drawer wipes `clrline(4, screen_rows - 1)` (`:86`), and a window change between
 //! screens re-derives the page around the selected row — `KEY_RESIZE` returns `REDRAW_SCREEN`
-//! (`:276`), and both the loop top (`:347`) and that arm (`:421`) keep the selected article at
+//! (`:277`), and both the loop top (`:348`) and that arm (`:422`) keep the selected article at
 //! `pos = page_id * page_size + selected_index` under the new height.
 //!
 //! # Deviations from C

@@ -15,8 +15,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 名称 | LBBS (Leaflet BBS Daemon) |
-| 版本 | 1.10.1 |
-| 语言 | C（`src/*.c`、`include/*.h` 与 `tests/*.c` 共 47,508 行：服务器 30,578 行，其余是它自己的测试程序） |
+| 版本 | 1.10.2 |
+| 语言 | C（`src/*.c`、`include/*.h` 与 `tests/*.c` 共 48,773 行：服务器 31,062 行，其余是它自己的测试程序） |
 | 许可证 | GPL-3.0-or-later |
 | 原作者 | Leaflet &lt;leaflet@leafok.com&gt; |
 | 与本项目同级的参考副本 | `../lbbs` —— 所有 `file.c:NNN` 引用的落点；某一轮需要改动它时，改动会提交在那里 |
@@ -158,10 +158,10 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 | [src/term/key.rs](src/term/key.rs) | 493 | `src/io.c` | 把 ESC 序列翻译成按键码，并丢掉负载始终没来的序列 | 完成 |
 | [src/screen.rs](src/screen.rs) | 910 | `src/screen.c` | 清屏、回显接管 `set_input_echo`、行输入 `str_input`、分页器 `display_data`、最小尺寸提示页 | 完成 |
 | [src/db.rs](src/db.rs) | 1444 | `src/database.c` 等 | 经 sqlx 访问 MySQL | 完成 |
-| [src/board.rs](src/board.rs) | 1169 | `src/section_list.c` | 版块/帖子/用户的内存池 | 完成 |
-| [src/browse.rs](src/browse.rs) | 2358 | `src/section_list_display.c`、`src/section_list_loader.c`、`src/menu_proc.c`（两个精华区入口） | 帖子列表、列表按键、阅读帖子、阅读位置文件，以及版块精华区树的浏览与树里读一篇帖子 | 完成 |
+| [src/board.rs](src/board.rs) | 1171 | `src/section_list.c` | 版块/帖子/用户的内存池 | 完成 |
+| [src/browse.rs](src/browse.rs) | 2362 | `src/section_list_display.c`、`src/section_list_loader.c`、`src/menu_proc.c`（两个精华区入口） | 帖子列表、列表按键、阅读帖子、阅读位置文件，以及版块精华区树的浏览与树里读一篇帖子 | 完成 |
 | [src/editor.rs](src/editor.rs) | 1872 | `src/editor.c` | 全屏编辑器：行列、窗口、状态行、按键、ESC 配色助手、窗口变化后的重排 | 完成 |
-| [src/post.rs](src/post.rs) | 1088 | `src/article_post.c`、`src/article_del.c`、`src/article_op.c` | 发帖、回复、修改、删除、精华标记、一篇帖子的网页链接，以及各个写入动作自己的事务 | 完成 |
+| [src/post.rs](src/post.rs) | 1095 | `src/article_post.c`、`src/article_del.c`、`src/article_op.c` | 发帖、回复、修改、删除、精华标记、一篇帖子的网页链接，以及各个写入动作自己的事务 | 完成 |
 | [src/viewlog.rs](src/viewlog.rs) | 210 | `src/article_view_log.c` | 记录该用户读过哪些帖子 | 完成 |
 | [src/favorlog.rs](src/favorlog.rs) | 271 | `src/article_favor.c` | 记录该用户收藏了哪些帖子 | 完成 |
 | [src/favorlist.rs](src/favorlist.rs) | 587 | `src/article_favor_display.c`、`src/article_favor.c`（取页）、`src/menu_proc.c`（`FAVOR_TOPIC` 菜单项） | 我收藏的主题列表：两个名称栏目、就地取消收藏、每行通向的看板，以及随窗口变化的翻页 | 完成 |
@@ -193,10 +193,10 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 | [src/gen_ex_list.rs](src/gen_ex_list.rs) | 287 | `utils/bin/gen_ex_list.php` | 被守护进程标了记的每个版块，各写出一个 `var/gen_ex/<SID>` 精华区树 | 完成 |
 | [src/bin/gen_top.rs](src/bin/gen_top.rs)、[gen_section_menu.rs](src/bin/gen_section_menu.rs)、[gen_ex_list.rs](src/bin/gen_ex_list.rs) | 30 | `php utils/bin/*.php` 那几行 crontab | 三个可执行文件：调用三个生成工具，把脚本的退出码原样交回给 shell | 完成 |
 
-另有 [src/daemon.rs](src/daemon.rs)（510 行，命令行与后台化）、[src/systemd.rs](src/systemd.rs)（127 行，不依赖 libsystemd 的 `sd_notify`）、[src/log.rs](src/log.rs)（404 行，两个日志文件）、[src/state.rs](src/state.rs)（334 行，加载器发布、会话读取的共享状态）。
+另有 [src/daemon.rs](src/daemon.rs)（513 行，命令行与后台化）、[src/systemd.rs](src/systemd.rs)（127 行，不依赖 libsystemd 的 `sd_notify`）、[src/log.rs](src/log.rs)（404 行，两个日志文件）、[src/state.rs](src/state.rs)（334 行，加载器发布、会话读取的共享状态）。
 
-`src/` 里的服务器代码 27,639 行，`tests/test_<模块>.rs` 里的测试 19,191 行（有测试的模块各一个文件，与 C 把测试放在
-`tests/test_<名字>.c` 的做法一致），合计 46,830 行。每个测试文件由它要测的模块用
+`src/` 里的服务器代码 27,655 行，`tests/test_<模块>.rs` 里的测试 19,191 行（有测试的模块各一个文件，与 C 把测试放在
+`tests/test_<名字>.c` 的做法一致），合计 46,846 行。每个测试文件由它要测的模块用
 `#[cfg(test)] #[path = "../tests/test_<模块>.rs"] mod tests;` 拉回去，因此照样看得见该模块的私有项。共 702 个
 测试：库 696 个、可执行文件 6 个。其中 688 个只读代码仓库里的东西，另外 14 个默认跳过，因为它们要连真实数据库、
 读真实生成的文件。
@@ -263,7 +263,7 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 16. **版块的帖子列表**——分页、最后一页重复的置顶行、光标与每一个移动光标的键、主题的配色、
     `[提示]`/`@`/`N`/`x` 标记、两种日期格式，以及按作者、按标题、按未读帖子的扫描。每页是
     `screen_list_rows()` 行——客户端窗口高度减掉四行页眉页脚——窗口变化时重画整屏、让光标所在的帖子落在新页的
-    原序号上（`section_list_display.c:876-909`、`783-808`），与 C 相同。从帖子、编辑器或扫描里回到列表时，
+    原序号上（`section_list_display.c:877-910`、`783-808`），与 C 相同。从帖子、编辑器或扫描里回到列表时，
     只有窗口行数真的变了才重新查这一页，只改宽度的窗口变化保留屏上原有的行（`:102-122`）。读帖子走
     `var/articles/<cols>/<CID>` 和同一个分页器；离开版块时像 C 那样写 `var/section_aid_loc/<UID>`。
 17. **每个用户读过哪些帖子、给哪些帖子加过星**，写进网页端读取的那几张表，
@@ -272,12 +272,12 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
     每一步都走与 C 相同的权限判断，含标题/类别提示、帖子头、`article`/`thread`/`section` 索引更新、
     经验值变动与 `article_log` 行——和一个事务里完成的 C `*_tx` 系列一致。游客按 `^P` 会在任何 SQL 之前
     收到 `您没有权限在本版块发表文章`。
-    列表上的 `m` 则是 `article_excerption_set`（`article_op.c:34-280`），也就是精华标记的开关：先 `FOR UPDATE`
+    列表上的 `m` 则是 `article_excerption_set`（`article_op.c:115-338`），也就是精华标记的开关：先 `FOR UPDATE`
     锁出那一行的五列，再改标记；取消时顺带清掉 `gen_ex`/`static` 与 `ex_file`，附件的归属随之转移，作者的
     经验值按原版主题 50、转帖 20、回复 10 计费，取消时同样数额倒扣，最后写进 `'E'`/`'O'` 那条操作记录，
     提交之前再改共享池里的标记——C 提交失败时会把池子的标记退回去了。它一个字符都不画：行首那个标记就是
     全部的回应；过不了 `S_POST | S_MAN_S` 的用户按下去，列表原样重画，没有提示也没有响铃。
-    同一个文件的另一个函数 `display_article_meta`（`article_op.c:22-32`）是列表上的 `Ctrl-Q`：清屏，第 3 行写下
+    同一个文件的另一个函数 `display_article_meta`（`article_op.c:103-113`）是列表上的 `Ctrl-Q`：清屏，第 3 行写下
     `Web版 文章链接:`，第 4 行写下本站自己的
     `https://<BBS_server>/bbs/view_article.php?id=<AID>#<AID>`，然后等一个键。C 在它返回负值时才记的那条
     `log_error` 永远走不到——这个函数只会返回 `0`——移植过去也就没有需要报告的东西。
@@ -329,7 +329,7 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
     访客自己的窗口大小沿着站点所走的那条通道传出去：Telnet 站点收 NAWS 子协商（`:1174-1183`），
     SSH 站点收通道的 window-change 请求（`:1193-1207`），两者都要等一连串变化静止满
     `RESIZE_DEBOUNCE_MS`（`:62`）。进度条跑动时按下的键会被连接吃掉，与 C 一致；`Ctrl+C`、`Esc` 取消，任何结果都重画整个界面。
-24. **我收藏的主题列表**——`article_favor_display`（`article_favor_display.c:308-469`），入口是上位菜单的
+24. **我收藏的主题列表**——`article_favor_display`（`article_favor_display.c:309-470`），入口是上位菜单的
     `@FAVOR_TOPIC`（`menu_proc.c:408-416`），那个参数 C 根本不看。每行的格式是 `"  %7d %c %s%*s %s %s"`：
     文章编号、已读标记、`n` 所选的那一栏（发表者 12 格，版块名 20 格）、日期，再加上标题在 59 格里剩下的宽度；
     主题头带 `● `，转帖带 `[转载]`，但列表不像版面那样把重复的 `Re: ` 折叠起来。收藏表先经
@@ -353,8 +353,8 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
     是一条记录一行、块内没有空行；`str_repeat` 的次数为负是致命错误，它之后的版块就不再写了；标题先量宽度
     再转义，转义撑长的部分不会补回空格；`NULL` 日期打印当前时间；`intval(log10($n))` 数的是浮点的位数，
     `0` 按 `1` 算。
-26. **版块的精华区树**——`section_list_ex_dir_display`（`section_list_display.c:1639-1730`），入口有两个：
-    帖子列表的 `x` 键（`VIEW_EX_DIR`，`section_list_display.c:1612-1622`）与上位菜单的 `@LIST_EX_SECTION`
+26. **版块的精华区树**——`section_list_ex_dir_display`（`section_list_display.c:1641-1732`），入口有两个：
+    帖子列表的 `x` 键（`VIEW_EX_DIR`，`section_list_display.c:1614-1624`）与上位菜单的 `@LIST_EX_SECTION`
     （`menu_proc.c:284-301`），树里的帖子由 `view_ex_article`（`menu_proc.c:219-282`）读出。树就是第 25 条写出的
     `var/gen_ex/<SID>`，由加载器每个版块解析一次——也就是 C 的 `load_section_config_from_db` 里 `update_gen_ex`
     那一半（`section_list_loader.c:175-192`）——再用 `Arc` 共享出去，替掉 C 每读一次都要重新 attach 的共享内存。
@@ -404,7 +404,7 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
     既不是按键也不是超时：两处循环都会接住它，先在一个低于 80x24 的窗口上等，再重画各自负责的部分并重置时钟——
     顶级菜单是面板、页眉、页脚和菜单（`bbs_main.c:208-222`），十大热门是页眉、页脚和那十行（`menu_proc.c:350-360`）。
 31. **累计访问人次**——欢迎页引用的那个访问总数，C 是在取在线列表的那一趟里读的，并没有自己的日程
-    （[`user_list.c:375`](../lbbs/src/user_list.c)，从 `:662-711` 走过去）。重载先查在线列表，再
+    （[`user_list.c:385`](../lbbs/src/user_list.c)，从 `691-740` 走过去）。重载先查在线列表，再
     `SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1`，两个数一起发布出去
     （[`loader::Loader::reload_online`](src/loader.rs)）；`:399-406` 两个分支都会赋值，所以日志表是空的就把
     访问总数发布成 `0`，而不是留着上一趟量到的数。
@@ -413,10 +413,10 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
     与 C 的制表位一致（[`daemon::flag_line`](src/daemon.rs)）；`@RELOADCONF` 在屏幕上回一句 `已发送指令` 再回菜单
     （[`bbs::Action::ReloadConf`](src/bbs.rs)、`menu_proc.c:157-175`），而不是向没人按的按键发问。
 33. **加载路径写下的那几行**——池子装载完，报出来的就是 C 报的样子：花名册的
-    `Rebuild index of %d users, last_uid=%d` 和 `Loaded %d users`（`user_list.c:248`/`:253`）、置顶链表和标记不一致时
-    那两句 `Inconsistent state found: article %d …`（`section_list.c:1184`/`:1227`），以及一趟配置重载成功时写在
+    `Rebuild index of %d users, last_uid=%d` 和 `Loaded %d users`（`user_list.c:258`/`263`）、置顶链表和标记不一致时
+    那两句 `Inconsistent state found: article %d …`（`section_list.c:1182`/`1225`），以及一趟配置重载成功时写在
     common 流上的 `Reload section config successfully`（`section_list_loader.c:857`）——这几句都有测试把两条流抓下来
-    逐字节比对。`Count of page exceed limit in section %d`（`section_list.c:1442`）是例外：它只在越过
+    逐字节比对。`Count of page exceed limit in section %d`（`section_list.c:1440`）是例外：它只在越过
     `PAGE_INDEX_CAPACITY`（[`paths.rs`](src/paths.rs)，按 `section_list.h:26-27` 每版 50 000 帖、每页 20 帖算出来是
     2 500 页）时才打印，所以这一句移植了却没被演练过。加载器自己的计数是格式化进消息本身的，
     没有当作 tracing 字段传，因为 C 的一行日志就是一个字符串——见
@@ -842,7 +842,8 @@ Rust 里这些路径集中放在 [src/paths.rs](src/paths.rs)，
 | 每个连接 `fork()` | Tokio 任务，单进程 | 安全性、资源占用，且 MySQL 连接数大幅下降 |
 | 进程全局 `BBS_*` | `Session` / `AppState` 字段 | 多会话共用一个进程后，状态必须显式 |
 | POSIX 共享内存 + 信号量 + `mprotect` | `Arc<RwLock<...>>` | 同上 |
-| `shm_name_set()` 把安装目录折进每个内存池的名字——目录的 FNV-1a 哈希接上文件名主体，写成 `/%s_%.*s_%08llX`（`shm_name.h:51-109`）；macOS 只接受 31 个字符以内的名字，那里就只留整条路径的 48 位哈希——两组信号量改用固定的 `ftok` project id（`SECTION_LIST_SEM_PROJ_ID`，`section_list.c:49`；`USER_LIST_SEM_PROJ_ID`，`user_list.c:55`），这样被杀掉的上一轮留下的集合还能被算回同一个 key，并且只有 `sem_perm.cuid` 是自己时才回收（`section_list.c:551-588`、`user_list.c:509-547`） | 进程内每个池一个 `Arc<RwLock<...>>`（[`state.rs`](src/state.rs)） | 移植版不给任何内核对象命名，既不会和另一套安装撞名，也不会在被杀之后留下没人回收的集合。它和 C 真正共有的是自己 `var/` 下的那些文件，而安装目录锁（[`daemon::instance_lock`](src/daemon.rs)）就是拦住第二个 `bbsd` 不去重写它们的那一步（`main.c:319-351`） |
+| 精华标记只有改它的那个进程立刻看得见：会话进程里文章块被 `mprotect` 设成只读（`section_list.c:256-276`），锁字也被挪到数据之后单独对齐的一页里，好让保护数据时不连带锁（`lbbs_sem.h:8-24`）；这次改动先停在按 aid 索引的进程内 LRU 里，等加载器的 op-log 水位越过它的 mid 才作废（`article_op.c:36-68`、`:70-101`） | 就地写那一份池子（[`post::article_excerption_set`](src/post.rs)），加载器的 `E`/`O` 重放到时什么也不改 | 只有一个地址空间，没有第二份副本需要等；差别在于别的读者在这里会早一个加载周期看到它 |
+| `shm_name_set()` 把安装目录折进每个内存池的名字——目录的 FNV-1a 哈希接上文件名主体，写成 `/%s_%.*s_%08llX`（`shm_name.h:51-109`）；macOS 只接受 31 个字符以内的名字，那里就只留整条路径的 48 位哈希——两组信号量改用固定的 `ftok` project id（`SECTION_LIST_SEM_PROJ_ID`，`section_list.c:49`；`USER_LIST_SEM_PROJ_ID`，`user_list.c:55`），这样被杀掉的上一轮留下的集合还能被算回同一个 key，并且只有 `sem_perm.cuid` 是自己时才回收（`section_list.c:569-606`、`user_list.c:525-563`） | 进程内每个池一个 `Arc<RwLock<...>>`（[`state.rs`](src/state.rs)） | 移植版不给任何内核对象命名，既不会和另一套安装撞名，也不会在被杀之后留下没人回收的集合。它和 C 真正共有的是自己 `var/` 下的那些文件，而安装目录锁（[`daemon::instance_lock`](src/daemon.rs)）就是拦住第二个 `bbsd` 不去重写它们的那一步（`main.c:319-351`） |
 | 屏幕网格是进程全局变量 `screen_rows`/`screen_cols`（`io.c:65-66`），`io_screen_set_size` 只记录一次请求，由 `io_screen_take_resize` 真正应用（`io.c:91-152`） | 每个会话一个 `Arc<ScreenSize>`，同时交给它的传输层（[`term::ScreenSize`](src/term/mod.rs)） | C 的那两步必须保留——窗口变化从另一个线程到达时，读取方还握着按旧网格算出的位置——而把网格放在会话而不是进程里，才让尺寸不同的两个客户端共用一个守护进程 |
 | `db_escape_string`（`database.c:38-48`）+ `sprintf` 拼 SQL | sqlx **绑定参数** | 从根上消除 SQL 注入这一类问题 |
 | 事务一直开着，靠 `mysql_close` 收尾 | 每条路径显式 `commit` / `rollback` | 连接池里带着未结束的事务还回去，会坑到下一个使用者 |

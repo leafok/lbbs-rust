@@ -47,7 +47,7 @@ fn the_author_pays_half_of_what_a_moderator_pays() {
     assert_eq!(delete_cost(&own_reply, 8), (1, -15, 'X'));
 }
 
-/// The digest bill (`article_op.c:179-192`): a topic root is worth five times a reply, a
+/// The digest bill (`article_op.c:261-274`): a topic root is worth five times a reply, a
 /// reprint less than an original, and taking the flag off charges the author exactly what
 /// putting it on earned. A reply is ten either way, reprint or not.
 #[test]

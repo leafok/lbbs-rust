@@ -151,7 +151,7 @@ pub enum LoaderError {
     SectionPoolFull,
     /// `section_list_append_article` refused a row — the board is at
     /// [`crate::paths::ARTICLE_LIMIT_PER_SECTION`], the arena is out of blocks, or the `AID` is no
-    /// newer than the arena's last (`section_list.c:905-941`). The drain turns any of those into
+    /// newer than the arena's last (`section_list.c:935-971`). The drain turns any of those into
     /// `ret = -3` (`section_list_loader.c:346-351`), so the pass is a failure: the rows already in
     /// the pool stay, and the boot refuses to start on it (`main.c:469-481`).
     AppendRefused(BoardError),
@@ -230,7 +230,7 @@ pub fn article_from_row(row: &ArticleRow, board: &Board) -> Article {
 /// per-board query (`:92`) produced for each of them.
 ///
 /// A board missing from the pool is created with its counters at zero; a board that is
-/// already there keeps its articles, because `section_list_update` (`section_list.c:787`)
+/// already there keeps its articles, because `section_list_update` (`section_list.c:817`)
 /// rewrites only `sname`, `stitle` and `master_list`. Renaming a board therefore leaves the
 /// arena links alone, and the articles loaded under the old name stay where they are.
 pub fn load_section_config_into(
@@ -870,7 +870,7 @@ impl Loader {
     }
 
     /// `user_list_pool_reload(0)`: rebuild the roster and publish it, which is the buffer
-    /// index swap of `user_list.c:705-711` expressed as an [`std::sync::Arc`].
+    /// index swap of `user_list.c:734-740` expressed as an [`std::sync::Arc`].
     pub async fn reload_roster(&self) -> Result<(), LoaderError> {
         let rows = self.state.db.roster().await?;
         self.state.publish_roster(Roster::load(&rows));

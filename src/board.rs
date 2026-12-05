@@ -165,7 +165,7 @@ pub struct Section {
     pub ontop: Vec<Artp>,
     /// `MENU_SET ex_menu_set` (`section_list.h:78`): the board's digest menu, the parsed
     /// `var/gen_ex/<sid>` that `section_list_loader.c:174-191` swaps in. C re-attached its shared
-    /// memory per reader (`section_list_display.c:1660-1669`); the port shares the parsed tree
+    /// memory per reader (`section_list_display.c:1662-1671`); the port shares the parsed tree
     /// behind an `Arc`. `None` with a non-zero [`Section::ex_menu_tm`] is a failed `load_menu`.
     pub ex_menu_set: Option<std::sync::Arc<crate::menu::MenuSet>>,
     pub ex_menu_tm: i64,
@@ -386,8 +386,9 @@ impl Section {
         Ok(affected)
     }
 
-    /// `section_list_set_article_excerption` (`:1047`): 1 if the flag changed, 0 if it was
-    /// already set.
+    /// The flag assignment C took out of `section_list.c` in `c92c83c`; what is left of it in the
+    /// reference is the loader's `E`/`O` write (`section_list_loader.c:712-717`), the same test
+    /// without the audit trail. 1 if the flag changed, 0 if it was already set.
     pub fn set_article_excerption(
         &mut self,
         articles: &mut [Article],
@@ -783,7 +784,7 @@ pub struct Board {
     /// `section_list_pool.last_article_op_log_mid` (`section_list.h:88`): how far the op log has
     /// been replayed. It rides with the board data rather than with whichever loader is alive, so
     /// one that is relaunched continues at the last applied op instead of at the watermark the
-    /// boot read — and it is zeroed with the pool, like `section_list.c:525`.
+    /// boot read — and it is zeroed with the pool, like `section_list.c:543`.
     last_op_mid: i32,
     by_name: HashMap<String, usize>,
 }
@@ -816,7 +817,7 @@ impl Board {
     /// lets two rows share an `sname`: `trie_dict_set` answers something other than 1 only when
     /// the key already maps to *this* value, so a second row repoints the name at its own index
     /// and both sections stay, the first reachable by `sid` alone (`trie_dict.c:210-236`,
-    /// `section_list.c:768-772`).
+    /// `section_list.c:798-802`).
     pub fn create_section(
         &mut self,
         sid: i16,
@@ -872,14 +873,14 @@ impl Board {
         self.articles.len()
     }
 
-    /// `section_list_last_article_op_log_mid` (`section_list.c:626-635`). C answers `-1` for a pool
+    /// `section_list_last_article_op_log_mid` (`section_list.c:644-653`). C answers `-1` for a pool
     /// that was never attached and the loader turns that into a refused pass; one `Board` sits in
     /// the port's [`crate::state::AppState`] from startup, so there is no such state to fail on.
     pub fn last_op_mid(&self) -> i32 {
         self.last_op_mid
     }
 
-    /// `section_list_set_last_article_op_log_mid` (`section_list.c:637-646`), called once per op
+    /// `section_list_set_last_article_op_log_mid` (`section_list.c:655-664`), called once per op
     /// the replay applies. No lock of its own: the caller already holds this board for writing,
     /// which is the section lock C takes around the same statement.
     pub fn set_last_op_mid(&mut self, mid: i32) {
@@ -917,7 +918,7 @@ impl Board {
         self.sections[index].set_article_visible(&mut self.articles, aid, visible, &mut self.stats)
     }
 
-    /// `user_stat_update` (`user_list.c:1667`) and the map update it drives: widen the
+    /// `user_stat_update` (`user_list.c:1696`) and the map update it drives: widen the
     /// counters with the users the roster gained and fold in the articles the previous pass
     /// did not see.
     ///
@@ -934,7 +935,8 @@ impl Board {
         self.stats.article_count(uid)
     }
 
-    /// `section_list_set_article_excerption`.
+    /// The pool's side of [`crate::post::article_excerption_set`], named for the C function that
+    /// no longer exists — see the note there for what replaced it.
     pub fn set_article_excerption(
         &mut self,
         sid: i16,

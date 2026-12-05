@@ -188,7 +188,10 @@ pub fn compile_config() -> String {
         ),
         // sqlx speaks the MySQL protocol directly, no client library.
         ("--with-mariadb", "no"),
-        // The pools are Arc<RwLock> in one process instead of shm segments.
+        // The pools are Arc<RwLock> in one process instead of shm segments. C added the option in
+        // 1.10.2: without System V it maps the pools itself, keeps the lock words in a page of
+        // their own (`lbbs_sem.h:8-24`) and waits by polling instead of on a semaphore
+        // (`LBBS_SEM_POLL_INTERVAL_NS`), which is the build its new CI cell checks.
         ("--with-sysv", "no"),
     ] {
         out.push_str(&flag_line(key, value));

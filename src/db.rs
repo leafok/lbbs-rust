@@ -382,7 +382,7 @@ impl Db {
 // Users and presence: `user_list.c`, `login.c`
 // ---------------------------------------------------------------------------
 
-/// The enabled roster (`user_list.c:174-179`). The username ordering is load-bearing: it fixes both the
+/// The enabled roster (`user_list.c:184-189`). The username ordering is load-bearing: it fixes both the
 /// display order and the index the binary search runs over.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct UserRow {
@@ -477,7 +477,7 @@ impl Db {
     }
 
     /// The "login count" shown on the top page is the highest log id, not a row count
-    /// (`user_list.c:387`).
+    /// (`user_list.c:397`).
     pub async fn login_count(&self) -> Result<Option<i32>, sqlx::Error> {
         sqlx::query("SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1")
             .fetch_optional(&self.pool)
@@ -1083,7 +1083,7 @@ pub struct ExcerptionRow {
 }
 
 /// `SELECT UID, TID, SID, transship, excerption FROM bbs WHERE AID = %d AND visible FOR UPDATE`
-/// (`article_op.c:82-86`). No row is C's `ret = -2`: the `visible` in the `WHERE` is what makes a
+/// (`article_op.c:164-168`). No row is C's `ret = -2`: the `visible` in the `WHERE` is what makes a
 /// post deleted since the list was draw look absent rather than merely hidden.
 pub async fn lock_article_for_excerption(
     tx: &mut Transaction<'_, MySql>,
@@ -1097,7 +1097,7 @@ pub async fn lock_article_for_excerption(
     .await
 }
 
-/// `UPDATE bbs SET excerption = %d WHERE AID = %d` (`article_op.c:126-130`): the flag the digest
+/// `UPDATE bbs SET excerption = %d WHERE AID = %d` (`article_op.c:208-212`): the flag the digest
 /// marker is drawn from, and the one [`article_del`](hide_thread) refuses to work on.
 pub async fn set_excerption(
     tx: &mut Transaction<'_, MySql>,
@@ -1112,7 +1112,7 @@ pub async fn set_excerption(
         .map(|_| ())
 }
 
-/// `UPDATE bbs SET gen_ex = 0, static = 0 WHERE AID = %d OR TID = %d` (`article_op.c:138-142`),
+/// `UPDATE bbs SET gen_ex = 0, static = 0 WHERE AID = %d OR TID = %d` (`article_op.c:220-224`),
 /// sent only on the way *out* of the digest: whatever the generator made of the thread, and the
 /// flag that froze it, go with it. `static` is quoted because it is a keyword — the dump of the
 /// table quotes it too.
@@ -1128,7 +1128,7 @@ pub async fn clear_generated_digest(
         .map(|_| ())
 }
 
-/// `DELETE FROM ex_file WHERE AID = %d` (`article_op.c:148-156`): the digest directory entry of a
+/// `DELETE FROM ex_file WHERE AID = %d` (`article_op.c:230-238`): the digest directory entry of a
 /// topic head, dropped when the head leaves the digest. A reply has no entry of its own, so the
 /// caller only sends this for `tid == 0`.
 pub async fn delete_ex_dir(tx: &mut Transaction<'_, MySql>, aid: i32) -> Result<(), sqlx::Error> {
@@ -1140,7 +1140,7 @@ pub async fn delete_ex_dir(tx: &mut Transaction<'_, MySql>, aid: i32) -> Result<
 }
 
 /// `UPDATE upload_file SET UID = %d WHERE ref_AID = %d AND deleted = 0`
-/// (`article_op.c:162-168`): the attachments of an excerpted post move to owner `0` — out of the
+/// (`article_op.c:244-250`): the attachments of an excerpted post move to owner `0` — out of the
 /// reach of the account that uploaded them, since the digest outlives it — and back to the author
 /// when the flag comes off.
 pub async fn reassign_attachments(

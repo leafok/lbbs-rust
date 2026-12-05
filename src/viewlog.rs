@@ -9,7 +9,7 @@
 //!
 //! # Deviations from C
 //!
-//! * `article_view_log_load()` is called with `keep_inc = 0` everywhere (`bbs_main.c:427`),
+//! * `article_view_log_load()` is called with `keep_inc = 0` everywhere (`bbs_main.c:425`),
 //!   so the port has no `keep_inc` argument; loading always starts a fresh increment.
 //! * `article_view_log.c:363-379` picks the insertion point out of the `left` and `right`
 //!   indices the membership search was left holding. That search always ends with
@@ -123,7 +123,7 @@ impl ViewLog {
     /// `article_view_log_save_inc` (`article_view_log.c:119-179`), batched inside
     /// [`Db::view_log_insert`].
     ///
-    /// The increment stays in place, as in C: the session-end call at `bbs_main.c:465` never
+    /// The increment stays in place, as in C: the session-end call at `bbs_main.c:463` never
     /// merges afterwards, because the process is on its way out.
     pub async fn save_inc(&self, db: &Db) -> Result<u64, sqlx::Error> {
         if !self.flushable() {

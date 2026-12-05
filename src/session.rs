@@ -269,7 +269,7 @@ impl Session {
     }
 
     /// `snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid)`
-    /// (`section_list_display.c:1739`, `1783`): one file per account, guests (uid 0) included.
+    /// (`section_list_display.c:1741`, `1783`): one file per account, guests (uid 0) included.
     fn aid_locations_path(&self) -> PathBuf {
         self.root
             .join(VAR_SECTION_AID_LOC_DIR)
@@ -324,12 +324,12 @@ impl Session {
         }
     }
 
-    /// `bbs_main.c:427` and `:434`: the two per-user tables the reading and starring screens
+    /// `bbs_main.c:425` and `432`: the two per-user tables the reading and starring screens
     /// key off. C's `article_view_log_load` / `article_favor_load` failures only aborted the
     /// child at the `goto cleanup`, so here a database that is briefly unreachable costs the
     /// reader its `n` marks and `@` stars for this session, not the session itself.
     ///
-    /// The board reading positions come first, at `bbs_main.c:420`, because they are what the
+    /// The board reading positions come first, at `bbs_main.c:418`, because they are what the
     /// first board list of the session opens at.
     pub async fn load_user_logs(&mut self) {
         self.load_aid_locations();
@@ -371,9 +371,9 @@ impl Session {
         );
     }
 
-    /// `bbs_main.c:465` and `:471`: the reads and stars this session accumulated, written
+    /// `bbs_main.c:463` and `469`: the reads and stars this session accumulated, written
     /// just after the goodbye file and before the online row is dropped. The board positions
-    /// go first, at `:459`.
+    /// go first, at `bbs_main.c:457`.
     pub async fn save_user_logs(&self) {
         self.save_aid_locations();
 
@@ -393,7 +393,7 @@ impl Session {
         }
     }
 
-    /// The line `bbs_main.c:409` writes for every accepted session.
+    /// The line `bbs_main.c:407` writes for every accepted session.
     pub fn log_login(&self) {
         tracing::info!(
             "User [{}] (uid={}) login from {}:{}",

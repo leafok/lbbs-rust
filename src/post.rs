@@ -159,7 +159,7 @@ pub async fn article_del(
 }
 
 /// The experience a digest change bills, read off the row the transaction holds
-/// (`article_op.c:179-192`): fifty for an original topic, twenty for a reprinted one, ten for a
+/// (`article_op.c:261-274`): fifty for an original topic, twenty for a reprinted one, ten for a
 /// reply, all of it taken back at the same rate when the flag comes off. The author earns or pays
 /// it; the moderator who pressed the key is only in the audit row.
 pub fn excerption_cost(row: &db::ExcerptionRow, set: bool) -> i32 {
@@ -172,7 +172,7 @@ pub fn excerption_cost(row: &db::ExcerptionRow, set: bool) -> i32 {
     if set { base } else { -base }
 }
 
-/// `display_article_meta` (`article_op.c:22-32`): the web link of the article the list cursor is
+/// `display_article_meta` (`article_op.c:103-113`): the web link of the article the list cursor is
 /// on, which is the whole of the metadata `Ctrl-Q` asks for.
 ///
 /// C always returns `0`, so the `log_error` its caller hangs on a negative return cannot be
@@ -192,9 +192,10 @@ pub async fn display_article_meta(term: &mut Terminal, session: &Session, aid: i
     screen::press_any_key(term).await;
 }
 
-/// `article_excerption_set` (`article_op.c:34-280`): put an article into the 精华 digest, or take
-/// it back out. The caller hands over the toggle it read off the list, which is what C's `m`
-/// handler does with `p_articles[selected_index]->excerption`.
+/// `article_excerption_set` (`article_op.c:115-338`): put an article into the 精华 digest, or take
+/// it back out. The caller hands over the toggle it read off the list, which is what C's `x` handler
+/// does with `article_excerption_of(p_articles[selected_index])`
+/// (`section_list_display.c:1338-1339`).
 ///
 /// Nothing is drawn. C runs this between two repaints of the list, and the marker on the row is
 /// the whole response — including the silence of an article that already carried the flag.
@@ -203,12 +204,18 @@ pub async fn display_article_meta(term: &mut Terminal, session: &Session, aid: i
 /// that left it alone — C's `-1`, `-2` and `-3`, and the failed `COMMIT` that C rolls back and
 /// reports as `0` — each of which logs C's own message on the way out.
 ///
-/// This is the one write path here that touches the in-memory pools, because C's did:
-/// `section_list_set_article_excerption` ran on the shared list under its rw lock, so the marker
-/// was there on the next draw rather than at the next load pass. The write guard of
-/// [`crate::state::AppState::board_mut`] is that critical section, and the loader's `E`/`O` replay
-/// of the audit row this transaction inserts then finds the flag already in place and changes
-/// nothing.
+/// This is the one write path here that touches the in-memory pool, and C no longer has it:
+/// `c92c83c` removed `section_list_set_article_excerption` and made the article blocks read-only for
+/// a session process (`section_list.c:256-276`), so a toggle now lives in a process-local view
+/// instead — `article_op.c:36-68` parks `(mid, set)` in an LRU keyed by aid, and `:70-101` lets it
+/// override the shared copy until the loader's watermark passes `mid` (`:89`), then retires it. The
+/// commit failing deletes that entry (`:315-324`), which is the same step as the port restoring the
+/// flag it had set.
+///
+/// With one pool for the whole daemon, writing it is both halves at once: the writer sees the marker
+/// on the next draw, and the `E`/`O` replay of the audit row this transaction inserts finds it
+/// already in place. What the port does not reproduce is the lag C now accepts for *other* sessions,
+/// which learn the flag when the loader replays it rather than when the write returns.
 pub async fn article_excerption_set(
     session: &Session,
     sid: i16,

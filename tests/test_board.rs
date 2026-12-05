@@ -142,7 +142,7 @@ fn a_topic_walk_returns_to_its_head() {
     );
 }
 
-/// `section_list.c:1184` and `:1227`: a sticky list that has lost step with the article
+/// `section_list.c:1182` and `1225`: a sticky list that has lost step with the article
 /// flags is reported rather than quietly corrected.
 #[test]
 fn a_sticky_list_out_of_step_with_the_flags_is_logged() {

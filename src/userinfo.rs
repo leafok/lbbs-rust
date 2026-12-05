@@ -9,8 +9,8 @@
 //! `:156-159`.
 //!
 //! Both screens are reached from the board list: `Ctrl-A` shows the author of the row under
-//! the cursor (`section_list_display.c:1289-1311`) and `u` opens the search
-//! (`section_list_display.c:1595-1602`), which ends in the same profile screen. Both are
+//! the cursor (`section_list_display.c:1290-1312`) and `u` opens the search
+//! (`section_list_display.c:1597-1604`), which ends in the same profile screen. Both are
 //! reached from the two roster pages too, where the keys are `Enter` and `s`
 //! ([`crate::userlist`]).
 //!
@@ -21,8 +21,8 @@
 //!
 //! * C hands its callers a return code per failure (`-1` for a `NULL` row, `-2` for a lost
 //!   user, `-3` for a failed profile screen) and both callers drop it: `user_list_search`'s
-//!   value is discarded at `section_list_display.c:1596` and `user_info_display`'s at
-//!   `:1295`, where only the `log_error` survives. The port returns nothing and logs in
+//!   value is discarded at `section_list_display.c:1598` and `user_info_display`'s at
+//!   `:1302`, where only the `log_error` survives. The port returns nothing and logs in
 //!   place. The `NULL` row is a `&UserInfo` here, so that branch has no input.
 //! * `query_user_info_by_uid` copies the introduction into the caller's
 //!   `char user_intro[BBS_user_intro_max_len + 1]` and points `USER_INFO::intro` at it, so
@@ -212,7 +212,7 @@ pub async fn user_info_display(term: &mut Terminal, session: &mut Session, user:
 
 /// The buffer C formats into `user_info_f` (`:170-181`), assembled in the same order.
 fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8> {
-    // `get_user_article_cnt` (`user_list.c:1677`), whose `-1` for a uid the stat table does
+    // `get_user_article_cnt` (`user_list.c:1706`), whose `-1` for a uid the stat table does
     // not have is `unwrap_or(-1)` here.
     let article_cnt = session
         .state
@@ -412,7 +412,7 @@ pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
 
         let prefix = String::from_utf8_lossy(&username).into_owned();
         if !browse::valid_username(&prefix) {
-            // The same rule the `/`-style author search runs (`section_list_display.c:1454`),
+            // The same rule the `/`-style author search runs (`section_list_display.c:1456`),
             // and the same refusal: a row of text and a key (`:566-573`).
             term.moveto(3, 1);
             term.clrtoeol();

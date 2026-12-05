@@ -8,7 +8,7 @@
 //! symmetric difference (`article_favor_merge_inc`, `:225-291`).
 //!
 //! Only a topic root can be starred: every caller passes `aid` when `tid == 0` and `tid`
-//! otherwise (`section_list_display.c:1312`, `1323`), and the table's own key is the root
+//! otherwise (`section_list_display.c:1313`, `1323`), and the table's own key is the root
 //! article's id.
 //!
 //! # Deviations from C
@@ -170,7 +170,7 @@ impl FavorLog {
 
     /// `article_favor_save_inc` (`article_favor.c:113-223`): insert the new stars, delete the
     /// removed ones, both batched inside [`Db::favor_update`]. The increment stays in place,
-    /// as in C — the session-end call at `bbs_main.c:471` never merges, because the process
+    /// as in C — the session-end call at `bbs_main.c:469` never merges, because the process
     /// is about to exit.
     pub async fn save_inc(&self, db: &Db) -> Result<(u64, u64), sqlx::Error> {
         if !self.flushable() {

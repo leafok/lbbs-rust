@@ -601,7 +601,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
     }
 }
 
-/// `bbs_main` (`bbs_main.c:312-506`) from its `set_input_echo(0)` on: everything a transport owes
+/// `bbs_main` (`bbs_main.c:312-504`) from its `set_input_echo(0)` on: everything a transport owes
 /// a connection once its terminal and [`Session`] exist.
 ///
 /// What C does around this belongs elsewhere: the signal handlers and the `mprotect` calls to
@@ -613,7 +613,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     // the six bytes C's client would have read.
     screen::set_input_echo(term, false).await;
 
-    // `bbs_main.c:372-379`: apply the size the transport learned before the session loop, then
+    // `bbs_main.c:370-377`: apply the size the transport learned before the session loop, then
     // park on the "window too small" page until the client reports a usable one.
     let _ = term.screen().take();
     if screen::screen_wait_min_size(term).await < 0 {
@@ -628,7 +628,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     bbs_welcome(term, session).await;
 
     if session.is_ssh {
-        // `bbs_main.c:400-408` and `screen.c:99-108`: the transport authenticated the account, so
+        // `bbs_main.c:398-406` and `screen.c:99-108`: the transport authenticated the account, so
         // the login prompt is replaced by a greeting — and C hands that greeting to
         // `press_any_key_ex`, which parks the cursor on the bottom row and clears it first.
         // Printing it at wherever the pager left the cursor instead lets that clear erase it.

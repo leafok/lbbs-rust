@@ -584,7 +584,7 @@ fn char_start(bytes: &[u8], index: usize) -> usize {
 /// across the screen in clear text.
 ///
 /// The bytes ride the same buffer as C's `prints`, so they are transcoded like any other output —
-/// harmless only because the one caller (`bbs_main.c:370`) speaks before `bbs_charset_select` has
+/// harmless only because the one caller (`bbs_main.c:368`) speaks before `bbs_charset_select` has
 /// picked anything other than the default UTF-8.
 pub async fn set_input_echo(term: &mut Terminal, echo: bool) {
     if echo {
