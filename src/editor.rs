@@ -24,30 +24,30 @@
 //! * The two memory pools (`editor_memory_pool_init`, `:58-96`) are gone. What they bought
 //!   was a fixed 1024-byte stride per line, and C keeps that stride honest in three places the
 //!   port has no counterpart for: a loaded line leaves two bytes of its block free for the
-//!   line feed and terminator an insert at its end writes (`:130-134`), cleanup releases every
-//!   block a logical line longer than one block spans (`:329-339`), and a load that runs out of
-//!   blocks publishes the rows it filled before it cleans up (`:154-156`). All three are
+//!   line feed and terminator an insert at its end writes (`132-136`), cleanup releases every
+//!   block a logical line longer than one block spans (`331-341`), and a load that runs out of
+//!   blocks publishes the rows it filled before it cleans up (`156-158`). All three are
 //!   properties of the packing, not of the text.
 //! * Since `dd5b5d1` the loader itself breaks a text line that no longer fits a block at each
-//!   boundary, leaving a `'\n'` behind where it cut (`:113-124`, `:136-147`), so a line that
+//!   boundary, leaving a `'\n'` behind where it cut (`115-126`, `138-149`), so a line that
 //!   ends on a line feed is already several data lines by the time C edits it;
 //!   `break_over_long_lines` makes the same cut in [`EditorData::load`]. The bytes saved agree,
 //!   and so do the rows, because a load re-splits the whole text on both sides. What differs is
 //!   a line that ends without a line feed — only the unterminated tail of a loaded article can
 //!   be one — which stays a single entry here where C spans several blocks, where
 //!   `len_data_line` counts within the block of the cursor only (`is_data_line_end`,
-//!   `:367-387`, and `:709-735`), so the split and merge guards measure that one document
+//!   `369-389`, and `:709-735`), so the split and merge guards measure that one document
 //!   differently.
-//! * C moves the cursor to the display line it re-wrote and returns it (`:870-875`). The port's
+//! * C moves the cursor to the display line it re-wrote and returns it (`861-866`). The port's
 //!   rows are slices of a buffer it owns, so the cursor is already on the row the edit left.
 //! * The cap on display lines is applied the way C applies it: [`EditorData::load`] drops what
 //!   does not fit in the [`MAX_EDITOR_DATA_LINES`] entries of its array (`:103, :89`) and an edit
 //!   into a document that already fills it loses the text that needs a row the array has not
-//!   got (`:577-598`, `:658-669`). One case is not reproduced: a deletion that joins the last
+//!   got (`620-642`, `694-706`). One case is not reproduced: a deletion that joins the last
 //!   line of a full array leaves C with one row more than the document has — a tail entry it
 //!   no longer maintains, which paints blank where the port paints the row that is really
 //!   there. The saved bytes agree either way.
-//! * `:648-655`, which moves the cursor to the next display line when an insert ran past the
+//! * `684-691`, which moves the cursor to the next display line when an insert ran past the
 //!   end of the current one, is kept; it is what makes typing at the end of a line feel like
 //!   the text is pushing the cursor along.
 //! * C maintains its display array as it edits, and the maintenance disagrees with the loader
@@ -77,7 +77,7 @@ use crate::text;
 pub const MAX_EDITOR_DATA_LINES: usize = 65536;
 
 /// `MAX_EDITOR_DATA_LINE_LENGTH` (`include/editor.h:17`): the bytes one text line may hold,
-/// its `'\n'` included. Growing past it forces a hard break (`editor.c:451`, `:469`).
+/// its `'\n'` included. Growing past it forces a hard break (`editor.c:529`, `547`).
 pub const MAX_EDITOR_DATA_LINE_LENGTH: usize = 1024;
 
 /// `Ctrl(C)` (`include/io.h:89`), the control keys of the C switch.
@@ -156,22 +156,22 @@ pub struct EditorData {
 }
 
 impl EditorData {
-    /// `editor_data_load_into` (`editor.c:100-196`).
+    /// `editor_data_load_into` (`editor.c:100-198`).
     ///
     /// C wraps the whole buffer and packs the display lines back into 1024-byte data lines;
     /// the partition is the same as splitting the buffer after each `'\n'`, except that a
     /// buffer ending in a newline gets one more, empty, data line — the display line the C
     /// `do/while` produces after the last `'\n'` becomes its data line during packing
-    /// (`:132-162`).
+    /// (`134-164`).
     pub fn load(data: &[u8], fixed: bool, cols: usize) -> EditorData {
         // `:103, :89`: the wrap is computed into an array of [`MAX_EDITOR_DATA_LINES`] display
-        // lines and only what fits in it is packed into data lines (`:126-190`), so the text
+        // lines and only what fits in it is packed into data lines (`128-192`), so the text
         // past the cap is not merely hidden — it is not in the editor, and a `'\n'` left as the
-        // array's last byte is trimmed off it (`:181-188`).
+        // array's last byte is trimmed off it (`183-190`).
         let wrapped = text::split_data_lines(data, cols, false, fixed, MAX_EDITOR_DATA_LINES);
         let rows = wrapped.count();
         let mut end = wrapped.offsets[rows] as usize;
-        // C's `:181-188` trims the `'\n'` off the array's last display line, which only bites
+        // C's `183-190` trims the `'\n'` off the array's last display line, which only bites
         // when the last row that fits in the cap is a terminated one: a buffer that ends in a
         // `'\n'` keeps its empty row after it, and that row has nothing to trim.
         if wrapped.offsets[rows] > wrapped.offsets[rows - 1] && data[..end].ends_with(b"\n") {
@@ -532,7 +532,7 @@ impl EditorData {
                 return 0;
             }
             let next_len = self.lines[line + 1].len();
-            // `editor.c:797-799`: the merged line keeps the room a split of it at the end needs
+            // `editor.c:795-797`: the merged line keeps the room a split of it at the end needs
             // for its terminator — and for the line feed, unless the line behind it already ends
             // on one and that byte comes along in the copy (`ae52b6a`, undoing `6dd6846`).
             let next_lf_ending = self.lines[line + 1].ends_with(b"\n");
@@ -554,7 +554,7 @@ impl EditorData {
         }
 
         self.recount_line(line);
-        // `editor.c:819-839`: C re-splits the changed data line from the edited display row, not
+        // `editor.c:817-830`: C re-splits the changed data line from the edited display row, not
         // from its head, so a row the cursor was sitting on survives as a real zero-width row when
         // the deletion leaves nothing after it. Re-wrapping from the head drops that row, the
         // cursor's display line then runs past the end of the document, and the next keystroke is
@@ -574,7 +574,7 @@ impl EditorData {
         if parallel {
             self.cut_rows(line, allowed);
         }
-        // `:841-867`: the redraw reaches the last display line of the line that changed, or
+        // `832-858`: the redraw reaches the last display line of the line that changed, or
         // the end of what used to be there when the document got shorter.
         let last = self.last_display(line);
         *last_updated_line = if (self.total as i64) < old_total {
@@ -831,7 +831,7 @@ fn escape_display(bytes: &[u8]) -> Vec<u8> {
 /// `screen.c:1007`'s window: the rows the text is painted on, the status row excluded.
 const SCREEN_BEGIN_ROW: i64 = 1;
 
-/// `EDITOR_CTX` (`include/editor.h:30-37`).
+/// `EDITOR_CTX` (`include/editor.h:33-41`).
 #[derive(Debug, Default, Clone)]
 pub struct EditorCtx {
     /// `msg`: the right half of the status row.
@@ -1064,9 +1064,10 @@ fn esc_key_handler(
 /// screen row, and where the cursor is.
 #[derive(Debug, Clone)]
 struct View {
-    /// The display line painted on `output_current_row`.
+    /// The display line painted on the first painted row — `EDITOR_VIEW::paint_line`, named
+    /// `line_current` before `d51aa54`.
     line_current: i64,
-    /// The screen row `line_current` goes on.
+    /// The screen row that top line goes on — `EDITOR_VIEW::paint_row`.
     output_current_row: i64,
     /// The last screen row worth painting.
     output_end_row: i64,
@@ -1096,7 +1097,7 @@ impl View {
     }
 
     /// Widen the band about to be painted to the rows an earlier keystroke of the same batch
-    /// left blank, keeping the `line_current` ↔ `output_current_row` mapping intact. C lets the
+    /// left blank, keeping the `paint_line` ↔ `paint_row` mapping intact. C lets the
     /// later, narrower band win, so the rows the first keystroke cleared are never painted
     /// again: the delete looks like it did nothing and the following rows stay missing.
     fn cover_stale(&mut self) {
@@ -1117,7 +1118,8 @@ impl View {
         self.stale_through = self.output_end_row;
     }
 
-    /// `line_current - output_current_row + row_pos`: the display line under the cursor.
+    /// `editor_cursor_line` (`editor.c:1219-1222`): the top line plus the cursor's row, the display
+    /// line under the cursor.
     fn cursor_line(&self) -> i64 {
         self.line_current - self.output_current_row + self.row_pos
     }
@@ -1237,10 +1239,15 @@ impl View {
         let rows = term.rows() as i64;
         *row_total = rows - SCREEN_BEGIN_ROW;
         self.line_current -= self.output_current_row - SCREEN_BEGIN_ROW;
-        // Keep no blank rows under the text, as a resize does (`:1826-1831`): the cursor keeps
-        // the display line it was on, so only the window moves.
+        // The same placement the resize branch uses, `editor_view_place_line` (`:1456-1468`):
+        // the window top is clamped at both ends, so a cursor above the first text row moves the
+        // top to 0 rather than to a line the document does not have. The cursor keeps the display
+        // line it was on, so only the window moves.
         let offset_in = self.line_current + (self.row_pos - SCREEN_BEGIN_ROW);
-        self.line_current = self.line_current.min((line_total - *row_total).max(0));
+        self.line_current = self
+            .line_current
+            .max(0)
+            .min((line_total - *row_total).max(0));
         self.row_pos = offset_in - self.line_current + SCREEN_BEGIN_ROW;
         self.output_current_row = SCREEN_BEGIN_ROW;
         self.output_end_row = rows - 1;

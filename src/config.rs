@@ -293,7 +293,7 @@ pub fn parse(text: &str) -> (Config, ConfigWarnings) {
                 cfg.sys_id = v as i32;
             }
             // `strncpy(DB_*, q, sizeof(DB_*) - 1)` over `char DB_*[<name>_max_len + 1]`
-            // (`database.h:18-22`).
+            // (`database.h:20-24`).
             "db_host" => cfg.db.host = c_trunc(value, DB_HOST_MAX_LEN),
             "db_username" => cfg.db.username = c_trunc(value, DB_FIELD_MAX_LEN),
             "db_password" => cfg.db.password = c_trunc(value, DB_FIELD_MAX_LEN),

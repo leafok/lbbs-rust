@@ -97,7 +97,7 @@ pub struct Session {
     pub current_action: String,
     pub current_action_tm: i64,
 
-    /// `BBS_article_view_log` (`article_view_log.c:20`): what this reader has seen, loaded
+    /// `BBS_article_view_log` (`article_view_log.c:21`): what this reader has seen, loaded
     /// after login and flushed when the menu ends.
     pub view_log: ViewLog,
     /// `BBS_article_favor` (`article_favor.c:21`): the same shape for the starred threads.

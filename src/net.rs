@@ -22,7 +22,7 @@
 //!   task that never noticed the exit flag, and the future's `Drop` still gives both accept
 //!   counts back.
 //! * That kill loop walks the dict with `hash_dict_iter_first`/`hash_dict_iter_next`
-//!   (`hash_dict.h:41-48`, `hash_dict.c:266-326`), an iterator the reference grew for it. The
+//!   (`hash_dict.h:41-48`, `hash_dict.c:264-323`), an iterator the reference grew for it. The
 //!   port iterates a [`HashMap`] instead, and its walk is safer than C's for one reason and more
 //!   awkward for another: C's slots never move, so only the item removed under the walk goes bad
 //!   (`hash_dict.h:39-40`) and it kills in place; here the borrow of the list lasts the whole

@@ -495,7 +495,8 @@ pub fn file_key_handler(ch: u32, ctx: &mut DisplayCtx) {
 /// hard-codes is the same output. `eof_exit` keeps its meaning: `1` ends with a
 /// press-any-key, `2` only flushes.
 ///
-/// The two wrap arguments are the loader's (`file_loader.c:87`): `skip_ctrl_seq` keeps the
+/// The two wrap arguments are the loader's (`file_loader.c:87`): the widest width mode, because
+/// that index is written once and read back by every later client, and `skip_ctrl_seq` keeps the
 /// colour sequences of an ANSI logo out of the width budget — without it every decorated
 /// row of `data/welcome.txt` is measured by its bytes and breaks in the middle — and the
 /// count is one short of `MAX_SPLIT_FILE_LINES` because C bounds the offsets *array* and so
@@ -508,7 +509,13 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
 ) -> u32 {
     // The text is split at the classic width, as the shared-memory files were; a resize only
     // redraws the same lines from the one that was on top (`screen.c:994-1001`).
-    let lines = term.wrap(data, SCREEN_COLS, true, MAX_SPLIT_FILE_LINES - 1);
+    let lines = text::split_data_lines(
+        data,
+        SCREEN_COLS,
+        true,
+        text::WIDTH_MODE_WIDEST,
+        MAX_SPLIT_FILE_LINES - 1,
+    );
     let mut line_start: i64 = 0;
     loop {
         let ret = display_data_ex(

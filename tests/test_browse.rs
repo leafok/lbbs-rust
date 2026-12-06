@@ -1315,7 +1315,6 @@ fn digest_session(name: &str) -> (Session, std::path::PathBuf) {
         board.section(1).expect("section"),
         "精华区的第一帖\n".as_bytes(),
         "203.0.113.7",
-        false,
     )
     .expect("the cache file must be written");
 

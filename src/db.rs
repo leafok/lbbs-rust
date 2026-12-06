@@ -43,9 +43,9 @@ const POOL_SIZE: u32 = 8;
 /// refused in microseconds by one resolver and retried through a whole search list by another.
 const DETACHED_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// `DB_io_timeout_second` (`database.h:24`), the value C installs as both `DB_read_timeout` and
+/// `DB_io_timeout_second` (`database.h:26`), the value C installs as both `DB_read_timeout` and
 /// `DB_write_timeout` (`database.c:31-32`) beside the three-second `DB_connect_timeout`
-/// (`database.h:23`, `database.c:30`) it hands to the client before the first packet moves.
+/// (`database.h:25`, `database.c:30`) it hands to the client before the first packet moves.
 const DB_IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `mysql_set_character_set(db, "utf8")`: utf8mb3, which decides the collation used by the
@@ -61,7 +61,7 @@ pub const SID_PREFIX: &str = "Telnet_Process_";
 pub const SQL_BUFFER_LEN: usize = 10240;
 
 /// How many rows one of the incremental `INSERT IGNORE` statements carries. The C writers
-/// count this out inline — `(i + 1) % 100 == 0` (`article_view_log.c:154`) and
+/// count this out inline — `(i + 1) % 100 == 0` (`article_view_log.c:167`) and
 /// `cnt_pending_add >= 100` (`article_favor.c:175`) — and both use the same number, so the
 /// port names it once. The increment that holds these rows is capped at
 /// [`crate::viewlog::MAX_VIEWED_AID_INC_CNT`], which is a multiple of it.
@@ -382,7 +382,7 @@ impl Db {
 // Users and presence: `user_list.c`, `login.c`
 // ---------------------------------------------------------------------------
 
-/// The enabled roster (`user_list.c:184-189`). The username ordering is load-bearing: it fixes both the
+/// The enabled roster (`user_list.c:185-190`). The username ordering is load-bearing: it fixes both the
 /// display order and the index the binary search runs over.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct UserRow {
@@ -477,7 +477,7 @@ impl Db {
     }
 
     /// The "login count" shown on the top page is the highest log id, not a row count
-    /// (`user_list.c:397`).
+    /// (`user_list.c:398`).
     pub async fn login_count(&self) -> Result<Option<i32>, sqlx::Error> {
         sqlx::query("SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1")
             .fetch_optional(&self.pool)
@@ -669,7 +669,7 @@ impl Db {
 }
 
 // ---------------------------------------------------------------------------
-// Privileges: `user_priv.c:141-341`
+// Privileges: `user_priv.c:141-335`
 // ---------------------------------------------------------------------------
 
 /// The `verified` gate on posting and mailing (`:163`). No row means the account is not
@@ -769,7 +769,7 @@ impl Db {
             })
     }
 
-    /// `article_view_log_load` (`article_view_log.c:56-59`): every thread this reader has
+    /// `article_view_log_load` (`article_view_log.c:58-61`): every thread this reader has
     /// opened, ascending. The `ORDER BY` is what lets the C code binary-search its array, so
     /// it stays in the query rather than becoming a sort afterwards.
     pub async fn view_log_aids(&self, uid: i32) -> Result<Vec<i32>, sqlx::Error> {
@@ -784,7 +784,7 @@ impl Db {
             })
     }
 
-    /// `article_view_log_save_inc` (`article_view_log.c:144-171`): the aids this session read,
+    /// `article_view_log_save_inc` (`article_view_log.c:157-184`): the aids this session read,
     /// as [`ROWS_PER_STATEMENT`] `-row` statements. `INSERT IGNORE` because the key is
     /// `(AID, UID)` and a reader can reach the same thread from another session — or, after
     /// the merge C logs as a duplicate, from this one.

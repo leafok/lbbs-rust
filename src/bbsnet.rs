@@ -6,7 +6,7 @@
 //! `:93-281`, `progress_bar` at `:301-342`, `connect_timeout` at `:344-377`, `bbsnet_connect` at
 //! `:482-1680`, `bbsnet_refresh` at `:1682-1705`, `bbsnet_selchange` at `:1707-1728`, and the
 //! key loop of `bbs_net` at `:1730-1836` — together with `exec_mbem`, the `@mod:` dispatcher
-//! `menu.c:1285` reaches with the item's name (`src/menu_proc.c:54-122`, item
+//! `menu.c:1279` reaches with the item's name (`src/menu_proc.c:54-122`, item
 //! `conf/menu.conf:129`).
 //!
 //! The screen comes out of [`MenuSet::hand_built`] and [`MenuNav`], because C builds its
@@ -15,7 +15,7 @@
 //!
 //! # Deviations from C
 //!
-//! * `configure.ac:76-78` turns `dlopen` on with `--enable-shared`, which is how the reference
+//! * `configure.ac:113-115` turns `dlopen` on with `--enable-shared`, which is how the reference
 //!   tree is configured (`config.h` answers `_ENABLE_SHARED 1`), so C looks the name after the
 //!   `#` up as a symbol in the named `.so` and prints `dlerror`'s text when it is not there, or
 //!   `加载库文件 [...] 失败!!` when the library itself will not load. The port has no dynamic

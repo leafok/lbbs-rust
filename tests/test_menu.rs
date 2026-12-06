@@ -1050,7 +1050,7 @@ fn the_pools_stop_where_the_reference_caps_them() {
 
 #[test]
 fn a_deeper_nest_than_the_path_holds_refuses_the_jump() {
-    // C counts the level off `MAX_MENU_DEPTH` too (`menu.c:1268-1273`); the port refuses the
+    // C counts the level off `MAX_MENU_DEPTH` too (`menu.c:1262-1267`); the port refuses the
     // depth it cannot record the same way.
     let mut data = String::from("%S_ONE\n%\n");
     for depth in 0..=MAX_MENU_DEPTH {

@@ -482,7 +482,7 @@ impl<'a> MenuNav<'a> {
 
         // The saved position keeps its place when the layout can still show it, which is what
         // lets a parent menu hold the item you entered a submenu from after you back out of it
-        // (`menu.c:1128-1134`). Only a position that has since been hidden moves, and the loop
+        // (`menu.c:1122-1128`). Only a position that has since been hidden moves, and the loop
         // below gives it the first visible item.
         let cursor = self.cursor();
         if cursor > 0 && cursor < count {
@@ -666,7 +666,7 @@ impl<'a> MenuNav<'a> {
                     return MenuFlow::NoRedraw;
                 };
                 if !self.push(dest) {
-                    // `menu.c:1268-1273` (`99c5e32`): the path arrays keep one entry per level, so
+                    // `menu.c:1262-1267` (`99c5e32`): the path arrays keep one entry per level, so
                     // C refuses the level, names it in the error log, and leaves the screen as it
                     // was. Before that commit it wrote past the end of `menu_id_path`.
                     let name = self.current_menu().map_or("", |menu| menu.name.as_str());
@@ -685,7 +685,7 @@ impl<'a> MenuNav<'a> {
             KEY_HOME => self.jump(term, view, true),
             KEY_END => self.jump(term, view, false),
             _ => {
-                // `menu.c:1466-1468` (`99c5e32`) now tests `key >= 32 && key <= 126` before
+                // `menu.c:1460-1462` (`99c5e32`) now tests `key >= 32 && key <= 126` before
                 // `isalnum`, because the extended key codes are past the range the ctype tables
                 // cover. A Rust `u8` ASCII check is the same gate, and the arrow and function
                 // codes were already handled above.
@@ -753,7 +753,7 @@ impl<'a> MenuNav<'a> {
             }
             pos -= 1;
         }
-        // `menu.c:1324-1329` (`99c5e32`): with nothing both public and displayed the stored
+        // `menu.c:1318-1323` (`99c5e32`): with nothing both public and displayed the stored
         // position falls back to item 0, which keeps it a valid index into this menu's items.
         self.set_cursor(found.unwrap_or(0));
         self.draw_cursor(term, true);
@@ -776,7 +776,7 @@ impl<'a> MenuNav<'a> {
         }
         let page_id = self.page_at(self.cursor());
         let mut pos = self.cursor() as i32;
-        // `menu.c:1339-1341` and `:1377-1379` (`99c5e32`) count the steps off `item_count`: one
+        // `menu.c:1333-1335` and `1371-1373` (`99c5e32`) count the steps off `item_count`: one
         // full turn of the items is enough, because a menu with nothing displayed would otherwise
         // wrap around for ever. The cursor lands on the last position scanned.
         for _ in 0..count {

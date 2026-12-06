@@ -10,13 +10,13 @@
 //! `screen_list_rows()` rows, and a `KEY_RESIZE` rebuilds the grid around the selected user.
 //!
 //! The queries are already ported: [`crate::roster::Roster::page`] and
-//! [`crate::roster::OnlineList::page`] are `query_user_list` (`user_list.c:1107`) and
-//! `query_user_online_list` (`:1163`), and their `page_count` accessors are `*p_page_count`.
+//! [`crate::roster::OnlineList::page`] are `query_user_list` (`user_list.c:1108`) and
+//! `query_user_online_list` (`1164`), and their `page_count` accessors are `*p_page_count`.
 //!
 //! # Deviations from C
 //!
 //! * The `-2` `user_list_display` returns when a page query fails is `user_list.c`'s
-//!   `user_list_rd_lock()` (`query_user_list` `:1122`, `query_user_online_list` `:1178`), and
+//!   `user_list_rd_lock()` (`query_user_list` `1123`, `query_user_online_list` `1179`), and
 //!   its `-3` is a row drawer failing, which neither is: both `return 0` unconditionally.
 //!   [`crate::state::AppState::roster`] and [`crate::state::AppState::online`] are `Arc`s a
 //!   reader cannot fail to take and their rows come back owned, so the port has no failure of

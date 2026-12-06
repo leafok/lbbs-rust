@@ -25,7 +25,7 @@
 //! already has, so one is logged and the rest of the batch is still rendered.
 //!
 //! The C batch carries the board it is holding in `last_sid` and releases it twice: after each
-//! hand-over (`:293-303`, `:521-531`) and once more for the last board of the loop (`:356-367`, `:739-750`). Both
+//! hand-over (`293-303`, `:521-531`) and once more for the last board of the loop (`:356-367`, `:739-750`). Both
 //! of those pairs were wrong until `27ffdde` cleared the id when the unlock left nothing held and
 //! added the `p_section != NULL` the release was missing. The port has no handle to go stale:
 //! [`append_articles_into`] and [`apply_ops`] are handed a `&mut Board` by a caller that locked
@@ -277,7 +277,7 @@ pub fn load_section_config_into(
 /// only caller, for all three of those passes go through it.
 ///
 /// A menu that will not read or will not parse is unloaded and the timestamp is left where it
-/// was (`:172-183`), so the board keeps its stale menu until the next pass retries — which is how
+/// was (`172-183`), so the board keeps its stale menu until the next pass retries — which is how
 /// C reaches `section_list_ex_dir_display` with `ex_menu_tm != 0` and an empty tree.
 pub fn load_gen_ex_menus_into(board: &mut Board, rows: &[SectionRow], dir: &Path) {
     for row in rows {
@@ -285,7 +285,9 @@ pub fn load_gen_ex_menus_into(board: &mut Board, rows: &[SectionRow], dir: &Path
             continue;
         };
 
-        // `atol(row[7] == NULL ? "0" : row[7]) > p_section->ex_menu_tm`, after the `enable` test.
+        // `db_row_time(row[7]) > p_section->ex_menu_tm` (`section_list_loader.c:176`), after the
+        // `enable` test — `db_row_time` (`database.h:35-43`) is the 2038-safe read `0359f49`..v1.10.3
+        // spread across the timestamp columns.
         let tm = row.ex_menu_tm.unwrap_or(0);
         if !row.enable || tm <= section.ex_menu_tm {
             continue;
@@ -365,12 +367,8 @@ pub fn append_articles_into(
     Ok(appended)
 }
 
-/// `UTF8_fixed_width` as the C loader child sees it (`str_process.c:23`). A client's
-/// `(V)变宽/(F)定宽` answer only changes that global in the client's own process, so every
-/// cache file the loader writes is measured at the fixed-width default.
-pub const CACHE_FIXED_WIDTH: bool = true;
-
-/// `article_cache_generate_all` for the posts a load pass appended (`section_list_loader.c:356`).
+/// `article_cache_generate_all` for the posts a load pass appended (`section_list_loader.c:356`),
+/// measured in [`crate::text::WIDTH_MODE_WIDEST`] as the cache's own generation now insists.
 ///
 /// `rows` is the batch trimmed to what the pool took, in the `AID` order the query returns. The
 /// article is rebuilt from its row rather than read back out of the arena: the render wants the
@@ -502,7 +500,6 @@ fn render_cache(
         section,
         content.as_bytes(),
         &sub_ip,
-        CACHE_FIXED_WIDTH,
     ) {
         Ok(true) => true,
         // The files were already there, which is the C early return.
@@ -870,7 +867,7 @@ impl Loader {
     }
 
     /// `user_list_pool_reload(0)`: rebuild the roster and publish it, which is the buffer
-    /// index swap of `user_list.c:734-740` expressed as an [`std::sync::Arc`].
+    /// index swap of `user_list.c:735-741` expressed as an [`std::sync::Arc`].
     pub async fn reload_roster(&self) -> Result<(), LoaderError> {
         let rows = self.state.db.roster().await?;
         self.state.publish_roster(Roster::load(&rows));

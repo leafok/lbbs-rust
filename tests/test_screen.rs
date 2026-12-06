@@ -394,3 +394,33 @@ async fn get_data_deleting_a_wide_character_frees_a_column() {
         )
     );
 }
+
+/// `file_loader.c:87` cuts the site's text files in `STR_WIDTH_MODE_WIDEST`: the layout a reader
+/// sees is the one the file was measured with, not the one its own `(V)变宽/(F)定宽` answer would
+/// give. Halfwidth katakana separates the two measures — one column to `wcwidth`, two to the fixed
+/// one — so sixty of them are a single row narrowly and two rows widely.
+#[tokio::test]
+async fn a_data_file_keeps_the_widest_cut_whatever_the_client_measures() {
+    let (mut term, mut client) = pair();
+    term.set_fixed_width(false);
+    let chars = "\u{ff71}".repeat(60);
+    let (first, second) = (chars[..40 * 3].to_string(), chars[40 * 3..].to_string());
+    let data = format!("{chars}\n").into_bytes();
+
+    let mut hooks = TestHooks::default();
+    let task = tokio::spawn(async move { display_file(&mut term, &mut hooks, &data, 0).await });
+    tokio::time::sleep(AFTER_RESET).await;
+    client.push(b"\x1b");
+    let _ = task.await;
+
+    let out = client.take_available();
+    assert!(
+        sent(&out, format!("\x1b[1;0H\x1b[K{first}").as_bytes()),
+        "the first row holds forty characters, the most the widest measure allows: {}",
+        String::from_utf8_lossy(&out)
+    );
+    assert!(
+        sent(&out, format!("\x1b[2;0H\x1b[K{second}").as_bytes()),
+        "and the rest of the run continues on row two"
+    );
+}

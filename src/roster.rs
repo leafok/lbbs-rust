@@ -24,7 +24,7 @@ use crate::paths::{
     SESSION_ID_LEN, USERNAME_MAX_LEN,
 };
 
-/// `USER_ACTION_MAP` (`user_list.c:99`): the code a session writes into
+/// `USER_ACTION_MAP` (`user_list.c:100`): the code a session writes into
 /// `user_online.current_action` and the label the roster screens show for it.
 pub const USER_ACTIONS: [(&str, &str); 14] = [
     ("ARTICLE_FAVOR", "浏览收藏"),
@@ -231,7 +231,7 @@ fn cmp_username(prefix: &str, name: &str) -> Ordering {
 /// as no rows like every other range error here.
 fn page_window<T>(items: &[T], page_id: i32, page_size: i32) -> Option<&[T]> {
     let per_page = usize::try_from(page_size).ok()?;
-    // The C parameter test is `page_size <= 0` (`user_list.c:1112`), an invalid argument
+    // The C parameter test is `page_size <= 0` (`user_list.c:1113`), an invalid argument
     // rather than an empty page.
     if per_page == 0 {
         return None;
@@ -352,7 +352,7 @@ impl OnlineList {
         let Ok(start) = usize::try_from(start_id) else {
             return Vec::new();
         };
-        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1614`)
+        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1615`)
         // before its copy loop gives up; the empty answer is what that loop would have returned.
         let Some(rest) = self.index_uid.get(start..) else {
             return Vec::new();

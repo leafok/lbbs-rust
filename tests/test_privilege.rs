@@ -183,7 +183,7 @@ fn the_master_and_status_passes_compose_in_the_load_order() {
     // The two passes `load` runs over a record, replayed without a database: the unordered
     // masterships first — where the words a board never had are OR-ed onto whatever
     // `getpriv` reported for it — then the status pass over every board in `ORDER BY SID`
-    // (`user_priv.c:205-277`, the shape C pins at `test_user_priv.c:219-254`).
+    // (`user_priv.c:199-271`, the shape C pins at `test_user_priv.c:219-254`).
     let mut privs = UserPriv::new(7);
     for sid in [20i16, 10] {
         let (s_priv, is_favor) = privs.getpriv(sid);

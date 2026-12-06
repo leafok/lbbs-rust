@@ -44,7 +44,7 @@ fn roster() -> Roster {
     ])
 }
 
-/// `user_list.c:258` and `263`: the load reports what it sorted and how many it kept. Both
+/// `user_list.c:259` and `263`: the load reports what it sorted and how many it kept. Both
 /// are `log_debug()`, which is the error stream here.
 #[test]
 fn the_load_reports_the_user_count_and_the_last_uid() {

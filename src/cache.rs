@@ -34,8 +34,8 @@
 //!   two sessions generate caches at the same time.
 //! * A negative `aid` cannot index the footer colour table out of bounds: the modulo is
 //!   Euclidean. C reads before the start of the array.
-//! * An unreadable cache file is one error here. C splits the `-2`s of `article_cache.c:329-366`
-//!   (open, `fstat`, `mmap`, close) from the `-3` of `:368-373` (the length inside the file does
+//! * An unreadable cache file is one error here. C splits the `-2`s of `article_cache.c:342-379`
+//!   (open, `fstat`, `mmap`, close) from the `-3` of `381-386` (the length inside the file does
 //!   not describe it), and both of its callers branch on `< 0` and log one line, so the split
 //!   earns no second error type.
 
@@ -219,9 +219,10 @@ fn truncate_bytes(bytes: &[u8], max: usize) -> Vec<u8> {
 /// the text of a content id never changes, so a cache that is already there is the document the
 /// caller would write.
 ///
-/// `fixed` is the `(V)变宽/(F)定宽` width mode used to measure the wrapped lines. C takes it
-/// from the `UTF8_fixed_width` global of whichever session posted the article; the port asks
-/// the caller to say so, because a cache file is shared by every session.
+/// Wrapped lines are measured in [`crate::text::WIDTH_MODE_WIDEST`], as C now insists:
+/// `article_cache.c:215-220` refuses a generator whose `UTF8_fixed_width` is not the widest mode,
+/// because the file outlives the process that wrote it and a narrower measure would let a stored
+/// line run past a wider reader's screen.
 pub fn generate(
     cache_dir: &str,
     bbs_name: &str,
@@ -230,7 +231,6 @@ pub fn generate(
     section: &Section,
     content: &[u8],
     sub_ip: &str,
-    fixed: bool,
 ) -> io::Result<bool> {
     generate_width(
         cache_dir,
@@ -240,7 +240,6 @@ pub fn generate(
         section,
         content,
         sub_ip,
-        fixed,
         ARTICLE_CACHE_WIDTH_DEFAULT,
     )
 }
@@ -255,7 +254,6 @@ pub fn generate_width(
     section: &Section,
     content: &[u8],
     sub_ip: &str,
-    fixed: bool,
     cols: usize,
 ) -> io::Result<bool> {
     if !width_valid(cols) {
@@ -282,12 +280,15 @@ pub fn generate_width(
 
     let mut header = header(article, section, bbs_name, &submission_time(article.sub_dt));
     let mut footer = footer(article, bbs_name, bbs_server, sub_ip);
+    // The render measures with the same mode as the splits below: C reaches for the
+    // `UTF8_fixed_width` global here too, which `article_cache.c:215-220` has just insisted is
+    // the widest one.
     let body = lml::render(
         content,
         lml::ARTICLE_CONTENT_MAX_LEN,
         cols as i64,
         false,
-        fixed,
+        crate::text::WIDTH_MODE_WIDEST,
     );
 
     // The offset table is filled the way C fills `cache.line_offsets`: the header split owns
@@ -296,10 +297,16 @@ pub fn generate_width(
     // offsets, and a part whose final offset falls short of its length was wrapped away.
     //
     // C hands `split_data_lines` the number of *slots* in that table and stops one line before
-    // it fills them (`str_process.c:235`), so the port asks for one line fewer than the table
+    // it fills them (`str_process.c:247`), so the port asks for one line fewer than the table
     // has places. A post that long is rare, but it decides how many bytes the body keeps:
     // 65535 lines here, exactly as in a file the C loader wrote.
-    let header_lines = text::split_data_lines(&header, cols, true, fixed, MAX_SPLIT_FILE_LINES - 1);
+    let header_lines = text::split_data_lines(
+        &header,
+        cols,
+        true,
+        crate::text::WIDTH_MODE_WIDEST,
+        MAX_SPLIT_FILE_LINES - 1,
+    );
     if let Some(&cut) = header_lines.offsets.get(header_lines.count()) {
         header.truncate(cut as usize);
     }
@@ -309,7 +316,7 @@ pub fn generate_width(
         &body,
         cols + 1,
         true,
-        fixed,
+        crate::text::WIDTH_MODE_WIDEST,
         (MAX_SPLIT_FILE_LINES - 1).saturating_sub(header_lines.count()),
     );
     // C compares the rendered length with the last offset and keeps the smaller of the two,
@@ -332,7 +339,7 @@ pub fn generate_width(
         &footer,
         cols,
         true,
-        fixed,
+        crate::text::WIDTH_MODE_WIDEST,
         (MAX_SPLIT_FILE_LINES - 1).saturating_sub(line_total),
     );
     if let Some(&cut) = footer_lines.offsets.get(footer_lines.count()) {
@@ -381,12 +388,11 @@ pub fn generate_all(
     section: &Section,
     content: &[u8],
     sub_ip: &str,
-    fixed: bool,
 ) -> io::Result<bool> {
     let mut wrote = false;
     for cols in ARTICLE_CACHE_WIDTHS {
         match generate_width(
-            cache_dir, bbs_name, bbs_server, article, section, content, sub_ip, fixed, cols,
+            cache_dir, bbs_name, bbs_server, article, section, content, sub_ip, cols,
         ) {
             Ok(generated) => wrote |= generated,
             Err(err) => {
@@ -441,7 +447,7 @@ pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
 }
 
 /// `article_cache_load_width`. `Ok(None)` means the cache file is not there yet — C's `-2` out
-/// of `open(2)` (`article_cache.c:329-342`), and the caller's cue to generate it. A file that
+/// of `open(2)` (`article_cache.c:342-355`), and the caller's cue to generate it. A file that
 /// is there but is not a cache is an error: C's other `-2`s join its `-3`s in the one arm every
 /// caller takes (`menu_proc.c:246-249`, `section_list_display.c:945-949`).
 ///
@@ -485,7 +491,7 @@ fn load_file(data_file: &str) -> io::Result<Option<Cached>> {
     let bytes = match std::fs::read(data_file) {
         Ok(bytes) => bytes,
         // A cache that is not generated yet is a normal miss, not an error: a wider bucket is
-        // probed before it exists and the loader fills it in later (`article_cache.c:331-342`).
+        // probed before it exists and the loader fills it in later (`article_cache.c:344-355`).
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             tracing::debug!(
                 "open({data_file}) error ({})",
@@ -512,7 +518,7 @@ fn load_file(data_file: &str) -> io::Result<Option<Cached>> {
     let line_total = word(4);
 
     if mmap_len != bytes.len() as i64 {
-        // `article_cache.c:368-373` (`29eb758`), which is what catches a file truncated by a crash
+        // `article_cache.c:381-386` (`29eb758`), which is what catches a file truncated by a crash
         // mid-write. Until that commit C named the caller's struct in the message, which is the
         // value this fills a few lines later, so both `%ld`s could print the same number; the
         // length read from the mapping is the one this prints.

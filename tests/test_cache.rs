@@ -59,7 +59,6 @@ fn a_generated_cache_lands_inside_the_directory() {
         &section(),
         &content,
         "203.0.113.7",
-        false,
     )
     .unwrap();
 
@@ -207,7 +206,6 @@ fn generates_the_same_bytes_the_c_generator_does() {
                 &section(),
                 &content,
                 "203.0.113.7",
-                false,
             )
             .unwrap(),
             "cid {cid} was not written"
@@ -245,7 +243,6 @@ fn an_existing_cache_is_left_as_it_is() {
         &section(),
         b"first",
         "10.0.0.1",
-        true,
     )
     .unwrap();
     let file = path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 4242);
@@ -258,8 +255,7 @@ fn an_existing_cache_is_left_as_it_is() {
             &article,
             &section(),
             b"second",
-            "10.0.0.1",
-            true
+            "10.0.0.1"
         )
         .unwrap()
     );
@@ -277,8 +273,7 @@ fn an_existing_cache_is_left_as_it_is() {
             &article,
             &section(),
             b"a longer body than the one the file holds",
-            "10.0.0.1",
-            true
+            "10.0.0.1"
         )
         .unwrap(),
         "article_cache_generate() over a cache that is already there"
@@ -304,7 +299,6 @@ fn the_page_index_slices_a_generated_file() {
         &section(),
         b"one\ntwo\n",
         "10.0.0.2",
-        true,
     )
     .unwrap();
 
@@ -331,7 +325,6 @@ fn a_body_beyond_the_line_limit_is_cut_not_corrupted() {
         &section(),
         content.as_bytes(),
         "10.0.0.3",
-        true,
     )
     .unwrap();
     let cache = load(&dir, 6000).unwrap().unwrap();
@@ -361,7 +354,7 @@ fn a_body_beyond_the_line_limit_is_cut_not_corrupted() {
 // they are what the model is checking.
 //
 // Where the reference's character model and the daemon's differ is the width of a multibyte
-// character: `test_article_cache.c:326-389` charges two columns for every byte above `0x7F`,
+// character: `test_article_cache.c:329-392` charges two columns for every byte above `0x7F`,
 // while [`crate::text::multibyte_width`] asks for the width of the code point unless the
 // fixed-width mode is on. Han characters, which is all these documents use, are two columns
 // either way.
@@ -393,7 +386,7 @@ const REF_FOOTER_COLORS: [&str; 7] = [
     "\x1b[31m", "\x1b[32m", "\x1b[33m", "\x1b[34m", "\x1b[35m", "\x1b[36m", "\x1b[37m",
 ];
 
-/// `unit_at` (`test_article_cache.c:326-389`): the bytes and the columns of what sits at the
+/// `unit_at` (`test_article_cache.c:329-392`): the bytes and the columns of what sits at the
 /// front of a run of text as a terminal draws it. An escape sequence costs nothing, a wide
 /// character two columns, a line feed the one column it is drawn in, a carriage return or a
 /// bell nothing at all.
@@ -423,7 +416,7 @@ fn unit_at(p: &[u8], skip_ctrl_seq: bool) -> (usize, usize) {
     (1, 1)
 }
 
-/// `col_width` (`test_article_cache.c:391`).
+/// `col_width` (`test_article_cache.c:394`).
 fn col_width(p: &[u8], skip_ctrl_seq: bool) -> usize {
     let mut at = 0usize;
     let mut left = p.len();
@@ -440,7 +433,7 @@ fn col_width(p: &[u8], skip_ctrl_seq: bool) -> usize {
     width
 }
 
-/// `spans_of` (`test_article_cache.c:415-478`): the display lines of a text as a terminal reads
+/// `spans_of` (`test_article_cache.c:418-481`): the display lines of a text as a terminal reads
 /// them. A line ends on a line feed, which stays with the line, or where the next character
 /// would pass the width, and a text ending on a line feed has an empty line after it — the one
 /// the cursor rests on. `None` is the reference's `NO_SPAN`, returned when the text needs more
@@ -492,7 +485,7 @@ fn spans_of(text: &[u8], max_cols: usize, skip_ctrl_seq: bool, cap: usize) -> Op
     Some(spans)
 }
 
-/// `spans_sum` (`test_article_cache.c:497`).
+/// `spans_sum` (`test_article_cache.c:500`).
 fn spans_sum(spans: &[usize], count: usize) -> usize {
     spans[..count].iter().sum()
 }
@@ -534,7 +527,7 @@ fn ref_header(article: &Article, section: &Section) -> Vec<u8> {
     .into_bytes()
 }
 
-/// `build_footer` (`test_article_cache.c:277`).
+/// `build_footer` (`test_article_cache.c:280`).
 fn ref_footer(aid: i32, sub_ip: &str) -> Vec<u8> {
     format!(
         "\n--\n{}※ 来源: {} https://{} [FROM: {}]\x1b[m\n\n",
@@ -546,7 +539,7 @@ fn ref_footer(aid: i32, sub_ip: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// `build_body` (`test_article_cache.c:285`): the render of the article text, at the width of
+/// `build_body` (`test_article_cache.c:288`): the render of the article text, at the width of
 /// the screen and in ordinary quote mode.
 fn ref_body(content: &[u8]) -> Vec<u8> {
     lml::render(
@@ -630,7 +623,7 @@ impl Expected {
         self.header.len() + self.body.len() + self.footer.len()
     }
 
-    /// `region_of` (`test_article_cache.c:510`): which part of the document a display line of
+    /// `region_of` (`test_article_cache.c:513`): which part of the document a display line of
     /// the index belongs to.
     fn region(&self, i: usize) -> usize {
         if i >= self.region_start[REGION_FOOTER] {
@@ -642,7 +635,7 @@ impl Expected {
         }
     }
 
-    /// `region_last_index` (`test_article_cache.c:525`).
+    /// `region_last_index` (`test_article_cache.c:528`).
     fn last_line_of_region(&self, region: usize) -> usize {
         self.region_start[region] + self.region_lines[region] - 1
     }
@@ -652,9 +645,9 @@ impl Expected {
     }
 }
 
-/// `verify_cache` up to the point of writing the file (`test_article_cache.c:633-719`).
+/// `verify_cache` up to the point of writing the file (`test_article_cache.c:636-722`).
 /// `body_spans` states the body's display lines by hand, the way `check_with_body_lines`
-/// (`test_article_cache.c:760`) does; where they are not stated, they are what this reader of a
+/// (`test_article_cache.c:763`) does; where they are not stated, they are what this reader of a
 /// terminal makes of the render.
 fn expected(
     what: &str,
@@ -680,7 +673,7 @@ fn expected(
 
         let lines = if region == REGION_BODY {
             match body_spans {
-                // `spans_copy` (`test_article_cache.c:480`): the stated lines have to fit too.
+                // `spans_copy` (`test_article_cache.c:483`): the stated lines have to fit too.
                 Some(stated) => {
                     assert!(
                         stated.len() <= cap,
@@ -727,7 +720,7 @@ fn expected(
     }
 }
 
-/// `check_index` (`test_article_cache.c:530-629`): the numbers in the file, the index against
+/// `check_index` (`test_article_cache.c:533-632`): the numbers in the file, the index against
 /// the prediction, and then what the index says about every line it names. The last part is
 /// read from the file rather than from the expectation that just matched it, which is what stops
 /// a writer and a reader that make the same mistake from agreeing.
@@ -837,8 +830,8 @@ fn check_index(what: &str, raw: &Raw, exp: &Expected) {
     }
 }
 
-/// `verify_cache` (`test_article_cache.c:633`): predict, write the file (`:720`), read it
-/// back with the raw reader (`:728`) and compare (`:735`).
+/// `verify_cache` (`test_article_cache.c:636`): predict, write the file (`723`), read it
+/// back with the raw reader (`731`) and compare (`738`).
 fn verify(
     what: &str,
     cache_dir: &str,
@@ -852,10 +845,8 @@ fn verify(
 
     // The call may find the bucket already written, which is the reuse rule rather than a
     // failure; the byte comparison below is what says what a viewer would read.
-    generate(
-        cache_dir, SITE, SERVER, article, &section, content, sub_ip, false,
-    )
-    .unwrap_or_else(|e| panic!("{what}: article_cache_generate() failed: {e}"));
+    generate(cache_dir, SITE, SERVER, article, &section, content, sub_ip)
+        .unwrap_or_else(|e| panic!("{what}: article_cache_generate() failed: {e}"));
     let raw = read_raw(cache_dir, article.cid)
         .unwrap_or_else(|| panic!("{what}: the generated cache file cannot be read back"));
 
@@ -863,7 +854,7 @@ fn verify(
     (raw, exp)
 }
 
-/// #1 of the reference (`test_article_cache.c:770`): the calls that must refuse, and refuse
+/// #1 of the reference (`test_article_cache.c:773`): the calls that must refuse, and refuse
 /// without leaving a file behind. C's `NULL` arguments are Rust types, and its `-1` for an
 /// unmapped struct has no counterpart in a `Vec`, so what survives of the section is the
 /// directory that is not there and the load of a cache that is not either.
@@ -874,17 +865,8 @@ fn a_refused_call_leaves_no_cache_file() {
     let dir = missing.to_string_lossy().into_owned();
     let article = posted(100, 1, "Hello");
 
-    let error = generate(
-        &dir,
-        SITE,
-        SERVER,
-        &article,
-        &section(),
-        b"body",
-        SUB_IP,
-        false,
-    )
-    .expect_err("article_cache_generate() into a directory that is not there");
+    let error = generate(&dir, SITE, SERVER, &article, &section(), b"body", SUB_IP)
+        .expect_err("article_cache_generate() into a directory that is not there");
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
     assert_eq!(
         file_size(&path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 100)),
@@ -900,7 +882,7 @@ fn a_refused_call_leaves_no_cache_file() {
     );
 }
 
-/// #2 of the reference (`test_article_cache.c:814`): the documents whose display lines the
+/// #2 of the reference (`test_article_cache.c:817`): the documents whose display lines the
 /// suite states by hand, so a render that expands, drops or adds a byte shows up as a length
 /// that is not the one written down. `a\tb\n` is the sharpest of them: four bytes in, six out,
 /// because the tab is filled to the next of the reference's four-column stops.
@@ -1015,7 +997,7 @@ fn the_reference_states_the_lines_of_every_simple_document() {
     );
 }
 
-/// #3 of the reference (`test_article_cache.c:877`): the lines of a document wider than the
+/// #3 of the reference (`test_article_cache.c:880`): the lines of a document wider than the
 /// screen, stated down to the byte.
 #[test]
 fn a_wide_document_breaks_where_the_reference_breaks_it() {
@@ -1074,7 +1056,7 @@ fn a_wide_document_breaks_where_the_reference_breaks_it() {
     );
 }
 
-/// #4 of the reference (`test_article_cache.c:938`): markup the render rewrites, where the
+/// #4 of the reference (`test_article_cache.c:941`): markup the render rewrites, where the
 /// escape sequences it emits cost the index no columns at all.
 #[test]
 fn a_rendered_document_indexes_what_the_render_made() {
@@ -1104,7 +1086,7 @@ fn a_rendered_document_indexes_what_the_render_made() {
     }
 }
 
-/// #5 of the reference (`test_article_cache.c:956`): the file is named for the content id, and
+/// #5 of the reference (`test_article_cache.c:959`): the file is named for the content id, and
 /// an existing cache is left as it is whatever document the caller holds.
 #[test]
 fn a_cache_is_named_by_its_content_id_and_kept_once_written() {
@@ -1154,8 +1136,7 @@ fn a_cache_is_named_by_its_content_id_and_kept_once_written() {
             &renamed,
             &section(),
             longer.as_bytes(),
-            SUB_IP,
-            false
+            SUB_IP
         )
         .unwrap(),
         "article_cache_generate() over a cache that is already there"
@@ -1175,7 +1156,7 @@ fn a_cache_is_named_by_its_content_id_and_kept_once_written() {
     );
 }
 
-/// #6 of the reference (`test_article_cache.c:1000`): the footer cycles through the seven
+/// #6 of the reference (`test_article_cache.c:1003`): the footer cycles through the seven
 /// colours with the article number, twice around.
 #[test]
 fn the_footer_colour_cycles_with_the_article_number() {
@@ -1202,7 +1183,7 @@ fn the_footer_colour_cycles_with_the_article_number() {
     }
 }
 
-/// #7 of the reference (`test_article_cache.c:1030`): a source address long enough to bring the
+/// #7 of the reference (`test_article_cache.c:1033`): a source address long enough to bring the
 /// footer to the edge of the screen, where it makes a difference that the colour codes are
 /// drawn in no room at all.
 #[test]
@@ -1233,7 +1214,7 @@ fn a_footer_at_the_edge_of_the_screen_is_indexed_as_it_is_drawn() {
     );
 }
 
-/// #8 of the reference (`test_article_cache.c:1086`): the loader is checked against the bytes,
+/// #8 of the reference (`test_article_cache.c:1089`): the loader is checked against the bytes,
 /// not against the writer that just produced them.
 #[test]
 fn the_loader_agrees_with_the_bytes_on_disk() {
@@ -1278,7 +1259,7 @@ fn the_loader_agrees_with_the_bytes_on_disk() {
     );
 }
 
-/// #9 of the reference (`test_article_cache.c:1169`): a file that is not a cache is refused,
+/// #9 of the reference (`test_article_cache.c:1172`): a file that is not a cache is refused,
 /// and nothing about it is handed back. C splits these into `-2` for a file that cannot be
 /// mapped at all and `-3` for one whose own length disagrees with it; the port answers all of
 /// them with one `InvalidData`, which is what every caller already branches on.
@@ -1288,7 +1269,7 @@ fn a_file_that_is_not_a_cache_is_refused() {
     std::fs::create_dir_all(format!("{dir}/80")).unwrap();
     let article = posted(8001, 6, "Broken");
 
-    // A file the size of nothing cannot be mapped at all (`test_article_cache.c:1186-1187`).
+    // A file the size of nothing cannot be mapped at all (`test_article_cache.c:1189-1190`).
     std::fs::write(path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 8002), b"").unwrap();
     // Shorter than its own header: the length it claims is the nothing that follows it.
     std::fs::write(path(&dir, ARTICLE_CACHE_WIDTH_DEFAULT, 8003), b"0123456789").unwrap();
@@ -1335,7 +1316,7 @@ fn a_file_that_is_not_a_cache_is_refused() {
     );
 }
 
-/// #10 of the reference (`test_article_cache.c:1237`): a document longer than the index has
+/// #10 of the reference (`test_article_cache.c:1240`): a document longer than the index has
 /// places for. No entry is left for the footer, so the footer is cut short and never written,
 /// and the last lines of the body go with it.
 #[test]
@@ -1352,8 +1333,7 @@ fn a_document_past_the_index_ends_on_its_body() {
             &article,
             &section(),
             content.as_bytes(),
-            SUB_IP,
-            false
+            SUB_IP
         )
         .unwrap(),
         "article_cache_generate() a document longer than the index"
@@ -1429,7 +1409,7 @@ fn a_document_past_the_index_ends_on_its_body() {
     );
 }
 
-/// #12 of the reference (`test_article_cache.c:1352-1463`): the width buckets. Each bucket is a
+/// #12 of the reference (`test_article_cache.c:1355-1500`): the width buckets. Each bucket is a
 /// document of its own, generated and loaded at its width, and a missing wider bucket is
 /// answered from the classic one.
 #[test]
@@ -1465,7 +1445,6 @@ fn every_width_bucket_holds_its_own_cache() {
         &section(),
         b"body\n",
         SUB_IP,
-        false,
         90,
     )
     .expect_err("generate_width() at a width that is no bucket");
@@ -1487,7 +1466,6 @@ fn every_width_bucket_holds_its_own_cache() {
         &section(),
         b"body\n",
         SUB_IP,
-        false,
     )
     .expect_err("generate_all() into a directory that is not there");
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
@@ -1503,7 +1481,6 @@ fn every_width_bucket_holds_its_own_cache() {
             &section(),
             content.as_bytes(),
             SUB_IP,
-            false,
         )
         .unwrap(),
         "generate_all()"
@@ -1572,4 +1549,52 @@ fn every_width_bucket_holds_its_own_cache() {
     let error =
         load_width(&dir, article.cid, 90).expect_err("load_width() at a width that is no bucket");
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+}
+
+/// The persisted article body is measured in `STR_WIDTH_MODE_WIDEST`: C renders and splits in that
+/// mode (`article_cache.c:223`, `:233`) and refuses a generator that runs in any other
+/// (`:215-220`). Halfwidth katakana is where the two measures disagree — one column to `wcwidth`,
+/// two to the fixed one — so sixty of them are 60 columns narrowly and 120 widely, and only the
+/// widest measure has to break the run inside one 80-column row.
+#[test]
+fn a_persisted_document_is_cut_in_the_widest_measure() {
+    let dir = temp_dir("widest");
+    let chars = "\u{ff71}".repeat(60);
+    let one_row = 40 * 3; // forty of them fill an 80-column row when each counts two
+
+    assert!(
+        generate(
+            &dir,
+            SITE,
+            SERVER,
+            &article(9301, 1),
+            &section(),
+            format!("{chars}\n").as_bytes(),
+            SUB_IP,
+        )
+        .unwrap(),
+        "the cache was written"
+    );
+    let raw = read_raw(&dir, 9301).expect("the cache file is there");
+    // the run is no longer contiguous once a break was forced inside it, so locate its first row
+    let body = raw
+        .data
+        .windows(one_row)
+        .position(|w| w == &chars.as_bytes()[..one_row])
+        .expect("the body is in the file");
+    let stored = &raw.data[body..body + chars.len() + 2];
+
+    assert!(
+        stored[..one_row].iter().all(|&b| b != b'\n'),
+        "nothing broke before the widest row was full"
+    );
+    assert_eq!(
+        stored[one_row], b'\n',
+        "the body was broken after forty characters"
+    );
+    assert_eq!(
+        stored.iter().filter(|&&b| b == b'\n').count(),
+        2,
+        "one break the widest measure forced, plus the one the author typed"
+    );
 }

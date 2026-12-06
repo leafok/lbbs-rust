@@ -297,8 +297,8 @@ fn a_config_pass_announces_itself_once() {
 }
 
 /// `user_list_pool_reload(1)` publishes the list and the visit total from one swap
-/// (`user_list.c:696-704` then `727-733`), and the total always comes from that same pass:
-/// `:399-406` writes `atoi(row[0])` when a row came back and `0` when none did, so an empty
+/// (`user_list.c:697-705` then `727-733`), and the total always comes from that same pass:
+/// `400-407` writes `atoi(row[0])` when a row came back and `0` when none did, so an empty
 /// `user_login_log` is published as an empty total rather than left at the previous value.
 #[tokio::test]
 async fn the_online_pass_publishes_the_visit_total_with_the_list() {

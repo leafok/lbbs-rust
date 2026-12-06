@@ -16,7 +16,7 @@ pub struct Split {
 }
 
 /// Length of the UTF-8 sequence implied by a lead byte, reproducing the bit-shift loop
-/// in `str_process.c:66-80`. Bytes >= 0x80 always start a sequence, so a stray
+/// in `str_process.c:78-92`. Bytes >= 0x80 always start a sequence, so a stray
 /// continuation byte yields 1, matching the C behaviour on malformed input.
 pub fn seq_len(lead: u8) -> usize {
     let mut c = lead & 0xf0;
@@ -27,6 +27,16 @@ pub fn seq_len(lead: u8) -> usize {
     }
     n
 }
+
+/// `STR_WIDTH_MODE_WIDEST` (`str_process.h:26`): the mode every layout that is stored and shown
+/// later is measured in. A fixed-width measure counts each non-ASCII character as two columns,
+/// which is the largest value `wcwidth()` can return, so any reader's own measure of the same text
+/// is equal or narrower and a stored line can never run past that reader's screen. C passes this
+/// mode explicitly at every persisted split (`article_cache.c:200`, `233`, `251`,
+/// `file_loader.c:87`) and refuses to write a cache from a process measured any other way
+/// (`article_cache.c:215-220`); in the port the mode is not a runtime choice at all, so that
+/// refusal has nothing to check.
+pub const WIDTH_MODE_WIDEST: bool = true;
 
 /// Width in cells of the multi-byte sequence `buf[..n]`, or the fixed-mode fallback.
 pub fn multibyte_width(buf: &[u8], n: usize, fixed: bool) -> usize {
@@ -47,7 +57,8 @@ pub fn multibyte_width(buf: &[u8], n: usize, fixed: bool) -> usize {
     }
 }
 
-/// `str_length` from `str_process.c:25`.
+/// `str_length_mode` (`str_process.c:37`), the body behind the `str_length` wrapper the rest of
+/// C calls (`:316`).
 pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     let mut total = 0usize;
     let mut i = 0usize;
@@ -87,11 +98,12 @@ pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     total
 }
 
-/// `split_line` from `str_process.c:105`. Returns the largest prefix whose display
+/// `split_line_mode` (`str_process.c:117`), behind the `split_line` wrapper (`:321`). Returns the
+/// largest prefix whose display
 /// width fits `max_display_len`, plus one extra byte when the prefix ends in `\n`.
 pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed: bool) -> Split {
     // A byte bound on top of the cell budget, so a run of invisible characters cannot grow
-    // the line without limit (`:119`). Four bytes is the widest a UTF-8 character gets.
+    // the line without limit (`131`). Four bytes is the widest a UTF-8 character gets.
     let max_line_bytes = max_display_len.saturating_mul(4).saturating_add(4);
     let mut i = 0usize;
     let mut display_len = 0usize;
@@ -186,7 +198,8 @@ impl Wrapped {
     }
 }
 
-/// `split_data_lines` from `str_process.c:222`, capped at `max_lines` display lines.
+/// `split_data_lines_mode` (`str_process.c:234`), behind the `split_data_lines` wrapper (`:326`),
+/// capped at `max_lines` display lines.
 pub fn split_data_lines(
     buf: &[u8],
     max_display_len: usize,
@@ -235,7 +248,7 @@ pub fn split_data_lines(
     Wrapped { offsets, widths }
 }
 
-/// `str_filter` from `str_process.c:256`, in place over a byte buffer.
+/// `str_filter` from `str_process.c:268`, in place over a byte buffer.
 pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
     let src = std::mem::take(buf);
     buf.reserve(src.len());
@@ -247,7 +260,7 @@ pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
             continue;
         }
         if skip_ctrl_seq && c == 0x1b && src.get(i + 1) == Some(&b'[') {
-            // `:268-293`: only a run of parameters closed by `m` or another letter is a
+            // `280-305`: only a run of parameters closed by `m` or another letter is a
             // sequence and may be dropped whole. Otherwise the byte that stopped the scan
             // stays in the text, and a NUL ends it there as it does in C.
             let mut k = i + 2;
