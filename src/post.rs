@@ -737,7 +737,7 @@ pub async fn article_reply(
         tracing::error!("Article content not found (aid={})", target.aid);
         return Ok(false);
     };
-    // The quote is what a reader would have seen: rendered, then stripped back to text (`:889-893`).
+    // The quote is what a reader would have seen: rendered, then stripped back to text (`886-890`).
     let body = row.content.unwrap_or_default();
     let mut quoted = lml::render(
         body.as_bytes(),
@@ -861,7 +861,7 @@ pub async fn article_reply(
             continue;
         }
 
-        // The banner and the quoted lines, every one of them prefixed with `: ` (`:997-1022`).
+        // The banner and the quoted lines, every one of them prefixed with `: ` (`982-1016`).
         let mut content = format!(
             "\n\n【 在 {} ({}) 的大作中提到: 】\n",
             target.username, target.nickname

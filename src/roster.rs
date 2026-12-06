@@ -158,13 +158,13 @@ impl Roster {
         usize::try_from(id).ok().and_then(|i| self.users.get(i))
     }
 
-    /// `query_user_info_by_uid` (`:1246`).
+    /// `query_user_info_by_uid` (`1240`).
     pub fn by_uid(&self, uid: i32) -> Option<&UserInfo> {
         let pos = self.index_uid.binary_search_by_key(&uid, |e| e.uid).ok()?;
         self.by_id(self.index_uid[pos].id)
     }
 
-    /// `query_user_info_by_username` (`:1312`): every user whose name starts with `prefix`,
+    /// `query_user_info_by_username` (`1306`): every user whose name starts with `prefix`,
     /// compared case-insensitively over the first `prefix.len()` bytes, because the pool is
     /// ordered by a case-insensitive MySQL collation.
     pub fn by_username_prefix(&self, prefix: &str, max: usize) -> Vec<&UserInfo> {
@@ -182,7 +182,7 @@ impl Roster {
         self.users[first..first + len].iter().take(max).collect()
     }
 
-    /// `get_user_id_list` (`:1564`): up to `max` uids from `start_uid` upwards, in index
+    /// `get_user_id_list` (`1558`): up to `max` uids from `start_uid` upwards, in index
     /// order, which is how the statistics pass walks the roster.
     pub fn uid_list_from(&self, start_uid: i32, max: usize) -> Vec<i32> {
         let first = self.index_uid.partition_point(|e| e.uid < start_uid);
@@ -193,14 +193,14 @@ impl Roster {
             .collect()
     }
 
-    /// `page_size` rows of the roster, which is `query_user_list` (`:1034`) reading a window
+    /// `page_size` rows of the roster, which is `query_user_list` (`1028`) reading a window
     /// of the window's own height. `None` is `page_id` out of range, the C `-3`; the count it
     /// reports anyway is [`Roster::page_count`].
     pub fn page(&self, page_id: i32, page_size: i32) -> Option<&[UserInfo]> {
         page_window(&self.users, page_id, page_size)
     }
 
-    /// `*p_page_count` of `query_user_list` (`:1053`), left at the 0 of the parameter refusal
+    /// `*p_page_count` of `query_user_list` (`1047`), left at the 0 of the parameter refusal
     /// when the C `page_size <= 0` test fails.
     pub fn page_count(&self, page_size: i32) -> i32 {
         if page_size <= 0 {
@@ -340,11 +340,11 @@ impl OnlineList {
         usize::try_from(id).ok().and_then(|i| self.users.get(i))
     }
 
-    /// `query_user_online_info_by_uid` (`:1474`): the sessions of one user, from the table index
+    /// `query_user_online_info_by_uid` (`1468`): the sessions of one user, from the table index
     /// `start_id` onward.
     ///
-    /// `start_id` is C's lower bound of the binary search (`left = start_id`, `:1500` and again
-    /// after the run is found at `:1524`), a slot in the whole uid-ordered index rather than an
+    /// `start_id` is C's lower bound of the binary search (`left = start_id`, `1494` and again
+    /// after the run is found at `1518`), a slot in the whole uid-ordered index rather than an
     /// offset into this user's run: a value below the run is pulled up to its first row, and a
     /// value inside the run is where the copy starts, dropping the sessions before it. C's only
     /// caller passes 0 (`user_info_display.c:112`), so the paging is never exercised there.
@@ -366,13 +366,13 @@ impl OnlineList {
             .collect()
     }
 
-    /// `query_user_online_list` (`:1090`), with the same out-of-range answer as
+    /// `query_user_online_list` (`1084`), with the same out-of-range answer as
     /// [`Roster::page`].
     pub fn page(&self, page_id: i32, page_size: i32) -> Option<&[OnlineUser]> {
         page_window(&self.users, page_id, page_size)
     }
 
-    /// `*p_page_count` of `query_user_online_list` (`:1109`), with the same refusal.
+    /// `*p_page_count` of `query_user_online_list` (`1103`), with the same refusal.
     pub fn page_count(&self, page_size: i32) -> i32 {
         if page_size <= 0 {
             return 0;

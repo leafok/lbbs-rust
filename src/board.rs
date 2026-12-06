@@ -326,7 +326,7 @@ impl Section {
         Ok(idx)
     }
 
-    /// `section_list_set_article_visible` (`:961`), returning the C `affected_count`.
+    /// `section_list_set_article_visible` (`946`), returning the C `affected_count`.
     ///
     /// Hiding a topic head cascades to its visible replies; showing one does not bring them
     /// back, and neither direction re-indexes the pages — the caller decides whether to run
@@ -406,7 +406,7 @@ impl Section {
         Ok(1)
     }
 
-    /// `section_list_update_article_ontop` (`:1097`): keeps [`Section::ontop`] ascending by
+    /// `section_list_update_article_ontop` (`1091`): keeps [`Section::ontop`] ascending by
     /// `aid` and at [`ONTOP_ARTICLE_LIMIT`] entries long, evicting the oldest aid when it is
     /// full. Called for the flag the article already carries, which the C op handler assigns
     /// to the arena first.
@@ -425,7 +425,7 @@ impl Section {
             while i < self.ontop.len() {
                 let other = articles[self.ontop[i]].aid;
                 if other == aid {
-                    // `:1101`: the pool says the article is stuck and the list already holds it.
+                    // `1095`: the pool says the article is stuck and the list already holds it.
                     tracing::error!(
                         "Inconsistent state found: article {aid} already ontop in section {}",
                         self.sid
@@ -452,7 +452,7 @@ impl Section {
             if let Some(i) = stuck {
                 self.ontop.remove(i);
             } else {
-                // `:1144`: the flag is off but the list still holds the aid.
+                // `1138`: the flag is off but the list still holds the aid.
                 tracing::error!(
                     "Inconsistent state found: article {aid} not ontop in section {}",
                     self.sid
@@ -473,7 +473,7 @@ impl Section {
         self.page_first.iter().map(|&a| articles[a].aid).collect()
     }
 
-    /// `section_list_page_count_with_ontop` (`:1157`): the page count the browse screens
+    /// `section_list_page_count_with_ontop` (`1151`): the page count the browse screens
     /// show, which folds the sticky articles into the last page.
     pub fn page_count_with_ontop(&self) -> i32 {
         let count = self.page_count() - 1
@@ -485,7 +485,7 @@ impl Section {
         count.max(0)
     }
 
-    /// `section_list_page_article_count_with_ontop` (`:1179`).
+    /// `section_list_page_article_count_with_ontop` (`1173`).
     pub fn page_article_count_with_ontop(&self, page_id: i32) -> i32 {
         if page_id < self.page_count() - 1 {
             ARTICLE_LIMIT_PER_PAGE
@@ -496,7 +496,7 @@ impl Section {
         }
     }
 
-    /// `section_list_find_article_with_offset` (`:1200`).
+    /// `section_list_find_article_with_offset` (`1194`).
     ///
     /// [`ArticleAt::article`] is `None` when the board does not hold `aid`, in which case
     /// [`ArticleAt::next`] is where it belongs — the property `move_topic` inserts by.
@@ -581,7 +581,7 @@ impl Section {
         Some(left)
     }
 
-    /// `section_list_calculate_page` (`:1288`): rebuild the page index from `start_aid`
+    /// `section_list_calculate_page` (`1282`): rebuild the page index from `start_aid`
     /// (or from the head of the section when it is not positive).
     pub fn calculate_page(
         &mut self,
@@ -673,7 +673,7 @@ impl Section {
     }
 
     /// The number of articles [`Board::move_topic`] would relocate: the head plus its
-    /// replies (`article_count_of_topic`, `:1418`). 0 when the `aid` is unknown.
+    /// replies (`article_count_of_topic`, `1412`). 0 when the `aid` is unknown.
     pub fn topic_len(articles: &[Article], aid: i32) -> i32 {
         let Some(mut art) = arena_index(articles, aid) else {
             return 0;

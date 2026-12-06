@@ -1802,7 +1802,7 @@ fn letters(n: usize) -> String {
 
 /// Regression for the rows that disappear while the text stays intact: the keys arrive as one
 /// batch, so `Ctrl-Y` blanks the rows below it and the `Ctrl-K` that follows narrows the paint
-/// band to its own row (`editor.c:1239`, and the batched `continue` at `:1786-1799`). C lets
+/// band to its own row (`editor.c:1227`, and the batched `continue` at `1774-1787`). C lets
 /// the narrower band win and leaves the rows blank until the file is reopened; the port widens
 /// it back over everything the batch blanked.
 #[tokio::test]
@@ -1839,7 +1839,7 @@ async fn a_row_created_by_typing_repaints_what_it_pushed_down() {
 
 /// Regression for the typed character that never shows: an insert leaves its own row waiting
 /// for the paint pass, and `Ctrl-W` in the same batch used to end the edit right there
-/// (`:1514-1517`), so the screen kept the text as it was before the keystroke. The port paints
+/// (`1508-1511`), so the screen kept the text as it was before the keystroke. The port paints
 /// the pending row before it returns.
 #[tokio::test]
 async fn the_exit_key_waits_for_the_row_just_typed() {
@@ -2139,7 +2139,7 @@ async fn spawn_poked_edit(
 }
 
 /// C's `test_editor.c` #15, the shrink: the cursor's row is below the new grid, so the view
-/// scrolls and leaves it on the last visible row (`editor.c:1804-1808`).
+/// scrolls and leaves it on the last visible row (`editor.c:1780-1784`).
 #[tokio::test]
 async fn a_shrink_pulls_the_cursor_back_onto_the_last_visible_row() {
     let text = "x\n".repeat(50);
@@ -2581,7 +2581,7 @@ async fn a_timeout_after_a_lone_esc_ends_the_edit() {
     assert_eq!(saved(&data), b"", "ESC and a timeout insert nothing");
 }
 
-/// C's Testing #17 (`editor.c:1872-1910`): a wide client window holds far more literal ESC
+/// C's Testing #17 (`editor.c:1848-1886`): a wide client window holds far more literal ESC
 /// bytes on one display line than the renderer's buffer can carry once every ESC has become a
 /// coloured `*`. C therefore flushes its fixed buffer part-way through the line and asserts the
 /// line reaches `prints()` in chunks, not one call per ESC; the port expands into a vector, so
@@ -2670,8 +2670,8 @@ fn a_line_of_zero_width_characters_loads_and_saves_whole() {
     }
 }
 
-/// `editor_view_place_line` (`editor.c:1456-1468`) clamps the window top at both ends, and the F5
-/// re-anchor runs through it (`:2043-2047`): a paint row that sits below the cursor's line leaves a
+/// `editor_view_place_line` (`editor.c:1444-1456`) clamps the window top at both ends, and the F5
+/// re-anchor runs through it (`2031-2035`): a paint row that sits below the cursor's line leaves a
 /// top the document does not have, and the old code pushed the cursor down by that much instead of
 /// moving the window to line 0.
 #[test]

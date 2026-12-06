@@ -302,7 +302,7 @@ fn no_record_ever_carries_a_chictime() {
     assert_eq!(hen("新").chictime, 0);
 }
 
-/// The sum of `:917-921`, including the `(tm_sec % 9) * 10` that makes a sale worth a different
+/// The sum of `902-906`, including the `(tm_sec % 9) * 10` that makes a sale worth a different
 /// price at each second of the minute.
 #[test]
 fn a_sale_is_worth_what_c_adds_up() {
@@ -336,7 +336,7 @@ async fn the_guess_table_moves_the_record_the_way_c_writes_it() {
     let rock = (0..200u64).find(|s| opponent(*s) == 1).unwrap();
     let cloth = (0..200u64).find(|s| opponent(*s) == 2).unwrap();
 
-    // 石头 against the chicken's 石头 is the `tie()` of `:834`, and `tie` of `:865-873` takes no
+    // 石头 against the chicken's 石头 is the `tie()` of `:834`, and `tie` of `865-872` takes no
     // record: the verdict line is all that changes.
     let mut chicken = hen("猜拳");
     let (ret, screen) = page!(&root, [b"2", b" "], |term, session, path| async {
@@ -891,8 +891,8 @@ async fn a_minor_cannot_be_sold() {
     }
 }
 
-/// `[9]` at or over five opens the price line (`:923-925`) and asks `真的要卖掉小鸡?[y/N]`. A deposit
-/// the database refuses (`:935-941`) prints `无法存钱，放弃交易！` and keeps the chicken: no log
+/// `[9]` at or over five opens the price line (`908-910`) and asks `真的要卖掉小鸡?[y/N]`. A deposit
+/// the database refuses (`920-926`) prints `无法存钱，放弃交易！` and keeps the chicken: no log
 /// line, and the record still holds its name.
 #[tokio::test]
 async fn a_sale_the_database_refuses_keeps_the_chicken() {
@@ -935,7 +935,7 @@ async fn a_sale_the_database_refuses_keeps_the_chicken() {
 }
 
 /// Answering the sale question with anything but a lowercase `y` — the `N` the prompt offers, an
-/// empty Enter, or `Yes` (`:926-933`) — leaves before the money is asked, so no refusal line
+/// empty Enter, or `Yes` (`911-918`) — leaves before the money is asked, so no refusal line
 /// either.
 #[tokio::test]
 async fn only_a_lowercase_y_sells() {

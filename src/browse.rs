@@ -1584,7 +1584,7 @@ impl Listing {
         Ok(Flow::Stay)
     }
 
-    /// [`Self::jump`] as the two search arms changed it at `:1512-1524` and `:1573-1585`: the
+    /// [`Self::jump`] as the two search arms changed it at `1506-1518` and `1567-1579`: the
     /// prompt may have absorbed a window resize, and since [`Self::on_grid`] located the article
     /// on the new grid, a page number that still matches the old one does not mean the rows can
     /// stay. Adopting the window here is what keeps the loop top from re-deriving the same grid.
@@ -1683,7 +1683,7 @@ impl Listing {
         .await;
 
         // The prompt may have absorbed a window resize, whose too-small notice overwrote the
-        // heading; repaint it, as after any other sub-screen (`:1435-1441`).
+        // heading; repaint it, as after any other sub-screen (`1429-1435`).
         self.draw_screen(term, session);
 
         let username = match typed {
@@ -1747,7 +1747,7 @@ impl Listing {
         )
         .await;
 
-        // Repaint again for the same reason as the author scan (`:1538-1544`).
+        // Repaint again for the same reason as the author scan (`1532-1538`).
         self.draw_screen(term, session);
 
         let title = match typed {
@@ -1797,7 +1797,7 @@ impl Listing {
             let mut again = false;
 
             // The pager of the last pass may have absorbed a window resize; re-derive the grid
-            // before the article under the cursor is looked up again (`:915-938`).
+            // before the article under the cursor is looked up again (`900-923`).
             match self.resync(term).await {
                 changed if changed < 0 => return Ok(Flow::Out),
                 changed if changed > 0 => self.query(session)?,

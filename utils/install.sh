@@ -142,8 +142,14 @@ done
 for file in "${conf_files[@]}" "${data_files[@]}"; do
 	[ -f "$source_root/$file" ] || die "$file is part of the install and missing from $source_root"
 done
-install -d -m 0750 "$pkg_root" "$pkg_root/bin" "$pkg_root/conf" "$pkg_root/data" "$pkg_root/log" \
+# The modes of the directories are set by the find below, not by `install -d -m`, because a Cygwin
+# mount without ACLs rejects the chmod that `install -d -m` issues on a directory it creates
+# (Makefile.am:29-32). The find is also what C runs, so it reaches the directories an earlier
+# install or the daemon itself made under the server root — a cache bucket included — and they all
+# end up 0750 the same way.
+install -d "$pkg_root" "$pkg_root/bin" "$pkg_root/conf" "$pkg_root/data" "$pkg_root/log" \
 	"$pkg_root/var" "$pkg_root/var/articles" "$pkg_root/var/chicken" "$pkg_root/var/gen_ex"
+find "$pkg_root" -type d -exec chmod 0750 {} +
 for bin in $bins; do
 	install -m 0755 "$bin_dir/$bin" "$pkg_root/bin/"
 done

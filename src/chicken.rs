@@ -107,7 +107,7 @@ const CSTATE: [&str; 10] = [
 /// a chicken called 宝宝.
 const EGG_NAME: &str = "宝宝";
 
-/// The one-byte answers `ask_command` (`:493`) and `sell`'s `get_data` (`:926`) read, and the
+/// The one-byte answers `ask_command` (`:493`) and `sell`'s `get_data` (`911`) read, and the
 /// three hands of `:793`.
 const KEY_ROCK: u32 = b'2' as u32;
 const KEY_PAPER: u32 = b'3' as u32;
@@ -901,7 +901,7 @@ async fn win_c(term: &mut Terminal, chicken: &mut Chicken) {
     term.print(VERDICT_WIN);
 }
 
-/// `tie` (`:865-873`): C's `tie(void)` moves no counter, so it takes no record.
+/// `tie` (`865-872`): C's `tie(void)` moves no counter, so it takes no record.
 async fn tie(term: &mut Terminal) {
     screen::clrtobot(term, 20);
     term.moveto(20, 0);
@@ -978,7 +978,7 @@ async fn death(term: &mut Terminal, session: &mut Session, path: &Path, chicken:
     }
 }
 
-/// `sell` (`:904-958`). The return codes of `-1` (`:926-933`), `-2` (`:935-941`, `:943-947`) and
+/// `sell` (`:904-958`). The return codes of `-1` (`911-918`), `-2` (`920-926`, `928-932`) and
 /// `0` are all thrown away by `:690`.
 async fn sell(
     term: &mut Terminal,
@@ -989,7 +989,7 @@ async fn sell(
 ) -> i32 {
     let now = Local::now();
 
-    // `:917-921`: happiness, satisfaction, weight, age, and a bonus decided by the second the
+    // `902-906`: happiness, satisfaction, weight, age, and a bonus decided by the second the
     // screen opened the question in.
     let sel = price(
         chicken.happy,
@@ -1018,7 +1018,7 @@ async fn sell(
         return -1;
     };
     if typed.first().copied() != Some(KEY_YES) {
-        // `:930-933`: `N`, an empty answer and `Yes` all refuse; only a lowercase `y` sells.
+        // `915-918`: `N`, an empty answer and `Yes` all refuse; only a lowercase `y` sells.
         return -1;
     }
 
@@ -1056,7 +1056,7 @@ async fn sell(
     0
 }
 
-/// The sum of `:917-921`, in the order C adds it.
+/// The sum of `902-906`, in the order C adds it.
 fn price(happy: i32, satis: i32, weight: i32, age: i32, second: i32) -> i32 {
     let mut sel = 0;
     sel += happy * 10;
@@ -1067,7 +1067,7 @@ fn price(happy: i32, satis: i32, weight: i32, age: i32, second: i32) -> i32 {
     sel
 }
 
-/// The `fopen(LOG_FILE, "a")` and `fprintf` of `:208-216`, `:751-759` and `:943-951`: one
+/// The `fopen(LOG_FILE, "a")` and `fprintf` of `:208-216`, `:751-759` and `928-936`: one
 /// appended line in the directory every player shares.
 fn append_log(session: &Session, text: &str) -> std::io::Result<()> {
     let path = session.root.join(LOG_FILE);

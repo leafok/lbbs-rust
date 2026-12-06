@@ -138,6 +138,10 @@ jobs:
         	--prefix /usr/local/lbbs --destdir "${stage}" \
         	--systemd-dir /etc/systemd/system --logrotate-dir /etc/logrotate.d
         test -x "${stage}/usr/local/lbbs/bin/bbsd"
+        # the server root and everything under it are 0750, set by the find rather than by
+        # `install -d -m`, which a Cygwin noacl mount rejects
+        test "$(stat -c %a "${stage}/usr/local/lbbs/conf")" = 750
+        test "$(stat -c %a "${stage}/usr/local/lbbs/var")" = 750
         test -d "${stage}/usr/local/lbbs/var/gen_ex"
         test -f "${stage}/usr/local/lbbs/conf/lbbs.service"
         test -f "${stage}/etc/systemd/system/lbbs.service"

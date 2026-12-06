@@ -1378,7 +1378,7 @@ pub async fn update_signature(
 }
 
 /// `UPDATE bbs SET reply_count = reply_count + 1, last_reply_dt = NOW(), last_reply_UID = …`
-/// (`article_reply` at `:1244-1249`), aimed at the topic root.
+/// (`article_reply` at `1238-1243`), aimed at the topic root.
 pub async fn touch_topic(
     tx: &mut Transaction<'_, MySql>,
     tid: i32,
@@ -1400,7 +1400,7 @@ pub async fn touch_topic(
 }
 
 /// `SELECT DISTINCT UID FROM bbs WHERE (AID = %d OR AID = %d) AND visible AND reply_note
-/// AND UID <> %d` (`article_reply` at `:1271-1274`): everybody who asked to be told.
+/// AND UID <> %d` (`article_reply` at `1265-1268`): everybody who asked to be told.
 pub async fn reply_notice_uids(
     tx: &mut Transaction<'_, MySql>,
     tid: i32,
@@ -1419,7 +1419,7 @@ pub async fn reply_notice_uids(
 }
 
 /// `INSERT INTO bbs_msg(fromUID, toUID, content, send_dt, send_ip)` (`article_reply` at
-/// `:1299-1302`), the notice itself, sent from `BBS_sys_id`.
+/// `1293-1296`), the notice itself, sent from `BBS_sys_id`.
 pub async fn insert_message(
     tx: &mut Transaction<'_, MySql>,
     from_uid: i32,

@@ -276,7 +276,7 @@ impl Session {
             .join(self.privs.uid.to_string())
     }
 
-    /// `section_aid_locations_load` (`:1767`). A missing file is C's `return 0`, and a board
+    /// `section_aid_locations_load` (`1755`). A missing file is C's `return 0`, and a board
     /// that is no longer in the pool is skipped rather than imported.
     fn load_aid_locations(&mut self) {
         let path = self.aid_locations_path();
@@ -300,7 +300,7 @@ impl Session {
         }
     }
 
-    /// `section_aid_locations_save` (`:1726`): one `sid`/`aid` pair per board of the pool, in
+    /// `section_aid_locations_save` (`1714`): one `sid`/`aid` pair per board of the pool, in
     /// pool order, with `0` for the boards this session never opened.
     fn save_aid_locations(&self) {
         let path = self.aid_locations_path();

@@ -762,17 +762,17 @@ impl Loader {
         }
     }
 
-    /// The body of the C loop (`:833-943`): config when a load asked for it, then new articles,
+    /// The body of the C loop (`833-928`): config when a load asked for it, then new articles,
     /// then the op log, then whichever user table is due. Public so a caller with a shutdown signal
     /// can drive the passes itself instead of waiting for [`Loader::run`] to notice.
     ///
     /// A failed stage does not end the pass. C logs it and goes on to the next stage, including the
     /// op drain: `e7923ed` removed the `if (SYS_conf_reload) continue;` that used to jump from a
-    /// failed article pass straight back to the top, and the comment left at `:937-939` says why —
+    /// failed article pass straight back to the top, and the comment left at `922-924` says why —
     /// the wait at the bottom is the loop's floor, and a pass that skipped it retried the same
     /// unresolvable board as fast as it could read. Asking for the config reload still means the
     /// *next* pass reads the config first; it no longer means the rows behind it go unread.
-    /// The two exit tests between the stages (`:877-880`, `:905-908`) mean the articles a pass got
+    /// The two exit tests between the stages (`874-877`, `:905-908`) mean the articles a pass got
     /// through are still counted while the user tables are left for a pass that runs to the end.
     pub async fn tick(&mut self) {
         if self.reload_config {
@@ -1082,7 +1082,7 @@ impl Loader {
         );
     }
 
-    /// `apply_article_op_log_from_db` in its batched form (`:884-896`). Returns the ops applied, and
+    /// `apply_article_op_log_from_db` in its batched form (`881-893`). Returns the ops applied, and
     /// [`LoaderError::UnknownSection`] when the board config should be read again before the next
     /// attempt. The cursor is read from the pool at the head of every batch, the way C reads it at
     /// the head of every call (`:451`), so a pass that applied nothing leaves the next one on the

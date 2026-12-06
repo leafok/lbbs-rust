@@ -16,7 +16,7 @@ The sections build on each other, so reading top to bottom works.
 | --- | --- |
 | Name | LBBS (Leaflet BBS Daemon) |
 | Version | 1.10.3 |
-| Language | C (49,333 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 31,303 of them the server, the rest its own test programs) |
+| Language | C (49,364 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 31,281 of them the server, the rest its own test programs) |
 | License | GPL-3.0-or-later |
 | Author | Leaflet &lt;leaflet@leafok.com&gt; |
 | Reference copy, alongside this repo | `../lbbs` — the C checkout every `file.c:NNN` citation points into; when a round has to change it, the change is committed there |
@@ -324,10 +324,10 @@ that does not run is described as if it did.
    is broken at the boundary and keeps a line feed there. An Enter typed on a row that has filled its last cell
    leaves its own line feed inside that row rather than opening one for it, so the cursor comes to rest at the head
    of the row the break opened. A window change re-splits the text at the new width and puts the cursor back on
-   the byte of text it stood on (`editor.c:2023-2029`), and pulls a cursor whose row fell below the shorter grid
-   back onto its last row (`:1804-1808`), plus scrolls the window up so the rows the text never reaches stay off
-   screen instead of painting blank beneath it (`:1797-1800`, and the same clamp on the refresh that follows the
-   help page at `:1826-1831`). `ESC F`, `ESC B` and `ESC R` are the colour assistant: the status row
+   the byte of text it stood on (`editor.c:1999-2005`), and pulls a cursor whose row fell below the shorter grid
+   back onto its last row (`1792-1796`), plus scrolls the window up so the rows the text never reaches stay off
+   screen instead of painting blank beneath it (`1785-1788`, and the same clamp on the refresh that follows the
+   help page at `1814-1819`). `ESC F`, `ESC B` and `ESC R` are the colour assistant: the status row
    asks for a digit (`879-897`), the answer inserts `ESC [ 3n` or `ESC [ 4n` (`1059-1072`), `ESC R` queues the
    default-colour sequence at once (`1037-1057`), and a digit outside `0..7` refuses with `选项错误` until the
    next key dismisses it (`1094-1192`). `ESC ESC` inserts a literal `ESC` byte, whether the input layer hands
@@ -930,7 +930,7 @@ What a user sees, in the C version's real order. The right-hand column gives the
 | 1 | connects | `net_server.c` accepts, then forks | [`net::listen`](src/net.rs) accepts one task per connection, with C's limit checks and its `Accept ... connection from` log line ✅ |
 | 1a | over SSH | `net_server.c`'s libssh child | [`ssh.rs`](src/ssh.rs): password auth, then the same session; `欢迎使用ssh方式访问` replaces the login prompt ✅ |
 | 2 | asked `(U)UTF-8/(G)GBK? [U]` | `bbs_charset_select`, two 5-second prompts | [`bbs_charset_select`](src/bbs.rs) ✅ |
-| 3 | `(V)变宽/(F)定宽` (width mode) | same prompt set | same call, both answers wired to [`Terminal::set_fixed_width`](src/term/mod.rs) ✅ |
+| 3 | `(V)变宽/(F)定宽` (width mode) | same prompt set | same call, both answers wired to [`Terminal::set_fixed_width`](src/term/mod.rs); the status row reads the mode off the document it is drawing (`editor.c:998-1004`), and anything **stored** — the article cache, `data/*.txt` — is cut in the widest measure regardless of it (`str_process.h:26`) ✅ |
 | 4 | welcome screen | `data/welcome.txt` via `display_file(..., 2)` | [`Session::display_file`](src/session.rs#L247) ✅ |
 | 5 | "please enter your account" | `bbs_login`, up to 3 tries | [`login()`](src/login.rs#L160) ✅ |
 | 6 | typing `guest` or `new` | trial account / registration notice | ✅ (`new` shows the notice and ends the session) |
@@ -980,7 +980,7 @@ The cells that are still ⬜ are the screens behind those keys — see §6.3.
 | A pending partial sequence is answered `KEY_TIMEOUT` on every call, and each answer re-stashes it with a fresh deadline (`io.c:1531-1545`), so a client that has already hung up is never seen while it is there | [`Terminal::read_key`](src/term/mod.rs#L344) drops the kept bytes and answers `KEY_NULL` when the transport reports end of stream | C's sequence would never expire, because the re-stash refreshes it on every call |
 | `ssh_channel_poll` re-arms `sock_read_wait` before `epoll_wait` (`bbs_net.c:1151-1160`), because a libssh call such as `ssh_channel_write` may already have taken channel data out of the socket buffer | [`Outbound::read`](src/bbsnet.rs) awaits the channel's own message queue | russh's session task delivers inbound data to that queue itself, so there is no readiness flag to re-arm and no window in which data sits unread |
 | `ESC [ H` and `ESC [ F` are in neither of C's two-byte tables (`io.c:1106-1222`), so they reach the editor as text and paint a star | [`key::decode`](src/term/key.rs) reads them as Home and End | xterm-style clients send exactly these bytes for those two keys |
-| Keys that arrive in one batch share a paint pass and the last one's band wins: `Ctrl-Y` blanks the rows below it, the `Ctrl-K` behind it narrows the band to a single row (`editor.c:1829-1838`, the batched `continue` at `1884-1891`), and `Ctrl-W`/`Ctrl-X` (`1903-1906`) returns before the row just typed is drawn | [`View::cover_stale`](src/editor.rs) widens each band back over the rows the batch blanked, and an exit key waits for the paint pass it interrupted | the bytes were in the file all along; only the screen had lost them, and reopening the post brought them back |
+| Keys that arrive in one batch share a paint pass and the last one's band wins: `Ctrl-Y` blanks the rows below it, the `Ctrl-K` behind it narrows the band to a single row (`editor.c:1805-1814`, the batched `continue` at `1884-1891`), and `Ctrl-W`/`Ctrl-X` (`1903-1906`) returns before the row just typed is drawn | [`View::cover_stale`](src/editor.rs) widens each band back over the rows the batch blanked, and an exit key waits for the paint pass it interrupted | the bytes were in the file all along; only the screen had lost them, and reopening the post brought them back |
 
 ### 10.2 C quirks we reproduced on purpose
 
