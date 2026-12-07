@@ -17,7 +17,7 @@
 //!   has no read or write timeout and no separate connect one, only the pool's `acquire_timeout`.
 //!   The port spends the [`DB_IO_TIMEOUT`] figure on that wait, which is the one it can bound, and
 //!   leaves the socket itself uncapped: a task parked in a read is the session the shutdown drain
-//!   has to escalate over (`net_server.c:904-943`, mirrored by `Gateway::drain` in net.rs).
+//!   has to escalate over (`net_server.c:917-956`, mirrored by `Gateway::drain` in net.rs).
 //! * Column aliases were added where the original selected a bare `UNIX_TIMESTAMP(...)`;
 //!   the expressions themselves are unchanged.
 //!

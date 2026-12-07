@@ -12,7 +12,7 @@
 //!   [`russh::server::run_stream`] with a ready [`SshHandler`]. The `Server` trait, which would
 //!   own an accept loop of its own, stays unimplemented so the two limits live in one place.
 //! * Password authentication only, the way `ssh_set_auth_methods(…, SSH_AUTH_METHOD_PASSWORD)`
-//!   asked for it, and with the same three-try budget: `auth_password` (`net_server.c:120-154`)
+//!   asked for it, and with the same three-try budget: `auth_password` (`net_server.c:121-155`)
 //!   counts a failed, an erroring, or a format-rejected attempt, and after `BBS_login_retry_times`
 //!   refuses every further attempt. C's `2` from `check_user` becomes [`Session::update_eula`]
 //!   instead of a prompt.
@@ -20,18 +20,18 @@
 //!   `SSH_channel` it kept in file scope; a second request here is rejected.
 //! * `exec` and `subsystem` are refused in the way C's `exec_request` refused them: log
 //!   `Forbid exec /bin/sh -c <command>)` and let the request succeed without running anything
-//!   (`net_server.c:208`, `219`).
+//!   (`net_server.c:209`, `219`).
 //! * Nothing here can sit in the key exchange. C's `ssh_bind_set_blocking()` only covered the
 //!   listening socket, so the accepted session was still blocking and the child could hold
 //!   `ssh_handle_key_exchange()` for `SSH_OPTIONS_TIMEOUT` with no `SYS_server_exit` checkpoint to
 //!   return on; the reference fixes that by putting the session in nonblocking mode before its
 //!   first exchange call and carrying the exchange on in the same 0.1 s shards as the
-//!   authentication (`net_server.c:402-419`). russh awaits the exchange on the runtime instead, so
+//!   authentication (`net_server.c:403-420`). russh awaits the exchange on the runtime instead, so
 //!   no thread is held and the exchange simply ends when the connection does — which on a stopping
 //!   daemon is [`crate::net::Gateway::drain`] cancelling the task.
 //!
 //! A client that authenticates but never opens a channel is the one path C had to add a word
-//! about (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:438-444`), because its shard
+//! about (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:439-445`), because its shard
 //! loop also ends on the deadline and on the exit flag. russh has no such loop — [`serve`] only
 //! reaches `bbs_main` when a channel arrived — so the port logs the same fact in the same terms
 //! where it notices the absence.
@@ -90,7 +90,7 @@ impl std::fmt::Display for HostKeyError {
 
 impl std::error::Error for HostKeyError {}
 
-/// `net_server.c:584-617`: the three packaged key types, in the order libssh was offered them.
+/// `net_server.c:597-630`: the three packaged key types, in the order libssh was offered them.
 ///
 /// A key that is not there is logged and skipped, exactly as a failed
 /// `ssh_bind_options_set()` was; only an empty set is fatal, because a server that cannot sign
@@ -113,7 +113,7 @@ pub fn load_host_keys(root: &Path) -> Result<Vec<russh::keys::PrivateKey>, HostK
     Ok(keys)
 }
 
-/// The `sshbind` options of `net_server.c:584-627` plus the child's session options.
+/// The `sshbind` options of `net_server.c:597-640` plus the child's session options.
 ///
 /// The host key algorithms are the same list C appended with `+ssh-ed25519,ecdsa-sha2-nistp256,
 /// ssh-rsa`: `Config::preferred` takes `Cow`ed algorithm lists, and the default already offers
@@ -131,7 +131,7 @@ pub fn config(keys: Vec<russh::keys::PrivateKey>) -> Arc<server::Config> {
         inactivity_timeout: None,
         // A terminal session dies on buffered output, and C's child never buffered either:
         // the reference now sets `ssh_set_blocking(SSH_session, 0)` ahead of the key exchange
-        // (`net_server.c:407`) and leaves no option behind it.
+        // (`net_server.c:408`) and leaves no option behind it.
         nodelay: true,
         ..server::Config::default()
     })
@@ -260,7 +260,7 @@ impl SshHandler {
 impl server::Handler for SshHandler {
     type Error = russh::Error;
 
-    /// `auth_password` (`net_server.c:120-154`).
+    /// `auth_password` (`net_server.c:121-155`).
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         if self.refused {
             return Ok(Auth::reject());
@@ -312,7 +312,7 @@ impl server::Handler for SshHandler {
         Ok(Auth::Accept)
     }
 
-    /// `channel_open` (`net_server.c:284-296`), which handed back its one channel.
+    /// `channel_open` (`net_server.c:285-297`), which handed back its one channel.
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,
@@ -333,7 +333,7 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `pty_request` (`net_server.c:156-181`): note the terminal size, then acknowledge.
+    /// `pty_request` (`net_server.c:157-182`): note the terminal size, then acknowledge.
     async fn pty_request(
         &mut self,
         channel: ChannelId,
@@ -350,7 +350,7 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `pty_resize` (`net_server.c:183-211`), the window-change request: the size is recorded
+    /// `pty_resize` (`net_server.c:184-212`), the window-change request: the size is recorded
     /// and the reader is told through [`crate::term::KEY_RESIZE`].
     async fn window_change_request(
         &mut self,
@@ -366,7 +366,7 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `shell_request` (`net_server.c:249-267`), which C answered by `exec_pty("-l", NULL)` —
+    /// `shell_request` (`net_server.c:250-268`), which C answered by `exec_pty("-l", NULL)` —
     /// nothing spawned, the request simply granted.
     async fn shell_request(
         &mut self,
@@ -377,8 +377,8 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `exec_request` (`net_server.c:230-247`) and the `subsystem_request` arm that fed
-    /// `/usr/lib/sftp-server` into it (`:276-279`), which this file does not.
+    /// `exec_request` (`net_server.c:231-248`) and the `subsystem_request` arm that fed
+    /// `/usr/lib/sftp-server` into it (`277-280`), which this file does not.
     async fn exec_request(
         &mut self,
         channel: ChannelId,
@@ -390,7 +390,7 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// `subsystem_request` (`net_server.c:269-282`).
+    /// `subsystem_request` (`net_server.c:270-283`).
     async fn subsystem_request(
         &mut self,
         channel: ChannelId,
@@ -404,9 +404,9 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// The channel's bytes. C registered no data callback — `channel_cb` (`net_server.c:329-335`)
+    /// The channel's bytes. C registered no data callback — `channel_cb` (`net_server.c:330-336`)
     /// covers the pty requests, the shell and the exec — and the child pulled the bytes itself with
-    /// `ssh_channel_read_nonblocking(…, 0)` inside its key loop (`io.c:912-930`), into what
+    /// `ssh_channel_read_nonblocking(…, 0)` inside its key loop (`io.c:1130-1148`), into what
     /// `bbs_main()` then read as stdin. russh delivers them here, and they go to the input queue.
     async fn data(
         &mut self,
@@ -530,8 +530,8 @@ pub(crate) async fn serve(admitted: Admitted, stream: TcpStream, config: Arc<ser
         }
         Err(err) => {
             // russh folds C's two `ssh_event_dopoll()` shards into its own loop, and the reference
-            // made both of them troubleshooting lines rather than faults (`net_server.c:427`
-            // during authentication, `:449-457` once the channel exists): a client that vanishes
+            // made both of them troubleshooting lines rather than faults (`net_server.c:428`
+            // during authentication, `450-458` once the channel exists): a client that vanishes
             // mid-exchange leaves libssh having closed the socket itself.
             tracing::debug!("ssh_event_dopoll() error: {err}");
         }
@@ -550,7 +550,7 @@ pub(crate) async fn serve(admitted: Admitted, stream: TcpStream, config: Arc<ser
             // The shard loops in C also end on their deadline and on `SYS_server_exit`, not only
             // when a channel arrives, and a session with no channel "has nothing for the BBS
             // process to talk over" — so the reference prints which of the two it gave up on
-            // (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:438-444`). No session
+            // (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:439-445`). No session
             // task means no channel ever opened here either.
             tracing::debug!(
                 "SSH channel never opened ({} ms, exit={})",

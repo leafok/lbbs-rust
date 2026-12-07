@@ -1,5 +1,16 @@
 //! Session transport: byte pipes, charset transcoding, buffered output, and the
 //! `igetch`/`prints` semantics the original `src/io.c` implements.
+//!
+//! The output side is unbounded, so C's 8192-byte `stdout_buf`, the flow-control wait it added
+//! around a full buffer (`io.c:47-48`, `560-630`) and the drop counters behind it (`307-309`) have
+//! no counterpart here: the port hands the whole queue to the transport and lets the runtime wait for
+//! room. Neither does the peer-gone latch (`658-665`, `723-751`), whose job a C child needed
+//! because a full buffer only fails the next `prints` — here the drawing loop reaches its next read,
+//! where the same failed write ends the session. What does carry over is the reporting: a write that
+//! fails for a reason other than a full socket is logged (`1000-1008`). The converter's half of those
+//! branches has none: `io_buf_conv` learns to stop at a full output buffer and keep the rest of the
+//! source for the next call (`:1917-1927`, `:1959-1980`), while the port transcodes the whole queue
+//! in one pass into a buffer it grows to fit.
 
 pub mod key;
 
@@ -28,7 +39,7 @@ pub const SCREEN_COLS_MIN: usize = 80;
 pub const SCREEN_ROWS_MAX: usize = 200;
 pub const SCREEN_COLS_MAX: usize = 240;
 
-/// The screen geometry `src/io.c:65-149` keeps in process globals, shared by the transport
+/// The screen geometry `src/io.c:70-154` keeps in process globals, shared by the transport
 /// (which learns the size from the client) and the session task (which draws for it).
 ///
 /// A window change can be dispatched while a reader still holds page positions computed for the
@@ -66,7 +77,7 @@ impl Default for ScreenSize {
 }
 
 impl ScreenSize {
-    /// The 24×80 an unnamed client starts at, as `io.c:65-71` did.
+    /// The 24×80 an unnamed client starts at, as `io.c:70-76` did.
     pub fn new() -> ScreenSize {
         ScreenSize {
             inner: Arc::new(ScreenSizeInner {
@@ -90,7 +101,7 @@ impl ScreenSize {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// `io_screen_set_size` (`io.c:91-128`). Returns whether the effective grid or the
+    /// `io_screen_set_size` (`io.c:96-133`). Returns whether the effective grid or the
     /// too-small flag will change — C's `changed`.
     ///
     /// A zero dimension is a size the client has not reported yet and is ignored. A report that
@@ -121,7 +132,7 @@ impl ScreenSize {
         }
     }
 
-    /// `io_screen_take_resize` (`io.c:129-152`): apply the pending size, if it differs from the
+    /// `io_screen_take_resize` (`io.c:134-157`): apply the pending size, if it differs from the
     /// one in effect, and say whether anything changed.
     pub fn take(&self) -> bool {
         let mut state = self.lock();
@@ -141,7 +152,7 @@ impl ScreenSize {
         }
     }
 
-    /// The `resize_seen` re-arm of `igetch_reset` (`io.c:1636-1640`): a resize taken while the
+    /// The `resize_seen` re-arm of `igetch_reset` (`io.c:1854-1858`): a resize taken while the
     /// flush discarded input must still reach the next reader.
     pub fn rearm(&self) {
         self.lock().resize_pending = true;
@@ -169,12 +180,12 @@ impl ScreenSize {
     }
 }
 
-/// `KEY_SEQ_WAIT_MS` (`io.c:653`): how long a sequence that ended a read without its tail is
+/// `KEY_SEQ_WAIT_MS` (`io.c:871`): how long a sequence that ended a read without its tail is
 /// kept for the bytes behind it. C starts the clock when the incomplete bytes are stashed and
 /// gives up at the next `igetch` that finds it expired. The window is deliberately short — a
 /// stray prefix must not be able to swallow the keys typed after it.
 const KEY_SEQ_WAIT: Duration = Duration::from_millis(100);
-/// The hundred milliseconds `igetch_reset` and `igetch_t` poll with (`io.c:1609`, `:1626`).
+/// The hundred milliseconds `igetch_reset` and `igetch_t` poll with (`io.c:1827`, `1844`).
 const POLL_MS: Duration = Duration::from_millis(100);
 
 /// Client character set, chosen by the `(U)UTF-8/(G)GBK` prompt.
@@ -273,7 +284,7 @@ async fn write_bytes(io: &mut ByteIo, buf: &[u8]) -> io::Result<()> {
     }
 }
 
-/// `telnet_*` of `io.c:41-55`.
+/// `telnet_*` of `io.c:46-60`.
 pub(crate) mod telnet {
     pub const IAC: u8 = 255;
     pub const DONT: u8 = 254;
@@ -287,7 +298,7 @@ pub(crate) mod telnet {
     pub const SB_DATA_MAX: usize = 32;
 }
 
-/// `enum _telnet_state_t` (`io.c:52-60`).
+/// `enum _telnet_state_t` (`io.c:57-65`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TelnetState {
     Data,
@@ -298,7 +309,7 @@ enum TelnetState {
     SbIac,
 }
 
-/// `io_telnet_input_filter` (`io.c:164-286`): pull the telnet command stream out of what the
+/// `io_telnet_input_filter` (`io.c:169-291`): pull the telnet command stream out of what the
 /// client sent and turn an SB NAWS subnegotiation into a [`ScreenSize::set`] call.
 ///
 /// Only the telnet socket is filtered — C ran this on the child's stdin, while the SSH child's
@@ -429,8 +440,8 @@ impl Pipe {
 }
 
 /// `SYS_server_exit` as C's `io.c` reads it. A `select()` there was always cut short by the
-/// flag — `while (!SYS_server_exit && ch == KEY_TIMEOUT && …)` at `io.c:1610`, and the same test
-/// in the buffering loops at `:528`, `:591`, `:835`, `:914` — because the parent's `kill(0, SIGTERM)`
+/// flag — `while (!SYS_server_exit && ch == KEY_TIMEOUT && …)` at `io.c:1828`, and the same test
+/// in the buffering loops at `:647`, `719`, `1053`, `1132` — because the parent's `kill(0, SIGTERM)`
 /// reached every child and the handler only raised the flag. A task cannot be interrupted from
 /// outside, so the port raises the flag *and* wakes a waiter: the wait then answers as its own
 /// timeout, which is what lets the caller reach the exit test in its loop.
@@ -480,17 +491,17 @@ pub struct Terminal {
     fixed_width: bool,
     /// Client-charset bytes already transcoded to UTF-8, awaiting the key decoder.
     input: Vec<u8>,
-    /// `key_seq` (`io.c:661-669`): a trailing key sequence whose remaining bytes had not
+    /// `key_seq` (`io.c:879-887`): a trailing key sequence whose remaining bytes had not
     /// arrived when the read that met it ended, and the moment it was stashed. The deadline
-    /// belongs to the sequence, not to the read that last looked at it (`io.c:1540-1543`).
+    /// belongs to the sequence, not to the read that last looked at it (`io.c:1758-1761`).
     pending: Vec<u8>,
     pending_since: Instant,
-    /// `key_seq_discard` (`io.c:700-706`): the payload of an unknown sequence, dropped across
+    /// `key_seq_discard` (`io.c:918-924`): the payload of an unknown sequence, dropped across
     /// reads so a fragmented mouse report cannot leak out as keys.
     discard: key::Discard,
     discard_since: Instant,
     discard_active: bool,
-    /// `KEY_ESC_arg` (`io.c:71`): the byte that followed the last `ESC` this terminal read.
+    /// `KEY_ESC_arg` (`io.c:76`): the byte that followed the last `ESC` this terminal read.
     esc_arg: u32,
     /// A multi-byte lead whose tail has not arrived yet.
     pending_lead: Vec<u8>,
@@ -575,7 +586,7 @@ impl Terminal {
         self.discard_active = false;
     }
 
-    /// `KEY_ESC_arg` (`io.c:71`): the byte that followed the last `ESC` this terminal read —
+    /// `KEY_ESC_arg` (`io.c:76`): the byte that followed the last `ESC` this terminal read —
     /// `KEY_ESC` for `ESC ESC`, the escaped key for an `ESC x` pair that starts no known
     /// sequence, `0` for a plain `ESC`. Like C's global it keeps its value across a key that is
     /// not an escape, so only an `ESC` answer makes it meaningful.
@@ -693,6 +704,10 @@ impl Terminal {
         match write_bytes(&mut self.io, &wire).await {
             Ok(()) => Ok(()),
             Err(err) => {
+                // `io.c:1000-1008`: an error that is not "not writable yet" is the peer being gone.
+                // Tokio's `write_all` waits through the would-block case itself, so whatever comes
+                // back here is the case C latches on and stops rendering for.
+                tracing::error!("write(STDOUT) error ({err})");
                 self.closed = true;
                 Err(err)
             }
@@ -716,12 +731,12 @@ impl Terminal {
             self.pending.clear();
         }
         // The same window bounds a discard, so a truncated mouse report cannot swallow the
-        // keys typed after it (`io.c:797-809`).
+        // keys typed after it (`io.c:1015-1027`).
         if self.discard_active && self.discard_since.elapsed() > KEY_SEQ_WAIT {
             self.clear_discard();
         }
 
-        // `igetch` (`io.c:813-816`) applies a size the transport recorded since the last key and
+        // `igetch` (`io.c:1031-1034`) applies a size the transport recorded since the last key and
         // reports it before reading anything: the grid behind the caller is already the new
         // one, so it redraws instead of decoding bytes for a screen that no longer exists.
         if self.size.take() {
@@ -736,7 +751,7 @@ impl Terminal {
                 Refill::Timeout => return self.timeout_or_resize(),
                 Refill::Closed => {
                     // EOF must reach the caller even while a sequence is held: the disconnect
-                    // wins, and both the stash and any discard with it (`io.c:1531`, `:1561`).
+                    // wins, and both the stash and any discard with it (`io.c:1749`, `1779`).
                     self.closed = true;
                     self.pending.clear();
                     self.clear_discard();
@@ -783,7 +798,7 @@ impl Terminal {
                 self.pending = self.input.split_off(start.min(self.input.len()));
                 if !had_pending {
                     // C keeps the deadline the sequence got when it was first stashed
-                    // (`io.c:1540-1543`), so a byte stream that dribbles in cannot extend the
+                    // (`io.c:1758-1761`), so a byte stream that dribbles in cannot extend the
                     // window forever.
                     self.pending_since = Instant::now();
                 }
@@ -798,7 +813,7 @@ impl Terminal {
         };
         self.carry_discard();
 
-        // `io.c:1584-1589`: a window change processed during the read reaches a reader that got
+        // `io.c:1802-1807`: a window change processed during the read reaches a reader that got
         // no key, so it still learns about it before drawing again.
         if (out == KEY_TIMEOUT || out == KEY_RETRY) && self.size.take() {
             return KEY_RESIZE;
@@ -815,7 +830,7 @@ impl Terminal {
         }
     }
 
-    /// Carries a discard that is still running to the next read (`io.c:1558-1575`), the way
+    /// Carries a discard that is still running to the next read (`io.c:1776-1793`), the way
     /// `key_seq_discard` does, so the rest of an unknown sequence split over reads keeps being
     /// dropped. A finished one is forgotten, and one that began here starts its own deadline.
     fn carry_discard(&mut self) {
@@ -831,7 +846,7 @@ impl Terminal {
 
     /// `igetch_t`: wait up to `seconds`, retrying through timeouts.
     ///
-    /// The polls are `POLL_MS` long like C's (`io.c:1602-1612`), so a resize the transport records
+    /// The polls are `POLL_MS` long like C's (`io.c:1820-1830`), so a resize the transport records
     /// mid-wait is taken by the next poll's timeout instead of waiting for a key that may take
     /// the whole idle limit to arrive.
     pub async fn read_key_wait(&mut self, seconds: u64) -> u32 {
@@ -843,7 +858,7 @@ impl Terminal {
             }
             let ch = self.read_key(remaining.min(POLL_MS)).await;
             if ch != KEY_TIMEOUT || self.exit.is_exiting() {
-                // `io.c:1610`: `press_any_key` answers the moment the flag is up, which is how a
+                // `io.c:1828`: `press_any_key` answers the moment the flag is up, which is how a
                 // session parked here for its full idle limit still ends inside the drain.
                 return ch;
             }
@@ -892,10 +907,10 @@ impl Terminal {
 
     /// `igetch_reset`: drop whatever the client already sent, including a key sequence an
     /// earlier read left half-received and the payload of an unknown one it left mid-discard
-    /// (`io.c:1615-1640` clears both states before and after the drain).
+    /// (`io.c:1833-1858` clears both states before and after the drain).
     ///
     /// A resize consumed by the drain was applied without its reader ever seeing it, so the
-    /// pending flag is raised again, as `io.c:1636-1639` does.
+    /// pending flag is raised again, as `io.c:1854-1857` does.
     pub async fn reset_input(&mut self) {
         self.pending.clear();
         self.clear_discard();
@@ -923,7 +938,7 @@ impl Terminal {
                 tokio::pin!(read);
                 // `biased` so a key that lands together with the shutdown is still a key: C's
                 // `igetch` returned whatever the completed `select()` had read, and only tested
-                // `SYS_server_exit` around a wait that produced nothing (`io.c:835`). Dropping a
+                // `SYS_server_exit` around a wait that produced nothing (`io.c:1053`). Dropping a
                 // completed read here would swallow that byte, and the client would have to type
                 // the same key twice against a server that is going down anyway.
                 tokio::select! {
@@ -947,7 +962,7 @@ impl Terminal {
     }
 
     /// The telnet command filter over freshly read bytes, before any charset conversion —
-    /// the order of `io.c:946-997`. An SSH channel carries no telnet stream, so its pipe
+    /// the order of `io.c:1164-1215`. An SSH channel carries no telnet stream, so its pipe
     /// bytes pass through as they did in C.
     fn filter_telnet(&mut self, buf: &mut [u8], n: usize) -> usize {
         match &mut self.telnet {
@@ -971,7 +986,7 @@ impl Terminal {
                 }
             }
             Charset::Gbk => {
-                // `io_buf_conv` (`io.c:1667-1701`, `KEY_CONTROL = 0xff` at `io.h:29`) keeps a `0xff` and the byte behind it away
+                // `io_buf_conv` (`io.c:1896-1940`, `KEY_CONTROL = 0xff` at `io.h:29`) keeps a `0xff` and the byte behind it away
                 // from iconv, which is how the `IAC` triples with which a telnet client
                 // answers the session's negotiation reach `igetch` whole - as the wide code
                 // [`key::decode`] reads them. Converted as text they would come out as

@@ -3,7 +3,7 @@
 //! The C daemon keeps this in process globals — `BBS_username`, `BBS_nickname`,
 //! `BBS_user_exp`, `BBS_user_tz`, `BBS_priv`, `BBS_current_action`, `BBS_login_tm`,
 //! `BBS_last_access_tm`, `hostaddr_client`, `port_client`, `SSH_v2`, `BBS_update_eula` —
-//! which is safe only because `net_server.c:343` forks a process per connection. Here each
+//! which is safe only because `net_server.c:344` forks a process per connection. Here each
 //! connection task owns one [`Session`], so the same fields are struct members and nothing
 //! has to be reset between clients.
 //!

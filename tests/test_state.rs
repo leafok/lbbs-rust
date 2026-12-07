@@ -107,7 +107,7 @@ async fn the_badwords_are_swapped_as_a_whole() {
 
 #[tokio::test]
 async fn a_run_ends_with_what_the_loops_recorded() {
-    // `net_server.c:596` starts at 0 and `:793`/`:805` record the give-up; `common.c:112` is a
+    // `net_server.c:609` starts at 0 and `806`/`818` record the give-up; `common.c:112` is a
     // second, separate flag — a stop that abandoned a process still leaves happily.
     let state = state();
     assert_eq!(

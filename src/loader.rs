@@ -62,7 +62,7 @@ pub const USER_LIST_INTERVAL: Duration = Duration::from_secs(60);
 /// `BBS_user_online_list_load_interval` (`bbs.c:42`).
 pub const USER_ONLINE_INTERVAL: Duration = Duration::from_secs(5);
 
-/// `LOADER_PROCESS_RESTART_INTERVAL` (`net_server.c:75`): how long a relaunched loader has to
+/// `LOADER_PROCESS_RESTART_INTERVAL` (`net_server.c:76`): how long a relaunched loader has to
 /// stay up before its next death counts as a new fault instead of the same one.
 pub const LOADER_RESTART_INTERVAL: Duration = Duration::from_secs(10);
 /// `WAIT_LOADER_PROCESS_EXIT_TIMEOUT` (`main.c:75`): how long the daemon gives the loader after
@@ -272,7 +272,7 @@ pub fn load_section_config_into(
 /// The `update_gen_ex` half of `load_section_config_from_db` (`:167-184`): the digest menu of
 /// every enabled board whose `section_config.ex_menu_tm` moved past the one the pool holds.
 ///
-/// C runs it only from `main.c:449` and the reload `net_server.c:1008`, never from the article
+/// C runs it only from `main.c:449` and the reload `net_server.c:1021`, never from the article
 /// loop's `section_list_loader.c:851`, which in the port is [`Loader::load_section_config`] — the
 /// only caller, for all three of those passes go through it.
 ///
@@ -908,7 +908,7 @@ impl Loader {
     }
 
     /// `load_section_config_from_db(1)` (`section_list_loader.c:47`): the config rows and the digest menus together, as
-    /// `main.c:449` and `net_server.c:1008` ask for it. The loader child's own refresh (`section_list_loader.c:851`)
+    /// `main.c:449` and `net_server.c:1021` ask for it. The loader child's own refresh (`section_list_loader.c:851`)
     /// passes `0`, and the port has no second process to keep the halves apart, so one pass does
     /// what C's two did. The master names are read before the board lock: they came back once per
     /// board, inside that board's lock, whose `break` did not release the lock until d7f2f5d, and a
@@ -1154,7 +1154,7 @@ impl Loader {
 }
 
 /// What the daemon does with a loader that stopped on its own
-/// (`net_server.c:768-807`, the branch that reaps the loader pid).
+/// (`net_server.c:781-820`, the branch that reaps the loader pid).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoaderStop {
     /// The daemon is exiting, so the loader was asked to stop and nothing is missing.
@@ -1168,7 +1168,7 @@ pub enum LoaderStop {
 
 /// The rule beside C's `section_list_loader process (%d) exited, status=%d` lines. `since_restart`
 /// is how long the loader that just died had been running since it was last relaunched; `None` is
-/// the state `net_server.c:595` seeds `tm_loader_restart` with, which makes every comparison
+/// the state `net_server.c:608` seeds `tm_loader_restart` with, which makes every comparison
 /// against [`LOADER_RESTART_INTERVAL`] pass — the first death of the daemon's life is always old
 /// enough to repair, because the process had its whole uptime to prove itself.
 pub fn loader_stop_action(exiting: bool, since_restart: Option<Duration>) -> LoaderStop {
@@ -1181,7 +1181,7 @@ pub fn loader_stop_action(exiting: bool, since_restart: Option<Duration>) -> Loa
     }
 }
 
-/// [`Loader::run`] under the reap-and-relaunch rule of `net_server.c:768-807` and the exit wait of
+/// [`Loader::run`] under the reap-and-relaunch rule of `net_server.c:781-820` and the exit wait of
 /// `main.c:538-595`, as one supervising task.
 ///
 /// A loader task that ends on its own has seen the daemon's exit flag, which is C's
@@ -1235,9 +1235,9 @@ pub async fn supervise(loader: Loader, root: PathBuf) {
         match loader_stop_action(state.is_exiting(), last_restart.map(|at| at.elapsed())) {
             LoaderStop::Asked => return,
             LoaderStop::Fatal => {
-                // `net_server.c:790-794`: the code is what tells the parent's tail that a server
+                // `net_server.c:803-807`: the code is what tells the parent's tail that a server
                 // which ran gave up, as opposed to one that never started. C's second `-2` site is
-                // a relaunch that cannot be forked (`:805`), which a spawned task has no
+                // a relaunch that cannot be forked (`818`), which a spawned task has no
                 // equivalent of, and the loader's pool-not-attached line at
                 // `section_list_loader.c:463` has none either: this pool is always attached.
                 tracing::error!("section_list_loader task exited too quickly. Exiting...");

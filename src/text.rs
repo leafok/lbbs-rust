@@ -282,6 +282,177 @@ pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
     }
 }
 
+/// `STR_SGR_DEFAULT` (`str_process.h:47`): no opinion, because the writer that ended the run reset
+/// the attribute.
+pub const SGR_DEFAULT: i32 = -1;
+
+/// `STR_SGR_PARAMS_MAX` (`str_process.h:48`).
+const SGR_PARAMS_MAX: usize = 8;
+
+/// `str_sgr_t` (`str_process.h:51-56`): the colour state a partially written row has to restore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sgr {
+    /// 0..7, or [`SGR_DEFAULT`].
+    pub fg: i32,
+    /// 0..7, or [`SGR_DEFAULT`].
+    pub bg: i32,
+    /// 1 for bold, otherwise [`SGR_DEFAULT`].
+    pub bold: i32,
+}
+
+impl Default for Sgr {
+    fn default() -> Self {
+        Self {
+            fg: SGR_DEFAULT,
+            bg: SGR_DEFAULT,
+            bold: SGR_DEFAULT,
+        }
+    }
+}
+
+/// `str_sgr_scan` (`str_process.c:345`): walk `text` in display atoms up to `byte_pos` and fold the
+/// SGR sequences strictly before the atom that holds it. `None` is C's 0 — the text uses something
+/// outside the modelled subset (reset, bold and its off form, the eight foreground and background
+/// colours) or holds a truncated character — and the caller then writes the whole row.
+pub fn sgr_scan(text: &[u8], byte_pos: usize, fixed: bool) -> Option<Sgr> {
+    let mut sgr = Sgr::default();
+    let mut i = 0usize;
+
+    while i < byte_pos && i < text.len() {
+        let mut atom = 1usize;
+
+        if text[i] == 0x1b {
+            let mut params = [0i32; SGR_PARAMS_MAX];
+            let mut count = 0usize;
+            let mut value = 0i32;
+            let mut have = false;
+            let mut j = i + 1;
+
+            if text.get(j) != Some(&b'[') {
+                return None;
+            }
+            j += 1;
+
+            while j < text.len() && text[j] != b'm' && (text[j].is_ascii_digit() || text[j] == b';')
+            {
+                if text[j] == b';' {
+                    if count >= SGR_PARAMS_MAX {
+                        return None;
+                    }
+                    // an empty field between semicolons means 0
+                    params[count] = if have { value } else { 0 };
+                    count += 1;
+                    value = 0;
+                    have = false;
+                    j += 1;
+                    continue;
+                }
+                value = value
+                    .saturating_mul(10)
+                    .saturating_add((text[j] - b'0') as i32);
+                have = true;
+                j += 1;
+            }
+
+            if text.get(j) != Some(&b'm') {
+                return None;
+            }
+            j += 1;
+
+            if have {
+                if count >= SGR_PARAMS_MAX {
+                    return None;
+                }
+                params[count] = value;
+                count += 1;
+            }
+            if count == 0 {
+                params[0] = 0;
+                count = 1;
+            }
+
+            atom = j - i;
+            if i + atom > byte_pos {
+                break;
+            }
+
+            for &v in &params[..count] {
+                if v == 0 {
+                    sgr = Sgr::default();
+                } else if v == 1 {
+                    sgr.bold = 1;
+                } else if v == 22 {
+                    sgr.bold = SGR_DEFAULT;
+                } else if (30..=37).contains(&v) {
+                    sgr.fg = v - 30;
+                } else if v == 39 {
+                    sgr.fg = SGR_DEFAULT;
+                } else if (40..=47).contains(&v) {
+                    sgr.bg = v - 40;
+                } else if v == 49 {
+                    sgr.bg = SGR_DEFAULT;
+                } else {
+                    return None;
+                }
+            }
+
+            i += atom;
+            continue;
+        }
+
+        if text[i] & 0xf8 == 0xf0 {
+            atom = 4;
+        } else if text[i] & 0xf0 == 0xe0 {
+            atom = 3;
+        } else if text[i] & 0xe0 == 0xc0 {
+            atom = 2;
+        }
+
+        if i + atom > byte_pos || i + atom > text.len() {
+            break;
+        }
+
+        if atom > 1 {
+            if text[i + 1..i + atom].iter().any(|&b| b & 0xc0 != 0x80) {
+                return None;
+            }
+            let width = multibyte_width(&text[i..], atom, fixed);
+            if !(1..=2).contains(&width) {
+                return None;
+            }
+        }
+
+        i += atom;
+    }
+
+    Some(sgr)
+}
+
+/// `str_sgr_prefix` (`str_process.c:519`): the one sequence that leaves the terminal in `sgr`, empty
+/// when it asks for nothing the default state already gives. C's `-1` for a buffer too small has no
+/// counterpart here — the returned vector is grown — so the caller's check for it is gone.
+pub fn sgr_prefix(sgr: &Sgr) -> Vec<u8> {
+    if sgr.fg == SGR_DEFAULT && sgr.bg == SGR_DEFAULT && sgr.bold != 1 {
+        return Vec::new();
+    }
+
+    let mut out: Vec<u8> = b"\x1b[".to_vec();
+    if sgr.bold == 1 {
+        out.extend_from_slice(b"1;");
+    }
+    if sgr.bg != SGR_DEFAULT {
+        out.extend_from_slice(format!("4{};", sgr.bg).as_bytes());
+    }
+    if sgr.fg != SGR_DEFAULT {
+        out.extend_from_slice(format!("3{}", sgr.fg).as_bytes());
+    }
+    if out.last() == Some(&b';') {
+        out.pop();
+    }
+    out.push(b'm');
+    out
+}
+
 /// Truncate to at most `max_display_len` cells without splitting a wide character.
 pub fn truncate_display(buf: &[u8], max_display_len: usize, fixed: bool) -> &[u8] {
     let split = split_line(buf, max_display_len, false, fixed);

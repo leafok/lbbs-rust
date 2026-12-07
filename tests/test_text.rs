@@ -409,3 +409,161 @@ fn the_reference_str_filter_table() {
     str_filter(&mut buf, true);
     assert_eq!(buf, once, "str_filter: idempotent");
 }
+/// `str_sgr_scan` (`str_process.c:345`): the attributes a prefix of the row established, folded
+/// into one state. The cases and their expectations are C's #7.
+#[test]
+fn sgr_scan_folds_the_prefix_of_a_coloured_row() {
+    let labelled = "\x1b[1;44;33m[1;2]";
+    let sgr = sgr_scan(labelled.as_bytes(), labelled.find('2').unwrap(), FIX).unwrap();
+    assert_eq!(
+        (sgr.bold, sgr.bg, sgr.fg),
+        (1, 4, 3),
+        "the labelled row is modelled"
+    );
+
+    let sgr = sgr_scan("AB\x1b[32mC".as_bytes(), 7, FIX).unwrap();
+    assert_eq!(
+        (sgr.fg, sgr.bold),
+        (2, SGR_DEFAULT),
+        "text before the sequence is walked over"
+    );
+
+    // A stop inside a colour sequence leaves that sequence to the writer.
+    let sgr = sgr_scan("\x1b[32mX".as_bytes(), 2, FIX).unwrap();
+    assert_eq!(
+        (sgr.fg, sgr.bg, sgr.bold),
+        (SGR_DEFAULT, SGR_DEFAULT, SGR_DEFAULT),
+        "the sequence holding the stop is not folded"
+    );
+
+    let sgr = sgr_scan(labelled.as_bytes(), labelled.len(), FIX).unwrap();
+    assert_eq!(
+        sgr.fg, 3,
+        "reaching the end folds everything it established"
+    );
+
+    let reset = "\x1b[1;44;33mA\x1b[mB";
+    let sgr = sgr_scan(reset.as_bytes(), reset.find('B').unwrap(), FIX).unwrap();
+    assert_eq!(
+        (sgr.fg, sgr.bg, sgr.bold),
+        (SGR_DEFAULT, SGR_DEFAULT, SGR_DEFAULT),
+        "a mid-row reset clears what was folded before it"
+    );
+
+    let empty = "\x1b[1;;32mX";
+    let sgr = sgr_scan(empty.as_bytes(), empty.find('X').unwrap(), FIX).unwrap();
+    assert_eq!(
+        (sgr.fg, sgr.bold),
+        (2, SGR_DEFAULT),
+        "an empty field is parameter zero, so it resets before the colour"
+    );
+
+    let wide = "ab\u{6a21}cd";
+    assert!(
+        sgr_scan(wide.as_bytes(), 5, FIX).is_some(),
+        "a wide glyph is walked over"
+    );
+
+    let wide_then_colour = "a\u{6a21}\x1b[32mb";
+    let sgr = sgr_scan(
+        wide_then_colour.as_bytes(),
+        wide_then_colour.find('b').unwrap(),
+        FIX,
+    )
+    .unwrap();
+    assert_eq!(sgr.fg, 2, "the colour after a wide glyph is folded");
+
+    // The walk measures widths with the same rule the split uses: a combining mark is nothing in
+    // variable mode, which is outside what is modelled, and two columns in fixed mode.
+    let combining = "a\u{301}\x1b[32mb";
+    let stop = combining.find('b').unwrap();
+    let sgr = sgr_scan(combining.as_bytes(), stop, FIX).unwrap();
+    assert_eq!(sgr.fg, 2, "a combining mark is walked in fixed mode");
+    assert!(
+        sgr_scan(combining.as_bytes(), stop, VAR).is_none(),
+        "the same mark is refused in variable mode, so widths are really checked"
+    );
+
+    // A truncated codepoint ends the walk without refusing it.
+    assert!(
+        sgr_scan(b"a\xe6", 3, FIX).is_some(),
+        "stop at the truncated glyph"
+    );
+
+    assert!(
+        sgr_scan("\x1b[4mX".as_bytes(), 4, FIX).is_none(),
+        "an unmodelled parameter is refused"
+    );
+    let too_many = "\x1b[1;2;3;4;5;6;7;8;9mX";
+    assert!(
+        sgr_scan(too_many.as_bytes(), too_many.find('X').unwrap(), FIX).is_none(),
+        "more parameters than fit are refused"
+    );
+    assert!(
+        sgr_scan("\x1b[32X".as_bytes(), 5, FIX).is_none(),
+        "an unterminated sequence is refused"
+    );
+    assert!(
+        sgr_scan("\x1bMX".as_bytes(), 4, FIX).is_none(),
+        "a sequence that is not CSI is refused"
+    );
+
+    let sgr = sgr_scan(labelled.as_bytes(), 0, FIX).unwrap();
+    assert_eq!(
+        (sgr.fg, sgr.bg, sgr.bold),
+        (SGR_DEFAULT, SGR_DEFAULT, SGR_DEFAULT),
+        "stop zero folds nothing"
+    );
+}
+
+/// `str_sgr_prefix` (`str_process.c:519`): one sequence, bold then background then foreground, and
+/// nothing at all when the state is the default. C's #8.
+#[test]
+fn sgr_prefix_writes_one_sequence_for_the_state() {
+    assert_eq!(
+        sgr_prefix(&Sgr {
+            fg: 2,
+            bg: 4,
+            bold: 1
+        }),
+        b"\x1b[1;44;32m".to_vec(),
+        "all three attributes in one sequence"
+    );
+    assert_eq!(
+        sgr_prefix(&Sgr {
+            fg: 3,
+            ..Sgr::default()
+        }),
+        b"\x1b[33m".to_vec(),
+        "a lone foreground needs no semicolon"
+    );
+    assert_eq!(
+        sgr_prefix(&Sgr {
+            bg: 1,
+            ..Sgr::default()
+        }),
+        b"\x1b[41m".to_vec(),
+        "a lone background"
+    );
+    assert_eq!(
+        sgr_prefix(&Sgr {
+            bold: 1,
+            ..Sgr::default()
+        }),
+        b"\x1b[1m".to_vec(),
+        "bold alone"
+    );
+    assert_eq!(
+        sgr_prefix(&Sgr::default()),
+        Vec::new(),
+        "the default state writes nothing"
+    );
+    assert_eq!(
+        sgr_prefix(&Sgr {
+            bold: 0,
+            ..Sgr::default()
+        }),
+        Vec::new(),
+        "turning bold off is the default state"
+    );
+}

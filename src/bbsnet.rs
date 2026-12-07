@@ -4,8 +4,8 @@
 //!
 //! Ported from `src/bbs_net.c` — the constants at `:49-81`, the station table and its reader at
 //! `:93-281`, `progress_bar` at `:301-342`, `connect_timeout` at `:344-377`, `bbsnet_connect` at
-//! `:482-1680`, `bbsnet_refresh` at `:1682-1705`, `bbsnet_selchange` at `:1707-1728`, and the
-//! key loop of `bbs_net` at `:1730-1836` — together with `exec_mbem`, the `@mod:` dispatcher
+//! `482-1706`, `bbsnet_refresh` at `1708-1731`, `bbsnet_selchange` at `1733-1754`, and the
+//! key loop of `bbs_net` at `1756-1862` — together with `exec_mbem`, the `@mod:` dispatcher
 //! `menu.c:1279` reaches with the item's name (`src/menu_proc.c:54-122`, item
 //! `conf/menu.conf:129`).
 //!
@@ -28,8 +28,12 @@
 //!   (`bbs_net.c:673-707`) have no counterpart: output goes through [`Terminal`], which owns the buffer
 //!   and the socket. A `sleep` arm stands in for `epoll_wait`'s 100 ms deadline (`:1210`), so the
 //!   500 ms resize debounce still elapses on a quiet link; a key typed during the connect wait is
-//!   also looked at once per 100 ms round rather than the instant `poll` reports it.
-//! * The resize forward picks its protocol by the station's tunnel flag (`:1174` and `:1193`): a
+//!   also looked at once per 100 ms round rather than the instant `poll` reports it. The rule C added in
+//!   `922c0c5` for the case of a write that takes nothing — `io_write_peer_gone` (`io.h:154-166`),
+//!   which keeps an SSH channel with a full window alive and ends a socket that writes nothing — has no
+//!   counterpart for the same reason: a port write is an await that resumes when the peer drains, so
+//!   the two cases never arrive as the same zero-length return.
+//! * The resize forward picks its protocol by the station's tunnel flag (`bbs_net.c:1174` and `:1193`): a
 //!   Telnet station gets the NAWS subnegotiation, an SSH one the channel's window-change request,
 //!   which C has to guard against a NULL channel because the flag and the transport are decided
 //!   apart. The port asks which transport [`Outbound`] actually holds, so the two cannot disagree.
@@ -55,7 +59,7 @@
 //!   [`Terminal::print_bytes`] takes the station's output back in UTF-8 and lets [`Terminal`]
 //!   transcode it for the client. What C drops (`//IGNORE`), the station's encoder replaces, and
 //!   what C would copy through unchanged (`//TRANSLIT`, and any byte iconv rejects) becomes the
-//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:1667-1701`)
+//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:1896-1940`)
 //!   is not needed: ANSI sequences are ASCII, and both charsets carry those through untouched.
 //! * A station charset other than `UTF-8` or `GBK` takes C's `iconv_open() error` path.
 //! * `load_bbsnet_conf`'s `-1` (two `calloc` failures) and `-3` (an exhausted item pool, which
@@ -658,14 +662,24 @@ impl Outbound {
         }
     }
 
-    /// `write(sock, …)` or `ssh_channel_write(outbound_channel, …)` (`1418-1465`).
+    /// `write(sock, …)` or `ssh_channel_write(outbound_channel, …)` (`1418-1470`): the failure ends
+    /// the relay, and `b72a74d` put the queue length in the line — how much was still waiting is
+    /// what tells a station that hung up from one that merely stopped draining. C's own `0`-length
+    /// write branch (`:1463-1476`) is what `write_all`/`data_bytes` already wait through here, so
+    /// the peer-gone question the shared helper answers has no second place to be asked.
     async fn write(&mut self, data: &[u8]) -> io::Result<()> {
         match self {
-            Outbound::Tcp(stream) => stream.write_all(data).await,
-            Outbound::Ssh { write, .. } => write
-                .data_bytes(data.to_vec())
-                .await
-                .map_err(io::Error::other),
+            Outbound::Tcp(stream) => stream.write_all(data).await.map_err(|err| {
+                tracing::error!("write(socket, pending={}) error ({err})", data.len());
+                err
+            }),
+            Outbound::Ssh { write, .. } => write.data_bytes(data.to_vec()).await.map_err(|err| {
+                tracing::error!(
+                    "ssh_channel_write(remote, pending={}) error: {err}",
+                    data.len()
+                );
+                io::Error::other(err)
+            }),
         }
     }
 
@@ -984,7 +998,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
     remote_pass.clear();
 
     term.print("\x1b[1;31m连接成功！\x1b[m\r\n");
-    // `iflush()` here and everywhere in this file is the *output* flush (`io.c:516-648`): nothing
+    // `iflush()` here and everywhere in this file is the *output* flush (`io.c:623-866`): nothing
     // in C's shuttle ever discards typed input, so whatever was pressed while the bar was
     // running is still waiting to reach the station.
     let _ = term.flush().await;
@@ -1378,8 +1392,14 @@ async fn relay(
                         let kept = filter.filter(&mut text);
                         text.truncate(kept);
                     }
-                    term.print_bytes(&codec.to_local(&text));
-                    if term.flush().await.is_err() {
+                    let wire = codec.to_local(&text);
+                    term.print_bytes(&wire);
+                    if let Err(err) = term.flush().await {
+                        // `:1603-1630`: the client stopped taking the relay. C picks the name of
+                        // the failed call by transport and quotes libssh's reason text; the port's
+                        // client half is one pipe either way, so the pending count is what is left
+                        // to say.
+                        tracing::error!("write(STDOUT, pending={}) error ({err})", wire.len());
                         break;
                     }
                 }
