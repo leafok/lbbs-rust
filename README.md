@@ -173,7 +173,7 @@ differently from C, read the deviations section first — the reason is written 
 | [src/db.rs](src/db.rs) | 1444 | `src/database.c` etc. | MySQL queries through sqlx | done |
 | [src/board.rs](src/board.rs) | 1171 | `src/section_list.c` | in-memory pools of sections, articles, users | done |
 | [src/browse.rs](src/browse.rs) | 2362 | `src/section_list_display.c`, `src/section_list_loader.c`, `src/menu_proc.c` (the two digest items) | the article list, its keys, reading a post, the saved reading position, and a board's digest tree | done |
-| [src/editor.rs](src/editor.rs) | 2009 | `src/editor.c` | the full-screen editor: rows, window, status row, key handling, the ESC colour assistant, the reload after a window change | done |
+| [src/editor.rs](src/editor.rs) | 2015 | `src/editor.c` | the full-screen editor: rows, window, status row, key handling, the ESC colour assistant, the reload after a window change | done |
 | [src/post.rs](src/post.rs) | 1095 | `src/article_post.c`, `src/article_del.c`, `src/article_op.c` | post, reply, modify, delete, the 精华 toggle, the article's web link, and the transaction each write runs in | done |
 | [src/viewlog.rs](src/viewlog.rs) | 210 | `src/article_view_log.c` | which posts this user has read | done |
 | [src/favorlog.rs](src/favorlog.rs) | 271 | `src/article_favor.c` | which posts this user starred | done |
@@ -329,7 +329,10 @@ that does not run is described as if it did.
    keystroke splits a row or a merge joins one also ask whether the row they are looking at ends on a line feed,
    and `Ctrl-K` leaves that line feed where it used to take it. A `Ctrl-Y` that empties a full display row keeps
    that row as an empty one, so the cursor stays below it and the next character lands there instead of back at the
-   head of the first line. The loader makes the same cut itself: a text line that no longer fits its 1,024-byte block
+   head of the first line — but only for a cursor below the head row, since C's re-split starts on the cursor's own
+   row (`editor.c:826-828`) and drops the rows past it (`:844-869`): backspace on the empty row a trailing line feed
+   leaves joins it upward and takes that row with it, so `Ctrl-B`/`↓` cannot reach a line the document no longer
+   has. The loader makes the same cut itself: a text line that no longer fits its 1,024-byte block
    is broken at the boundary and keeps a line feed there. An Enter typed on a row that has filled its last cell
    leaves its own line feed inside that row rather than opening one for it, so the cursor comes to rest at the head
    of the row the break opened. A window change re-splits the text at the new width and puts the cursor back on

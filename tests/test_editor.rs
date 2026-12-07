@@ -1354,6 +1354,39 @@ async fn backspace_at_the_start_of_a_row_joins_it_to_the_one_above() {
     assert_eq!(saved(&data), b"abcd");
 }
 
+/// A document that ends on a line feed has the empty row the cursor stands on after `End`.
+/// Backspace joins it upward, and C's re-split of the merged line starts at the cursor's own row
+/// (`editor.c:826-828`) with the rows past it dropped (`:844-869`) — so no empty row is left to
+/// walk down onto, and the next backspace edits the text instead of joining a second time.
+#[tokio::test]
+async fn backspace_after_a_line_feed_leaves_no_row_below_the_text() {
+    let (mut term, mut session, mut client) = editor_pipe();
+    keys(&client, b"\x1b[F\x08\x1b[B");
+    let mut data = doc("abc\n");
+    edit(&mut term, &mut session, &mut data).await;
+    assert_eq!(data.total(), 1, "the join took the empty row with it");
+    assert_eq!(saved(&data), b"abc");
+
+    let painted = client.take_available();
+    let rows = screen(&painted);
+    let status = rows.last().expect("the status row");
+    assert!(
+        status.contains("第1/1行"),
+        "walking down stayed on the document's last row: {status:?}"
+    );
+
+    let (mut term, mut session, client) = editor_pipe();
+    keys(&client, b"\x1b[F\x08\x1b[B\x08");
+    let mut data = doc("abc\n");
+    edit(&mut term, &mut session, &mut data).await;
+    assert_eq!(
+        data.total(),
+        1,
+        "the second backspace did not open a row again"
+    );
+    assert_eq!(saved(&data), b"ab");
+}
+
 #[tokio::test]
 async fn backspace_at_the_very_top_does_nothing() {
     let (mut term, mut session, client) = editor_pipe();

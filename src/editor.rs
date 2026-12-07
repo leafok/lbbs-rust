@@ -488,6 +488,11 @@ impl EditorData {
         let segment = self.row(*display_line);
         let line = segment.line;
         let old_count = self.row_count(line);
+        // C re-splits the line from the row the cursor sits on (`editor.c:826-828`) and leaves the
+        // rows above it standing; the port re-wraps from the line's head, which loses a row the
+        // cursor's own row still occupies. Only a cursor below the head row can show the
+        // difference — at the head, C's re-split and the port's are the same split.
+        let cursor_below_head = *display_line > self.row_range(line).start as i64;
         let pos = segment.start + (*offset).clamp(0, segment.len as i64) as usize;
         let len_data_line = self.lines[line].len();
         let old_total = self.total() as i64;
@@ -570,7 +575,8 @@ impl EditorData {
         // the deletion leaves nothing after it. Re-wrapping from the head drops that row, the
         // cursor's display line then runs past the end of the document, and the next keystroke is
         // located back onto row 0 — which is what made typing corrupt the first line.
-        if pos == self.lines[line].len()
+        if cursor_below_head
+            && pos == self.lines[line].len()
             && pos > 0
             && !self.lines[line].ends_with(b"\n")
             && self.rows[self.row_range(line)]
