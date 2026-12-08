@@ -487,12 +487,13 @@ impl EditorData {
     ) -> i64 {
         let segment = self.row(*display_line);
         let line = segment.line;
-        let old_count = self.row_count(line);
-        // C re-splits the line from the row the cursor sits on (`editor.c:826-828`) and leaves the
-        // rows above it standing; the port re-wraps from the line's head, which loses a row the
-        // cursor's own row still occupies. Only a cursor below the head row can show the
-        // difference — at the head, C's re-split and the port's are the same split.
-        let cursor_below_head = *display_line > self.row_range(line).start as i64;
+        // C's `display_line` and `last_display_line` (`editor.c:826-828`): the row the cursor sits
+        // on, and the last row the re-split may reach — the line's own last row, or the next
+        // data line's when this deletion pulls that line up. Everything between them is rewritten
+        // by one row of slack's worth of wrapping, which is what both keeps a row the cursor still
+        // stands on and drops the ones the shortened text no longer fills.
+        let from = (*display_line).clamp(0, self.total() as i64 - 1) as usize;
+        let byte_at = segment.start;
         let pos = segment.start + (*offset).clamp(0, segment.len as i64) as usize;
         let len_data_line = self.lines[line].len();
         let old_total = self.total() as i64;
@@ -539,7 +540,7 @@ impl EditorData {
             || (pos + str_len as usize == len_data_line
                 && self.lines[line][if del_line { len_data_line - 1 } else { pos }] == b'\n');
 
-        let mut allowed = old_count;
+        let mut last = self.row_range(line).end.saturating_sub(1);
         if reaches_end {
             if line + 1 >= self.lines.len() {
                 // `:778-781`: nothing to merge into the last data line, so the delete is refused
@@ -557,10 +558,10 @@ impl EditorData {
             if pos + next_len + if next_lf_ending { 1 } else { 2 } > MAX_EDITOR_DATA_LINE_LENGTH {
                 return 0;
             }
+            // `830-833`: the merged line reaches as far as the line behind it did, so its rows are
+            // inside the window the re-split writes back over.
+            last = self.row_range(line + 1).end.saturating_sub(1).max(last);
             let next = self.lines.remove(line + 1);
-            let gone = self.row_range(line + 1);
-            // `830-833`: the merged line keeps the rows both lines used to take.
-            allowed += self.rows.drain(gone).count();
             self.shift_rows(line + 2, -1);
             let mut head = self.lines[line][..pos].to_vec();
             head.extend_from_slice(&next);
@@ -569,39 +570,20 @@ impl EditorData {
             self.lines[line].splice(pos..pos + str_len as usize, []);
         }
 
-        self.recount_line(line);
-        // `editor.c:827-840`: C re-splits the changed data line from the edited display row, not
-        // from its head, so a row the cursor was sitting on survives as a real zero-width row when
-        // the deletion leaves nothing after it. Re-wrapping from the head drops that row, the
-        // cursor's display line then runs past the end of the document, and the next keystroke is
-        // located back onto row 0 — which is what made typing corrupt the first line.
-        if cursor_below_head
-            && pos == self.lines[line].len()
-            && pos > 0
-            && !self.lines[line].ends_with(b"\n")
-            && self.rows[self.row_range(line)]
-                .last()
-                .is_some_and(|r| r.len != 0)
-        {
-            let end = self.row_range(line).end;
-            self.rows.insert(
-                end,
-                Row {
-                    line,
-                    start: pos,
-                    len: 0,
-                    width: 0,
-                },
-            );
-        }
-        self.cut_rows(line, allowed);
-        // `832-858`: the redraw reaches the last display line of the line that changed, or
-        // the end of what used to be there when the document got shorter.
-        let last = self.last_display(line);
-        *last_updated_line = if (self.total() as i64) < old_total {
-            (old_total - 1).max(last)
+        let mut rows = Vec::new();
+        // C's `split_line_total = last_display_line - display_line + 2` (`:828`).
+        let budget = (last as i64 - from as i64 + 2).max(1) as usize;
+        self.wrap_span(line, byte_at.min(self.lines[line].len()), budget, &mut rows);
+        let written = rows.len() as i64;
+        self.rows.splice(from..=last, rows);
+
+        // `832-869`: the redraw reaches the last row the re-split wrote, or the end of what used to
+        // be there when the document got shorter.
+        let updated = from as i64 + written - 1;
+        *last_updated_line = if updated < last as i64 {
+            (old_total - 1).max(updated)
         } else {
-            last
+            updated
         };
 
         str_len
@@ -692,12 +674,19 @@ impl EditorData {
 
     /// The wrap of data line `line`, at most `budget` display rows, appended to `out`.
     fn wrap_line(&self, line: usize, budget: usize, out: &mut Vec<Row>) {
-        let bytes = &self.lines[line];
+        self.wrap_span(line, 0, budget, out);
+    }
+
+    /// The wrap of the part of data line `line` from `from_byte` on, at most `budget` rows,
+    /// appended to `out`. C starts a re-split at the row the cursor sits on (`editor.c:826-830`),
+    /// which is the same bytes measured from a non-zero offset.
+    fn wrap_span(&self, line: usize, from_byte: usize, budget: usize, out: &mut Vec<Row>) {
+        let bytes = &self.lines[line][from_byte..];
         let wrapped = text::split_data_lines(bytes, self.cols, false, self.fixed, budget);
         let before = out.len();
         out.extend((0..wrapped.count()).map(|index| Row {
             line,
-            start: wrapped.offsets[index] as usize,
+            start: from_byte + wrapped.offsets[index] as usize,
             len: (wrapped.offsets[index + 1] - wrapped.offsets[index]) as usize,
             width: wrapped.widths[index] as usize,
         }));
@@ -765,21 +754,6 @@ impl EditorData {
             *offset = length - 1;
         }
         true
-    }
-
-    /// `:820`: a deletion re-splits from the edited row with a budget of the rows the line
-    /// already had, so a shorter line never pushes the display array past
-    /// [`MAX_EDITOR_DATA_LINES`]: what does not fit is dropped from the document, without the
-    /// `'\n'` glue [`EditorData::cut_overflow`] adds.
-    fn cut_rows(&mut self, line: usize, allowed: usize) {
-        let range = self.row_range(line);
-        if allowed == 0 || range.end - range.start <= allowed {
-            return;
-        }
-
-        let last = self.rows[range.start + allowed - 1];
-        self.lines[line].truncate(last.start + last.len);
-        self.recount_line(line);
     }
 
     /// `:658-669`: whatever the last row of a full display array cannot show in a full row's
@@ -1089,17 +1063,21 @@ fn esc_key_handler(
     EscAction::Continue
 }
 
-/// The part of `editor_display` that is not the key loop: which display line is on which
-/// screen row, and where the cursor is.
+/// `EDITOR_VIEW` (`editor.c:1279-1296`, and the renaming `d51aa54` gave it): where the text is being
+/// painted, and where the caret sits on the screen. `paint_line` and `paint_row` are one pair rather
+/// than two states — display line `paint_line` goes on screen row `paint_row`, and painting advances
+/// them together — so once a page is full `paint_line` is the first line that did not fit and
+/// `paint_row` is one past the last text row. The window's first visible line is not stored: it
+/// follows from the pair ([`View::top_line`]), and so does the line under the caret
+/// ([`View::cursor_line`]).
 #[derive(Debug, Clone)]
 struct View {
-    /// The display line painted on the first painted row — `EDITOR_VIEW::paint_line`, named
-    /// `line_current` before `d51aa54`.
-    line_current: i64,
-    /// The screen row that top line goes on — `EDITOR_VIEW::paint_row`.
-    output_current_row: i64,
-    /// The last screen row worth painting.
-    output_end_row: i64,
+    /// `paint_line`: display line to paint at `paint_row`.
+    paint_line: i64,
+    /// `paint_row`: screen row to paint `paint_line` on.
+    paint_row: i64,
+    /// `paint_end_row`: last screen row available to text.
+    paint_end_row: i64,
     /// The cursor's screen row and column.
     row_pos: i64,
     col_pos: i64,
@@ -1114,9 +1092,9 @@ struct View {
 impl View {
     fn new(rows: i64) -> View {
         View {
-            line_current: 0,
-            output_current_row: SCREEN_BEGIN_ROW,
-            output_end_row: rows - 1,
+            paint_line: 0,
+            paint_row: SCREEN_BEGIN_ROW,
+            paint_end_row: rows - 1,
             row_pos: 1,
             col_pos: 1,
             last_updated_line: 0,
@@ -1133,24 +1111,31 @@ impl View {
         if self.stale_through < self.stale_from {
             return;
         }
-        let raise = self.output_current_row - self.stale_from;
-        if raise > 0 && self.line_current >= raise {
-            self.line_current -= raise;
-            self.output_current_row = self.stale_from;
+        let raise = self.paint_row - self.stale_from;
+        if raise > 0 && self.paint_line >= raise {
+            self.paint_line -= raise;
+            self.paint_row = self.stale_from;
         }
-        self.output_end_row = self.output_end_row.max(self.stale_through);
+        self.paint_end_row = self.paint_end_row.max(self.stale_through);
     }
 
     /// The band this keystroke changed now waits for the paint pass.
     fn note_stale(&mut self) {
-        self.stale_from = self.output_current_row;
-        self.stale_through = self.output_end_row;
+        self.stale_from = self.paint_row;
+        self.stale_through = self.paint_end_row;
     }
 
-    /// `editor_cursor_line` (`editor.c:1304-1307`): the top line plus the cursor's row, the display
+    /// `editor_top_line` (`:1298-1301`): the first document line of the window. Negative
+    /// once the cursor has been scrolled above the start of the document, which is how the
+    /// navigation cases recognise the beginning.
+    fn top_line(&self) -> i64 {
+        self.paint_line - self.paint_row
+    }
+
+    /// `editor_cursor_line` (`:1304-1307`): the top line plus the cursor's row, the display
     /// line under the cursor.
     fn cursor_line(&self) -> i64 {
-        self.line_current - self.output_current_row + self.row_pos
+        self.top_line() + self.row_pos
     }
 
     /// `MIN(col_pos, MAX(1, display_line_widths[cursor_line]))`, the clamp every vertical
@@ -1199,14 +1184,16 @@ impl View {
             self.clamp_col(data);
             return;
         }
-        if self.line_current - self.output_current_row < 0 {
+        if self.top_line() < 0 {
             self.col_pos = 1;
             return;
         }
-        self.line_current -= self.output_current_row;
-        self.output_current_row = SCREEN_BEGIN_ROW;
+        // `editor_anchor_top` (`:1313-1318`): the paint position points back at the top text row
+        // after `paint_line` moved elsewhere.
+        self.paint_line -= self.paint_row;
+        self.paint_row = SCREEN_BEGIN_ROW;
         // The commented-out `\033[T` of C's: the whole window is repainted instead.
-        self.output_end_row = rows - 1;
+        self.paint_end_row = rows - 1;
         self.clamp_col(data);
     }
 
@@ -1253,9 +1240,9 @@ impl View {
             self.col_pos = data.display_line_width(self.cursor_line()) as i64 + 1;
             return;
         }
-        self.line_current += row_total - (self.output_current_row - SCREEN_BEGIN_ROW);
-        self.output_current_row = row_total;
-        self.output_end_row = term.rows() as i64 - 1;
+        self.paint_line += row_total - (self.paint_row - SCREEN_BEGIN_ROW);
+        self.paint_row = row_total;
+        self.paint_end_row = term.rows() as i64 - 1;
         self.clamp_col(data);
         // C scrolls with a bare `"\n"` because the legacy terminals it was written for only
         // scrolled on that; `\033[S` is commented out beside it.
@@ -1280,24 +1267,21 @@ impl View {
     ) {
         let rows = term.rows() as i64;
         *row_total = rows - SCREEN_BEGIN_ROW;
-        self.line_current -= self.output_current_row - SCREEN_BEGIN_ROW;
+        self.paint_line -= self.paint_row - SCREEN_BEGIN_ROW;
         // The same placement the resize branch uses, `editor_view_place_line` (`1450-1462`):
         // the window top is clamped at both ends, so a cursor above the first text row moves the
         // top to 0 rather than to a line the document does not have. The cursor keeps the display
         // line it was on, so only the window moves.
-        let offset_in = self.line_current + (self.row_pos - SCREEN_BEGIN_ROW);
-        self.line_current = self
-            .line_current
-            .max(0)
-            .min((line_total - *row_total).max(0));
-        self.row_pos = offset_in - self.line_current + SCREEN_BEGIN_ROW;
-        self.output_current_row = SCREEN_BEGIN_ROW;
-        self.output_end_row = rows - 1;
+        let offset_in = self.paint_line + (self.row_pos - SCREEN_BEGIN_ROW);
+        self.paint_line = self.paint_line.max(0).min((line_total - *row_total).max(0));
+        self.row_pos = offset_in - self.paint_line + SCREEN_BEGIN_ROW;
+        self.paint_row = SCREEN_BEGIN_ROW;
+        self.paint_end_row = rows - 1;
         if self.row_pos > *row_total {
-            self.line_current += self.row_pos - *row_total;
+            self.paint_line += self.row_pos - *row_total;
             self.row_pos = *row_total;
         }
-        clr_rows(term, self.output_current_row, rows);
+        clr_rows(term, self.paint_row, rows);
         status_row_dirty(ctx);
     }
 }
@@ -1508,13 +1492,12 @@ pub async fn editor_display(
         let cols = term.cols() as i64;
 
         // The text area is behind when the window has run out of rows to paint.
-        if view.line_current >= data.total() as i64 || view.output_current_row > view.output_end_row
-        {
-            if view.output_current_row > view.output_end_row {
+        if view.paint_line >= data.total() as i64 || view.paint_row > view.paint_end_row {
+            if view.paint_row > view.paint_end_row {
                 view.stale_from = SCREEN_BEGIN_ROW;
                 view.stale_through = SCREEN_BEGIN_ROW - 1;
             }
-            ctx.line_cursor = view.line_current - view.output_current_row + view.row_pos + 1;
+            ctx.line_cursor = view.paint_line - view.paint_row + view.row_pos + 1;
             draw_status(term, data, &view, &mut ctx, key_insert, rows, cols as usize).await;
 
             // An exit key ends the edit only after the rows it left unpainted are drawn, so the
@@ -1635,15 +1618,14 @@ pub async fn editor_display(
                             );
                         }
                     } else {
-                        view.output_end_row = (rows - 1).min(
-                            view.output_current_row + view.last_updated_line - view.line_current,
-                        );
-                        view.line_current -= view.output_current_row - view.row_pos;
-                        view.output_current_row = view.row_pos;
+                        view.paint_end_row = (rows - 1)
+                            .min(view.paint_row + view.last_updated_line - view.paint_line);
+                        view.paint_line -= view.paint_row - view.row_pos;
+                        view.paint_row = view.row_pos;
 
                         let scroll_rows = (display_line_out
                             - display_line_in
-                            - (view.output_end_row - view.output_current_row))
+                            - (view.paint_end_row - view.paint_row))
                             .max(0);
                         if scroll_rows > 0 {
                             term.moveto(rows as usize, 0);
@@ -1652,12 +1634,12 @@ pub async fn editor_display(
                                 term.print("\n");
                             }
                             status_row_dirty(&mut ctx);
-                            view.output_current_row -= scroll_rows;
-                            if view.output_current_row < SCREEN_BEGIN_ROW {
-                                view.line_current += SCREEN_BEGIN_ROW - view.output_current_row;
-                                view.output_current_row = SCREEN_BEGIN_ROW;
+                            view.paint_row -= scroll_rows;
+                            if view.paint_row < SCREEN_BEGIN_ROW {
+                                view.paint_line += SCREEN_BEGIN_ROW - view.paint_row;
+                                view.paint_row = SCREEN_BEGIN_ROW;
                             }
-                            view.row_pos = view.output_end_row;
+                            view.row_pos = view.paint_end_row;
                         } else {
                             view.row_pos += display_line_out - display_line_in;
                         }
@@ -1750,35 +1732,33 @@ pub async fn editor_display(
                     } else {
                         view.col_pos = display_len as i64 + 1;
 
-                        view.output_end_row = (rows - 1).min(
-                            view.output_current_row + view.last_updated_line - view.line_current,
-                        );
-                        view.line_current -= view.output_current_row - view.row_pos;
-                        view.output_current_row = view.row_pos;
+                        view.paint_end_row = (rows - 1)
+                            .min(view.paint_row + view.last_updated_line - view.paint_line);
+                        view.paint_line -= view.paint_row - view.row_pos;
+                        view.paint_row = view.row_pos;
 
-                        if view.output_current_row < SCREEN_BEGIN_ROW {
-                            view.output_current_row = SCREEN_BEGIN_ROW;
+                        if view.paint_row < SCREEN_BEGIN_ROW {
+                            view.paint_row = SCREEN_BEGIN_ROW;
                             view.row_pos = SCREEN_BEGIN_ROW;
-                            view.output_end_row = rows - 1;
+                            view.paint_end_row = rows - 1;
                         }
 
                         // The cursor ran past the end of the document: pull the window back
                         // to it (`1468-1478`).
-                        if view.line_current + (row_total - view.output_current_row)
-                            >= data.total() as i64
+                        if view.paint_line + (row_total - view.paint_row) >= data.total() as i64
                             && data.total() > row_total as usize
                         {
-                            let scroll_rows = (view.line_current
-                                - (view.output_current_row - SCREEN_BEGIN_ROW))
+                            let scroll_rows = (view.paint_line
+                                - (view.paint_row - SCREEN_BEGIN_ROW))
                                 - (data.total() as i64 - row_total);
-                            view.line_current = data.total() as i64 - row_total;
+                            view.paint_line = data.total() as i64 - row_total;
                             view.row_pos += scroll_rows;
-                            view.output_current_row = SCREEN_BEGIN_ROW;
-                            view.output_end_row = rows - 1;
+                            view.paint_row = SCREEN_BEGIN_ROW;
+                            view.paint_end_row = rows - 1;
                         }
 
                         view.cover_stale();
-                        clr_rows(term, view.output_current_row, view.output_end_row);
+                        clr_rows(term, view.paint_row, view.paint_end_row);
                         view.note_stale();
                     }
 
@@ -1833,8 +1813,7 @@ pub async fn editor_display(
                             view.row_pos = rows - 1;
                         }
                         let width = data.display_line_width(view.cursor_line()) as i64;
-                        if view.line_current
-                            + (row_total - (view.output_current_row - SCREEN_BEGIN_ROW))
+                        if view.paint_line + (row_total - (view.paint_row - SCREEN_BEGIN_ROW))
                             >= data.total() as i64
                         {
                             view.col_pos = view.col_pos.min(width + 1);
@@ -1846,11 +1825,11 @@ pub async fn editor_display(
                     KEY_HOME => {
                         view.row_pos = 1;
                         view.col_pos = 1;
-                        if view.line_current - view.output_current_row >= 0 {
-                            view.line_current = 0;
-                            view.output_current_row = SCREEN_BEGIN_ROW;
-                            view.output_end_row = rows - 1;
-                            clr_rows(term, view.output_current_row, rows);
+                        if view.paint_line - view.paint_row >= 0 {
+                            view.paint_line = 0;
+                            view.paint_row = SCREEN_BEGIN_ROW;
+                            view.paint_end_row = rows - 1;
+                            clr_rows(term, view.paint_row, rows);
                             status_row_dirty(&mut ctx);
                         }
                     }
@@ -1859,12 +1838,12 @@ pub async fn editor_display(
                             view.row_pos = data.total() as i64;
                             view.col_pos = data.display_line_width(view.cursor_line()) as i64 + 1;
                         } else {
-                            view.line_current = data.total() as i64 - row_total;
-                            view.output_current_row = SCREEN_BEGIN_ROW;
-                            view.output_end_row = rows - 1;
+                            view.paint_line = data.total() as i64 - row_total;
+                            view.paint_row = SCREEN_BEGIN_ROW;
+                            view.paint_end_row = rows - 1;
                             view.row_pos = rows - 1;
                             view.col_pos = data.display_line_width(view.cursor_line()) as i64 + 1;
-                            clr_rows(term, view.output_current_row, rows);
+                            clr_rows(term, view.paint_row, rows);
                             status_row_dirty(&mut ctx);
                         }
                     }
@@ -1881,31 +1860,30 @@ pub async fn editor_display(
                     }
                     KEY_DOWN => view.down(data, term, row_total, &mut ctx),
                     KEY_PGUP => {
-                        if view.line_current - view.output_current_row >= 0 {
-                            view.line_current -=
-                                (row_total - 1) + (view.output_current_row - SCREEN_BEGIN_ROW);
-                            view.line_current = view.line_current.max(0);
-                            view.output_current_row = SCREEN_BEGIN_ROW;
-                            view.output_end_row = rows - 1;
+                        if view.paint_line - view.paint_row >= 0 {
+                            view.paint_line -=
+                                (row_total - 1) + (view.paint_row - SCREEN_BEGIN_ROW);
+                            view.paint_line = view.paint_line.max(0);
+                            view.paint_row = SCREEN_BEGIN_ROW;
+                            view.paint_end_row = rows - 1;
                             view.clamp_col(data);
-                            clr_rows(term, view.output_current_row, rows);
+                            clr_rows(term, view.paint_row, rows);
                             status_row_dirty(&mut ctx);
                         }
                     }
                     KEY_PGDN => {
-                        if view.line_current + row_total
-                            - (view.output_current_row - SCREEN_BEGIN_ROW)
+                        if view.paint_line + row_total - (view.paint_row - SCREEN_BEGIN_ROW)
                             < data.total() as i64
                         {
-                            view.line_current +=
-                                (row_total - 1) - (view.output_current_row - SCREEN_BEGIN_ROW);
-                            if view.line_current + row_total > data.total() as i64 {
-                                view.line_current = data.total() as i64 - row_total;
+                            view.paint_line +=
+                                (row_total - 1) - (view.paint_row - SCREEN_BEGIN_ROW);
+                            if view.paint_line + row_total > data.total() as i64 {
+                                view.paint_line = data.total() as i64 - row_total;
                             }
-                            view.output_current_row = SCREEN_BEGIN_ROW;
-                            view.output_end_row = rows - 1;
+                            view.paint_row = SCREEN_BEGIN_ROW;
+                            view.paint_end_row = rows - 1;
                             view.clamp_col(data);
-                            clr_rows(term, view.output_current_row, rows);
+                            clr_rows(term, view.paint_row, rows);
                             status_row_dirty(&mut ctx);
                         }
                     }
@@ -1949,19 +1927,19 @@ pub async fn editor_display(
                             data.fixed,
                         );
 
-                        view.line_current = (i - (view.row_pos - SCREEN_BEGIN_ROW)).max(0);
+                        view.paint_line = (i - (view.row_pos - SCREEN_BEGIN_ROW)).max(0);
                         // Keep no blank rows under the text (`1785-1788`): scroll up as far as
                         // the end of the text allows, so a text shorter than the new grid is
                         // anchored at the top and `down` is never handed a line past the text.
-                        view.line_current = view
-                            .line_current
+                        view.paint_line = view
+                            .paint_line
                             .min((data.total() as i64 - row_total).max(0));
-                        view.output_current_row = SCREEN_BEGIN_ROW;
-                        view.output_end_row = new_rows - 1;
-                        view.row_pos = i - view.line_current + SCREEN_BEGIN_ROW;
+                        view.paint_row = SCREEN_BEGIN_ROW;
+                        view.paint_end_row = new_rows - 1;
+                        view.row_pos = i - view.paint_line + SCREEN_BEGIN_ROW;
                         if view.row_pos > row_total {
                             // The row the cursor had is below the new grid (`1792-1796`).
-                            view.line_current += view.row_pos - row_total;
+                            view.paint_line += view.row_pos - row_total;
                             view.row_pos = row_total;
                         }
                         screen::clearscr(term);
@@ -1994,17 +1972,17 @@ pub async fn editor_display(
         // One display line per row, escapes shown as stars (`1853-1900`). C's `len < 0`
         // guard for corrupt line offsets is unrepresentable here: the length and the slice
         // both come out of the same segment table.
-        let len = data.display_line_length(view.line_current);
+        let len = data.display_line_length(view.paint_line);
 
-        term.moveto_signed(view.output_current_row as i32, 0);
+        term.moveto_signed(view.paint_row as i32, 0);
         term.clrtoeol();
         // Each ESC grows to eleven bytes, which is why C flushes its fixed buffer part-way
         // through a wide line. A heap vector needs no flush yet still reaches the terminal as
         // one string per line, the property the C loop keeps.
-        let painted = escape_display(&data.display_line(view.line_current)[..len]);
+        let painted = escape_display(&data.display_line(view.paint_line)[..len]);
         term.print_bytes(&painted);
-        view.line_current += 1;
-        view.output_current_row += 1;
+        view.paint_line += 1;
+        view.paint_row += 1;
     }
 
     ch

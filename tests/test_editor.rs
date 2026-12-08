@@ -1387,6 +1387,27 @@ async fn backspace_after_a_line_feed_leaves_no_row_below_the_text() {
     assert_eq!(saved(&data), b"ab");
 }
 
+/// A wrapped line keeps one display row per screen line, and a deletion that reaches the end of
+/// the line pulls the line below up into that same window. C re-splits from the cursor's row across
+/// `[from, last]` with one row of slack (`editor.c:826-828`) and lets the surplus rows go
+/// (`:844-869`), so a wrapped line shrinks its own rows instead of keeping a row the text no longer
+/// fills — which is what left a row `↓` could walk onto.
+#[tokio::test]
+async fn backspace_in_a_wrapped_line_moves_its_rows_as_c_does() {
+    let long = "y".repeat(100);
+    for (suffix, total) in [("\n", 2usize), ("", 2usize)] {
+        let (mut term, mut session, client) = editor_pipe();
+        keys(&client, b"\x1b[F\x08\x1b[B");
+        let mut data = doc(&format!("{long}{suffix}"));
+        edit(&mut term, &mut session, &mut data).await;
+        assert_eq!(
+            data.total(),
+            total,
+            "a wrapped line ending in {suffix:?} keeps C's row count"
+        );
+    }
+}
+
 #[tokio::test]
 async fn backspace_at_the_very_top_does_nothing() {
     let (mut term, mut session, client) = editor_pipe();
@@ -2733,8 +2754,8 @@ fn a_refresh_never_places_the_window_above_the_first_line() {
     let mut view = View::new(SCREEN_ROWS as i64);
     // The state the help screen leaves: the window was painted from a row well below the top, while
     // the cursor's line is the second one of the document.
-    view.line_current = 3;
-    view.output_current_row = SCREEN_BEGIN_ROW + 6;
+    view.paint_line = 3;
+    view.paint_row = SCREEN_BEGIN_ROW + 6;
     view.row_pos = SCREEN_BEGIN_ROW + 4;
     let mut row_total = 0;
     let (_client, server) = Pipe::new();
@@ -2744,7 +2765,7 @@ fn a_refresh_never_places_the_window_above_the_first_line() {
     view.refresh(&mut term, &mut row_total, 3, &mut EditorCtx::default());
 
     assert_eq!(
-        view.line_current, 0,
+        view.paint_line, 0,
         "the window starts on the first line, not three above it"
     );
     assert_eq!(
