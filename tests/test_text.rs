@@ -80,13 +80,14 @@ fn wrapped_respects_line_cap() {
 
 #[test]
 fn wrapped_terminates_when_no_character_fits_the_width() {
-    // A width narrower than the first character makes `split_line` consume nothing. The wrap
-    // must stop rather than append the same offset forever.
+    // A width narrower than the first character makes `split_line` consume nothing. C's do/while
+    // records that empty line and then stops on `len > 0`, so the wrap neither loops forever nor
+    // loses the line it just wrote down.
     let s = "中".as_bytes();
     let w = split_data_lines(s, 1, false, FIX, usize::MAX);
-    assert_eq!(w.count(), 0);
-    assert_eq!(w.offsets, vec![0]);
-    assert!(w.widths.is_empty());
+    assert_eq!(w.count(), 1);
+    assert_eq!(w.offsets, vec![0, 0]);
+    assert_eq!(w.widths, vec![0]);
 }
 
 #[test]
@@ -193,8 +194,11 @@ fn the_reference_split_line_table() {
         ("abc\u{1b}[2Jdef", 80, 1, 10, 0, 6),
         ("abc\u{1b}[10Hdef", 80, 1, 11, 0, 6),
         ("a\u{1b}[?25lb", 80, 1, 8, 0, 2),
-        ("abc\u{1b}[", 80, 1, 5, 0, 3),
-        ("abc\u{1b}[12;3", 80, 1, 9, 0, 3),
+        // An unterminated sequence at the end belongs to no line: its bytes are not counted.
+        ("abc\u{1b}[", 80, 1, 3, 0, 3),
+        ("abc\u{1b}[12;3", 80, 1, 3, 0, 3),
+        ("\u{1b}[32mab\u{1b}[", 80, 1, 7, 0, 2),
+        ("abc\u{1b}[12Jdef", 80, 1, 11, 0, 6),
     ] {
         let split = split_line(text.as_bytes(), cells, skip == 1, FIX);
         assert_eq!(
@@ -208,7 +212,7 @@ fn the_reference_split_line_table() {
 #[test]
 fn the_reference_split_capacity_table() {
     // (tag, text, cells, C's count, skip, widths, lines, offsets, widths)
-    let cases: [(&str, &str, usize, usize, bool, bool, usize, &[u64], &[u32]); 13] = [
+    let cases: [(&str, &str, usize, usize, bool, bool, usize, &[u64], &[u32]); 18] = [
         (
             "one short line",
             "hello",
@@ -266,6 +270,63 @@ fn the_reference_split_capacity_table() {
             2,
             &[0, 4, 8],
             &[4, 4],
+        ),
+        // An unterminated sequence renders as nothing and belongs to no line: it leaves one
+        // blank (zero-length) line behind, like the line a trailing line feed leaves.
+        (
+            "unterminated tail",
+            "ab\ncd\u{1b}[12;3",
+            80,
+            4,
+            true,
+            true,
+            3,
+            &[0, 3, 5, 5],
+            &[3, 2, 0],
+        ),
+        (
+            "only unterminated",
+            "\u{1b}[12;3",
+            80,
+            4,
+            true,
+            true,
+            1,
+            &[0, 0],
+            &[0],
+        ),
+        (
+            "unterminated after a line feed",
+            "ab\n\u{1b}[12;3",
+            80,
+            4,
+            true,
+            true,
+            2,
+            &[0, 3, 3],
+            &[3, 0],
+        ),
+        (
+            "unterminated appended",
+            "abc\u{1b}[12;3",
+            80,
+            4,
+            true,
+            true,
+            2,
+            &[0, 3, 3],
+            &[3, 0],
+        ),
+        (
+            "blank line then unterminated",
+            "ab\n\n\u{1b}[12;3",
+            80,
+            4,
+            true,
+            true,
+            3,
+            &[0, 3, 4, 4],
+            &[3, 1, 0],
         ),
         (
             "without widths",
@@ -345,10 +406,22 @@ fn the_reference_split_capacity_table() {
             "{tag}: never more than count-1"
         );
         if wrapped.count() < count - 1 {
-            assert_eq!(
-                wrapped.offsets[wrapped.count()] as usize,
-                buf.len(),
-                "{tag}: covers the whole text"
+            // Unless the caller ran out of room, the text is accounted for: every byte is
+            // covered, or what is left is one unterminated control sequence, which renders as
+            // nothing and belongs to no line (`1aed96c`).
+            let end = wrapped.offsets[wrapped.count()] as usize;
+            let mut tail_ok = end == buf.len();
+            if !tail_ok && buf.get(end) == Some(&0x1b) && buf.get(end + 1) == Some(&b'[') {
+                let mut k = end + 2;
+                while k < buf.len() && (buf[k].is_ascii_digit() || buf[k] == b';' || buf[k] == b'?')
+                {
+                    k += 1;
+                }
+                tail_ok = k == buf.len();
+            }
+            assert!(
+                tail_ok,
+                "{tag}: covers the whole text or leaves one unterminated sequence"
             );
         }
         for i in 1..=wrapped.count() {
@@ -409,7 +482,7 @@ fn the_reference_str_filter_table() {
     str_filter(&mut buf, true);
     assert_eq!(buf, once, "str_filter: idempotent");
 }
-/// `str_sgr_scan` (`str_process.c:345`): the attributes a prefix of the row established, folded
+/// `str_sgr_scan` (`str_process.c:352`): the attributes a prefix of the row established, folded
 /// into one state. The cases and their expectations are C's #7.
 #[test]
 fn sgr_scan_folds_the_prefix_of_a_coloured_row() {
@@ -516,7 +589,7 @@ fn sgr_scan_folds_the_prefix_of_a_coloured_row() {
     );
 }
 
-/// `str_sgr_prefix` (`str_process.c:519`): one sequence, bold then background then foreground, and
+/// `str_sgr_prefix` (`str_process.c:526`): one sequence, bold then background then foreground, and
 /// nothing at all when the state is the default. C's #8.
 #[test]
 fn sgr_prefix_writes_one_sequence_for_the_state() {

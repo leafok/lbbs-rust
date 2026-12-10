@@ -58,7 +58,7 @@ pub fn multibyte_width(buf: &[u8], n: usize, fixed: bool) -> usize {
 }
 
 /// `str_length_mode` (`str_process.c:37`), the body behind the `str_length` wrapper the rest of
-/// C calls (`:316`).
+/// C calls (`:323`).
 pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     let mut total = 0usize;
     let mut i = 0usize;
@@ -98,7 +98,7 @@ pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     total
 }
 
-/// `split_line_mode` (`str_process.c:117`), behind the `split_line` wrapper (`:321`). Returns the
+/// `split_line_mode` (`str_process.c:117`), behind the `split_line` wrapper (`:328`). Returns the
 /// largest prefix whose display
 /// width fits `max_display_len`, plus one extra byte when the prefix ends in `\n`.
 pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed: bool) -> Split {
@@ -119,9 +119,12 @@ pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed
         }
 
         if skip_ctrl_seq && c == 0x1b && buf.get(i + 1) == Some(&b'[') {
-            // `:136-161`: parameters are digits, `;` and `?`, and only a run closed by `m`
-            // or another letter counts as a sequence. An unterminated one loses the scanned
-            // prefix alone, so the byte that stopped the scan is still measured as text.
+            // `:146-175`: parameters are digits, `;` and `?`, and only a run closed by `m`
+            // or another letter counts as a sequence. A byte that is neither closes the skipped
+            // prefix alone, so it is still measured as text; the end of the string inside the
+            // sequence is not part of the line at all (`1aed96c`), so the split stops before
+            // the `ESC` and a caller that emits the returned slice never sends a sequence it
+            // cannot complete.
             let mut k = i + 2;
             while k < buf.len()
                 && buf[k] != 0
@@ -131,11 +134,7 @@ pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed
             }
             match buf.get(k) {
                 Some(b) if *b == b'm' || b.is_ascii_alphabetic() => i = k + 1,
-                // A NUL or the end of the buffer closes the line where the scan stopped.
-                None | Some(0) => {
-                    i = k;
-                    break;
-                }
+                None | Some(0) => break,
                 _ => i = k,
             }
             continue;
@@ -198,7 +197,7 @@ impl Wrapped {
     }
 }
 
-/// `split_data_lines_mode` (`str_process.c:234`), behind the `split_data_lines` wrapper (`:326`),
+/// `split_data_lines_mode` (`str_process.c:241`), behind the `split_data_lines` wrapper (`:333`),
 /// capped at `max_lines` display lines.
 pub fn split_data_lines(
     buf: &[u8],
@@ -214,15 +213,6 @@ pub fn split_data_lines(
     loop {
         let rest = &buf[pos..];
         let split = split_line(rest, max_display_len, skip_ctrl_seq, fixed);
-        // `split_line` refuses to break a character wider than the budget, so a width smaller
-        // than every character in the buffer consumes nothing. C never asked for such a width
-        // (its caller's fixed array is what stops the loop, `:237-241`), but a caller that does
-        // must still terminate rather than append the same offset forever — with `max_lines` of
-        // `usize::MAX`, as `break_over_long_lines` asks, that would grow the offset table until
-        // memory ran out.
-        if split.bytes == 0 && !rest.is_empty() {
-            break;
-        }
         widths.push(split.display_len as u32);
 
         // `max_lines` counts display lines, `offsets` one more entry than that; the saturating
@@ -239,6 +229,13 @@ pub fn split_data_lines(
         pos += split.bytes;
         offsets.push(pos as u64);
 
+        // C's do/while ends on `len > 0`: a split that consumed nothing is either a caller's
+        // width narrower than every character or an unterminated control sequence at the end,
+        // and either way the empty line it just recorded is the last one (`1aed96c`).
+        if split.bytes == 0 {
+            break;
+        }
+
         let exhausted = pos >= buf.len();
         if exhausted && !split.eol {
             break;
@@ -248,7 +245,7 @@ pub fn split_data_lines(
     Wrapped { offsets, widths }
 }
 
-/// `str_filter` from `str_process.c:268`, in place over a byte buffer.
+/// `str_filter` from `str_process.c:275`, in place over a byte buffer.
 pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
     let src = std::mem::take(buf);
     buf.reserve(src.len());
@@ -310,7 +307,7 @@ impl Default for Sgr {
     }
 }
 
-/// `str_sgr_scan` (`str_process.c:345`): walk `text` in display atoms up to `byte_pos` and fold the
+/// `str_sgr_scan` (`str_process.c:352`): walk `text` in display atoms up to `byte_pos` and fold the
 /// SGR sequences strictly before the atom that holds it. `None` is C's 0 — the text uses something
 /// outside the modelled subset (reset, bold and its off form, the eight foreground and background
 /// colours) or holds a truncated character — and the caller then writes the whole row.
@@ -428,7 +425,7 @@ pub fn sgr_scan(text: &[u8], byte_pos: usize, fixed: bool) -> Option<Sgr> {
     Some(sgr)
 }
 
-/// `str_sgr_prefix` (`str_process.c:519`): the one sequence that leaves the terminal in `sgr`, empty
+/// `str_sgr_prefix` (`str_process.c:526`): the one sequence that leaves the terminal in `sgr`, empty
 /// when it asks for nothing the default state already gives. C's `-1` for a buffer too small has no
 /// counterpart here — the returned vector is grown — so the caller's check for it is gone.
 pub fn sgr_prefix(sgr: &Sgr) -> Vec<u8> {

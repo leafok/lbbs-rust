@@ -478,7 +478,7 @@ pub fn bbs_do_choice<'a>(
                 favorlist::article_favor_display(term, session).await;
                 MenuReturn::Redraw
             }
-            // `bbs_cmd.c:28` calls `data_file_mgr.c:55-273`, which ignores its menu parameter and
+            // `bbs_cmd.c:28` calls `data_file_mgr.c:55-255`, which ignores its menu parameter and
             // answers `REDRAW` whichever way it leaves: the number that was not a row, the file that
             // could not be opened, the key that timed out, the cancel, the shutdown, or the save.
             Action::DataMgr => {

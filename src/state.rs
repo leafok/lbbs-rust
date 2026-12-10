@@ -77,7 +77,7 @@ pub struct AppState {
     /// `net_server.c:608`: non-zero once the loops gave up on the loader instead of on a
     /// shutdown request, which is the difference the exit tail reports.
     server_status: AtomicI32,
-    /// `SYS_shutdown_incomplete` (`common.c:112`, `common.h:110`): the stop was asked for and
+    /// `SYS_shutdown_incomplete` (`common.c:112`, `common.h:113`): the stop was asked for and
     /// honoured, but an escalation ran out of patience and left a process behind.
     shutdown_incomplete: AtomicBool,
 }

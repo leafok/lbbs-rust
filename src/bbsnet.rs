@@ -59,7 +59,7 @@
 //!   [`Terminal::print_bytes`] takes the station's output back in UTF-8 and lets [`Terminal`]
 //!   transcode it for the client. What C drops (`//IGNORE`), the station's encoder replaces, and
 //!   what C would copy through unchanged (`//TRANSLIT`, and any byte iconv rejects) becomes the
-//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:1973-2017`)
+//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:1999-2043`)
 //!   is not needed: ANSI sequences are ASCII, and both charsets carry those through untouched.
 //! * A station charset other than `UTF-8` or `GBK` takes C's `iconv_open() error` path.
 //! * `load_bbsnet_conf`'s `-1` (two `calloc` failures) and `-3` (an exhausted item pool, which
@@ -998,7 +998,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
     remote_pass.clear();
 
     term.print("\x1b[1;31m连接成功！\x1b[m\r\n");
-    // `iflush()` here and everywhere in this file is the *output* flush (`io.c:700-943`): nothing
+    // `iflush()` here and everywhere in this file is the *output* flush (`io.c:703-946`): nothing
     // in C's shuttle ever discards typed input, so whatever was pressed while the bar was
     // running is still waiting to reach the station.
     let _ = term.flush().await;

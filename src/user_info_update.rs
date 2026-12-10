@@ -36,9 +36,9 @@
 //!   with `BBS_user_*_max_line + 2` slots — one more display line than it is willing to count —
 //!   and then looks only at whether the count it gets back is above ten. [`edit_round`] asks for
 //!   the same two numbers for the same reason, including what that count is made of: the
-//!   do/while of `str_process.c:222` yields a line after a closing newline, so ten
+//!   do/while of `str_process.c:229` yields a line after a closing newline, so ten
 //!   newline-terminated lines are eleven and the limit admits nine.
-//! * Both functions now have `data_file_mgr.c:228-231`'s guard (`user_info_update.c:154-157`, `:329-332`): a loop the
+//! * Both functions now have `data_file_mgr.c:176-179`'s guard (`user_info_update.c:154-157`, `:329-332`): a loop the
 //!   shutdown ended reaches `cleanup` with `ret` still `0` and no `UPDATE` at all. The text that
 //!   the last `editor_data_save` filled in is dropped with the editor, which is why
 //!   [`Outcome::Update`] still covers both ways out of the loop and the callers look at

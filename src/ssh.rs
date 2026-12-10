@@ -418,7 +418,7 @@ impl server::Handler for SshHandler {
 
     /// The channel's bytes. C registered no data callback — `channel_cb` (`net_server.c:331-337`)
     /// covers the pty requests, the shell and the exec — and the child pulled the bytes itself with
-    /// `ssh_channel_read_nonblocking(…, 0)` inside its key loop (`io.c:1207-1225`), into what
+    /// `ssh_channel_read_nonblocking(…, 0)` inside its key loop (`io.c:1210-1228`), into what
     /// `bbs_main()` then read as stdin. russh delivers them here, and they go to the input queue.
     async fn data(
         &mut self,

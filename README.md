@@ -15,8 +15,8 @@ The sections build on each other, so reading top to bottom works.
 | Item | Value |
 | --- | --- |
 | Name | LBBS (Leaflet BBS Daemon) |
-| Version | 1.10.5 |
-| Language | C (53,112 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 32,246 of them the server, the rest its own test programs) |
+| Version | 1.11.0 |
+| Language | C (53,694 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 32,402 of them the server, the rest its own test programs) |
 | License | GPL-3.0-or-later |
 | Author | Leaflet &lt;leaflet@leafok.com&gt; |
 | Reference copy, alongside this repo | `../lbbs` — the C checkout every `file.c:NNN` citation points into; when a round has to change it, the change is committed there |
@@ -166,14 +166,14 @@ differently from C, read the deviations section first — the reason is written 
 | [src/systemd.rs](src/systemd.rs) | 127 | the `HAVE_SYSTEMD_SD_DAEMON_H` blocks of `src/net_server.c` | `READY=1`, `RELOADING=1`, `STOPPING=1` written to `NOTIFY_SOCKET` without libsystemd | done |
 | [src/config.rs](src/config.rs) | 336 | `src/init.c` | reads `conf/bbsd.conf` | done |
 | [src/log.rs](src/log.rs) | 404 | `src/log.c` | the two append-mode log files, `log_restart()` | done |
-| [src/text.rs](src/text.rs) | 474 | `src/str_process.c` | display width (wide chars = 2 columns, a closed control sequence = none), which bytes one display line holds, line wrapping, and the colour state a row written in parts has to restore | done |
-| [src/term/mod.rs](src/term/mod.rs) | 1287 | `src/io.c` | byte pipes, GBK transcoding, `prints`/`iflush`, `igetch`, the client's window size, the telnet input filter with the terminal type it records, `io_telnet_negotiate`, and the argument a bare `ESC` hands the next key | done |
+| [src/text.rs](src/text.rs) | 471 | `src/str_process.c` | display width (wide chars = 2 columns, a closed control sequence = none), which bytes one display line holds, line wrapping, and the colour state a row written in parts has to restore | done |
+| [src/term/mod.rs](src/term/mod.rs) | 1317 | `src/io.c` | byte pipes, GBK transcoding, `prints`/`iflush`, `igetch`, the client's window size, the telnet input filter with the terminal type it records, `io_telnet_negotiate`, and the argument a bare `ESC` hands the next key | done |
 | [src/term/key.rs](src/term/key.rs) | 493 | `src/io.c` | turns ESC sequences into key codes, and drops a sequence whose payload never arrives | done |
 | [src/screen.rs](src/screen.rs) | 933 | `src/screen.c` | clearing, `clrregion`'s one-sequence blanking, the echo handoff `set_input_echo`, line input `str_input`, pager `display_data`, the minimum-size page | done |
 | [src/db.rs](src/db.rs) | 1444 | `src/database.c` etc. | MySQL queries through sqlx | done |
 | [src/board.rs](src/board.rs) | 1171 | `src/section_list.c` | in-memory pools of sections, articles, users | done |
 | [src/browse.rs](src/browse.rs) | 2362 | `src/section_list_display.c`, `src/section_list_loader.c`, `src/menu_proc.c` (the two digest items) | the article list, its keys, reading a post, the saved reading position, and a board's digest tree | done |
-| [src/editor.rs](src/editor.rs) | 2167 | `src/editor.c` | the full-screen editor: rows, window, status row, key handling, the ESC colour assistant, the reload after a window change, the optional DECSTBM scroll region, and the three rate-limited cap reports | done |
+| [src/editor.rs](src/editor.rs) | 2336 | `src/editor.c` | the full-screen editor: rows, window, status row, key handling, the ESC colour assistant, the reload after a window change, the optional DECSTBM scroll region, and the three rate-limited cap reports | done |
 | [src/post.rs](src/post.rs) | 1095 | `src/article_post.c`, `src/article_del.c`, `src/article_op.c` | post, reply, modify, delete, the 精华 toggle, the article's web link, and the transaction each write runs in | done |
 | [src/viewlog.rs](src/viewlog.rs) | 210 | `src/article_view_log.c` | which posts this user has read | done |
 | [src/favorlog.rs](src/favorlog.rs) | 271 | `src/article_favor.c` | which posts this user starred | done |
@@ -185,7 +185,7 @@ differently from C, read the deviations section first — the reason is written 
 | [src/loader.rs](src/loader.rs) | 1260 | `src/section_list_loader.c` | the incremental refresh task, the article cache files it writes, each board's digest menu, and the relaunch a dead loader gets | done |
 | [src/state.rs](src/state.rs) | 334 | the shared-memory segments | what the loader publishes and a session reads | done |
 | [src/cache.rs](src/cache.rs) | 560 | `src/article_cache.c` | render and load `var/articles/<cols>/<CID>` at three widths, with its line index | done |
-| [src/data_file_mgr.rs](src/data_file_mgr.rs) | 267 | `src/data_file_mgr.c`, `src/bbs_cmd.c` (the `DATAMGR` entry) | the `@DATAMGR` list: pick one of the eight site texts by number, edit it, preview it, and write the result to both the packaged file and its `.user` copy | done |
+| [src/data_file_mgr.rs](src/data_file_mgr.rs) | 210 | `src/data_file_mgr.c`, `src/bbs_cmd.c` (the `DATAMGR` entry) | the `@DATAMGR` list: pick one of the eight site texts by number, edit it (`ESC P` previews inside the editor), and write the result to both the packaged file and its `.user` copy | done |
 | [src/menu.rs](src/menu.rs) | 1481 | `src/menu.c` | `menu.conf` parsing and navigation | parsing/navigation done, feature bodies not |
 | [src/lml.rs](src/lml.rs) | 542 | `src/lml.c` | LML markup rendering | done |
 | [src/bwf.rs](src/bwf.rs) | 160 | `src/trie_dict.c` etc. | badword matching and masking | done |
@@ -207,10 +207,10 @@ differently from C, read the deviations section first — the reason is written 
 | [src/gen_ex_list.rs](src/gen_ex_list.rs) | 287 | `utils/bin/gen_ex_list.php` | one `var/gen_ex/<SID>` digest tree per board the daemon flagged | done |
 | [src/bin/gen_top.rs](src/bin/gen_top.rs), [gen_section_menu.rs](src/bin/gen_section_menu.rs), [gen_ex_list.rs](src/bin/gen_ex_list.rs) | 30 | the `php utils/bin/*.php` cron lines | three binaries that call the three generators and return the script's exit byte | done |
 
-28 402 lines of server code in `src/`, plus 20 361 lines of tests in `tests/test_<module>.rs` — one file per
-module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 48 763 in total. Each test
+28 541 lines of server code in `src/`, plus 20 714 lines of tests in `tests/test_<module>.rs` — one file per
+module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 49 255 in total. Each test
 file is pulled back into the module it tests by `#[cfg(test)] #[path = "../tests/test_<module>.rs"] mod tests;`,
-so it still sees that module's private items. There are 709 tests: 703 in the library and 6 in the binary. 695
+so it still sees that module's private items. There are 719 tests: 713 in the library and 6 in the binary. 705
 of them need nothing but the checked-out tree; the other 14 are ignored because they read the real database and
 files.
 
@@ -235,15 +235,17 @@ that does not run is described as if it did.
    across packets is kept for up to a second and completed by the reads behind it, so neither it nor the key
    typed behind it is lost; a byte no sequence can contain ends it there and reading resumes behind it; a
    buffer holding nothing but `ESC` is answered as `ESC` at once. A discard that is still running when a read
-   ends carries into the next one (`io.c:1856-1871`), so a report whose payload arrives late keeps being dropped
+   ends carries into the next one (`io.c:1880-1895`), so a report whose payload arrives late keeps being dropped
    instead of replayed as keys. An `ESC x` pair that names no known key is delivered as `ESC`, with `x` in
-   `KEY_ESC_arg` (`io.c:75-78`, `io.h:155-157`) — `KEY_ESC` for `ESC ESC`, `0` for a plain `ESC`.
+   `KEY_ESC_arg` (`io.c:75-78`, `io.h:155-157`) — `KEY_ESC` for `ESC ESC`, `0` for a plain `ESC`. A CRLF pair
+   cut between two converted reads is still one line break (`io.c:1314-1341`), and an unterminated control
+   sequence at the end of the text renders as nothing and belongs to no line (`str_process.c:146-175`).
 4. **Character sets** — UTF-8 and GBK both work; a GBK character split across packets is rejoined correctly,
-   and so is a `0xff` control escape. `io_buf_conv` (`io.c:1973-2017`) keeps such an escape and the byte behind
+   and so is a `0xff` control escape. `io_buf_conv` (`io.c:1999-2043`) keeps such an escape and the byte behind
    it away from the converter, which matters because that is exactly what a telnet client's `IAC` answer to
    the session's negotiation is: transcoded as text it reached the login line as junk and swallowed the keys
    typed after it, which is why output looked wrong after `(G)GBK`. Telnet sub-negotiation is protocol, not text:
-   `io_telnet_negotiate` (`io.c:571-608`) writes the option bytes straight to a telnet socket and nothing at all
+   `io_telnet_negotiate` (`io.c:574-611`) writes the option bytes straight to a telnet socket and nothing at all
    on an SSH channel, and the TERMINAL-TYPE `IS` answer is kept as the client's own name (`io_client_term_set`,
    `io.c:297-321`).
 5. **Line input (`str_input`)** and **pager (`display_data`)** — hidden password entry (a `NOECHO` prompt
@@ -322,38 +324,42 @@ that does not run is described as if it did.
    `Ctrl-Y` deletes, backspace joining rows, wide characters deleted whole, `Ctrl-W`/`Ctrl-X` leaving without
    repainting, the status row, and the `MAX_EDITOR_DATA_LINES` limit. The status row puts the mode word and its
    hint on the left and the caret with the line counter on the right, joined by as much blank as the grid has
-   (`editor.c:1078-1092`), and after the first draw it writes only the columns that changed, behind the colours
-   the skipped prefix had established (`str_process.c:345`, `519`); any key that clears down to the row, or
-   scrolls the screen past it, drops that memory so the next draw is a whole row again (`editor.c:1036-1039`).
+   (`editor.c:1082-1096`), and after the first draw it writes only the columns that changed, behind the colours
+   the skipped prefix had established (`str_process.c:352`, `519`); any key that clears down to the row, or
+   scrolls the screen past it, drops that memory so the next draw is a whole row again (`editor.c:1040-1043`).
    The rows of a document live in one flat table — C's `p_display_lines[]` with the data line each came from
    alongside it — so a keystroke indexes the row it is on instead of counting every row before it, and only an
    edit that adds or removes a data line walks the rows behind it, which is the `memmove` C does there
-   (`editor.c:678`). A document that has filled the display array refuses every further keystroke and says so
-   once a second rather than once per key (`editor.c:540-548`, `:1915-1925`), and each wall names the row and
-   the bytes it loses (`:639-651`, `:735-751`). The two guards that decide whether a
+   (`editor.c:682`). A document that has filled the display array refuses every further keystroke and says so
+   once a second rather than once per key (`editor.c:544-552`, `:2075-2085`), and each wall names the row and
+   the bytes it loses (`:643-655`, `:739-755`). The two guards that decide whether a
    keystroke splits a row or a merge joins one also ask whether the row they are looking at ends on a line feed,
    and `Ctrl-K` leaves that line feed where it used to take it. A `Ctrl-Y` that empties a full display row keeps
    that row as an empty one, so the cursor stays below it and the next character lands there instead of back at the
    head of the first line — but only for a cursor below the head row, since C's re-split starts on the cursor's own
-   row (`editor.c:862-864`) and drops the rows past it (`:880-905`): backspace on the empty row a trailing line feed
+   row (`editor.c:866-868`) and drops the rows past it (`:884-909`): backspace on the empty row a trailing line feed
    leaves joins it upward and takes that row with it, so `Ctrl-B`/`↓` cannot reach a line the document no longer
    has. The loader makes the same cut itself: a text line that no longer fits its 1,024-byte block
    is broken at the boundary and keeps a line feed there. An Enter typed on a row that has filled its last cell
    leaves its own line feed inside that row rather than opening one for it, so the cursor comes to rest at the head
    of the row the break opened. A window change re-splits the text at the new width and puts the cursor back on
-   the byte of text it stood on (`editor.c:1649-1684`), and pulls a cursor whose row fell below the shorter grid
-   back onto its last row (`:1612-1623`), plus scrolls the window up so the rows the text never reaches stay off
-   screen instead of painting blank beneath it (`:1612-1616`, and the same clamp on the refresh that follows the
-   help page at `:2299-2305`). `ESC F`, `ESC B` and `ESC R` are the colour assistant: the status row
-   asks for a digit (`:924-940`), the answer inserts `ESC [ 3n` or `ESC [ 4n` (`:1191-1204`), `ESC R` queues the
-   default-colour sequence at once (`:1179-1181`), and a digit outside `0..7` refuses with `选项错误` until the
-   next key dismisses it (`:1195-1198`, `:1231-1241`).
+   the byte of text it stood on (`editor.c:1661-1696`), and pulls a cursor whose row fell below the shorter grid
+   back onto its last row (`:1624-1635`), plus scrolls the window up so the rows the text never reaches stay off
+   screen instead of painting blank beneath it (`:1624-1628`, and the same clamp on the refresh that follows the
+   help page at `:2469-2475`). `ESC F`, `ESC B` and `ESC R` are the colour assistant: the status row
+   asks for a digit (`:928-944`), the answer inserts `ESC [ 3n` or `ESC [ 4n` (`:1198-1211`), `ESC R` queues the
+   default-colour sequence at once (`:1183-1185`), and a digit outside `0..7` refuses with `选项错误` until the
+   next key dismisses it (`:1202-1205`, `:1243-1253`).
    `ESC ESC` inserts a literal `ESC` byte, whether the input layer hands the pair over whole or split — the split case is what `KEY_ESC_arg` (`io.c:75-78`) carries. With
    `bbs_editor_scroll_region` on, the text area gets a DECSTBM region ending on the last text row
-   (`editor.c:1365-1373`, set again after a resize at `:1686-1689` and given back on every exit at `:2316-2322`),
+   (`editor.c:1377-1385`, set again after a resize at `:1698-1701` and given back on every exit at `:2486-2492`),
    a bulk pass's tail is cleared with one Delete Line (`clrregion`, `screen.c:88-102`), and the line feed a row
-   paint would leave on the region's bottom is stripped (`editor.c:1732-1743`), so no repaint scrolls the status
-   row away. Off by default; without it the output is C's byte for byte.
+   paint would leave on the region's bottom is stripped (`editor.c:1744-1755`), so no repaint scrolls the status
+   row away. Off by default; without it the output is C's byte for byte. `ESC P` previews the buffer the way the
+   article reader will show it: the LML tags render into ANSI, the rows are split by the article cache's own
+   function and width, and the pager opens on the line at the top of the editor's window (`editor.c:1765-1905`);
+   a resize re-renders at the new width and keeps the top line in view the way the article list does. The help
+   pager is an ordinary window too, so the region is reset while it runs and re-applied behind it.
 20. **Writing the article cache.** [`cache::generate_all`](src/cache.rs)
    is C's `article_cache_generate_all` down to the byte, once per bucket of `ARTICLE_CACHE_WIDTHS`
    (`article_cache.c:46`) — 80, 120 and 160 columns — and the loader calls it for every post a
@@ -445,10 +451,10 @@ that does not run is described as if it did.
    root. The eight rows are numbered on the screen and the answer is read two cells wide into a three-byte buffer,
    so what `atoi` makes of it is the whole selection: nothing typed, `0`, and a number past the list leave the same
    way they came. The file opens as `<path>.user` where the site has one and as the packaged path where it does
-   not, and the editor and the preview below it are the same [`editor::editor_display`](src/editor.rs) and
-   [`screen::display_file`](src/screen.rs) the write path uses. Two of C's loose ends are kept: `(S)` before
-   anything has been previewed is not an answer, and an edit that ends because the daemon is going down writes
-   nothing. A save goes to both paths — the `.user` copy first, since it is the copy a reinstall leaves alone — and
+   not, and it opens in the same [`editor::editor_display`](src/editor.rs) the write path uses; the question
+   below it is `(S)保存, (C)取消 or (E)再编辑? [E]: `, with `CR` and `E` both going back into the editor and a
+   save writing both copies. The standalone preview step is gone, because the editor's own `ESC P` shows the
+   same thing. An edit that ends because the daemon is going down writes nothing. A save goes to both paths — the `.user` copy first, since it is the copy a reinstall leaves alone — and
    the page then says a reload is what makes the change count, which is the truth:
    [`load_data_files`](src/state.rs) is what reads these files again.
 28. **The two profile texts** — `user_intro_edit` and `user_sign_edit`
@@ -956,7 +962,7 @@ What a user sees, in the C version's real order. The right-hand column gives the
 | 1 | connects | `net_server.c` accepts, then forks | [`net::listen`](src/net.rs) accepts one task per connection, with C's limit checks and its `Accept ... connection from` log line ✅ |
 | 1a | over SSH | `net_server.c`'s libssh child | [`ssh.rs`](src/ssh.rs): password auth, then the same session; `欢迎使用ssh方式访问` replaces the login prompt ✅ |
 | 2 | asked `(U)UTF-8/(G)GBK? [U]` | `bbs_charset_select`, two 5-second prompts | [`bbs_charset_select`](src/bbs.rs) ✅ |
-| 3 | `(V)变宽/(F)定宽` (width mode) | same prompt set | same call, both answers wired to [`Terminal::set_fixed_width`](src/term/mod.rs); the status row reads the mode off the document it is drawing (`editor.c:1106-1112`), and anything **stored** — the article cache, `data/*.txt` — is cut in the widest measure regardless of it (`str_process.h:26`) ✅ |
+| 3 | `(V)变宽/(F)定宽` (width mode) | same prompt set | same call, both answers wired to [`Terminal::set_fixed_width`](src/term/mod.rs); the status row reads the mode off the document it is drawing (`editor.c:1110-1116`), and anything **stored** — the article cache, `data/*.txt` — is cut in the widest measure regardless of it (`str_process.h:26`) ✅ |
 | 4 | welcome screen | `data/welcome.txt` via `display_file(..., 2)` | [`Session::display_file`](src/session.rs#L247) ✅ |
 | 5 | "please enter your account" | `bbs_login`, up to 3 tries | [`login()`](src/login.rs#L160) ✅ |
 | 6 | typing `guest` or `new` | trial account / registration notice | ✅ (`new` shows the notice and ends the session) |
@@ -999,14 +1005,14 @@ The cells that are still ⬜ are the screens behind those keys — see §6.3.
 | `editor.c` re-splits only the data line an edit touched, then slides the display-pointer array | the same, per line ([`EditorData::recount_line`](src/editor.rs)) | the first port re-wrapped the **whole document** after every character, so a pasted article cost quadratically more work and pinned one CPU core while C stayed nearly idle |
 | `srand((unsigned) time(NULL))` then `rand() % 3` inside every game of 猜拳 (`chicken.c:798-799`) | [`chicken::opponent`](src/chicken.rs) mixes the same one-second seed | glibc's additive-feedback generator is a property of libc, not of this game, and a port that replayed it would be a second libm to keep in step. The seed still changes once per second and still has three answers, so two guesses inside one second are still the same hand — which is the part the player sees. |
 | The chicken record is read with `fscanf` of fourteen `%d` and one `%s` (`chicken.c:119-120`) | [`Chicken::parse`](src/chicken.rs) splits the line and reads each field with [`c_atoi`](src/config.rs) | the count C tested against `15` is the count reported here, and a field C leaves unread reads as `0` — the two agree on every line `save_chicken` and `create_a_egg` wrote |
-| An edit into a document that already fills the [`MAX_EDITOR_DATA_LINES`](src/paths.rs) rows loses whatever needs a row the array has not got: the touched line is cut short with a `'\n'` glued to its last kept row (`editor.c:653-684`) and, for an edit further up, the row at the very end of the array is trimmed to one cell short (`693-706`) | same, at the cap | the first port refused the edit instead, so a full article accepted nothing more; a real edit there now silently truncates the tail exactly as C does. One case is not reproduced: deleting the last row of a full array leaves C counting one row more than the document has — a tail entry it no longer maintains, which paints blank where the port paints the row that is really there. The saved bytes agree either way. |
+| An edit into a document that already fills the [`MAX_EDITOR_DATA_LINES`](src/paths.rs) rows loses whatever needs a row the array has not got: the touched line is cut short with a `'\n'` glued to its last kept row (`editor.c:657-688`) and, for an edit further up, the row at the very end of the array is trimmed to one cell short (`693-706`) | same, at the cap | the first port refused the edit instead, so a full article accepted nothing more; a real edit there now silently truncates the tail exactly as C does. One case is not reproduced: deleting the last row of a full array leaves C counting one row more than the document has — a tail entry it no longer maintains, which paints blank where the port paints the row that is really there. The saved bytes agree either way. |
 | `SO_REUSEADDR` **and** `SO_REUSEPORT` on every listening socket (`net_server.c:686-697`) | `SO_REUSEADDR` only ([`net::bind`](src/net.rs)) | the second option exists so several processes can bind one port and have the kernel split the connections between them; with `fork()` gone there is exactly one listener, so setting it would only turn "another `bbsd` is still running" from a refused bind into two daemons quietly sharing the port. A restart fails loudly instead. |
 | A parent that counts its children in `SYS_child_process_count` and compares it to `BBS_max_client` on each accept (`net_server.c:1110`) | [`net::Gateway::reserve_total`](src/net.rs) compares the live task count to the limit the reload published | the first port sized a semaphore once at startup, which is the number the C process could never be: raise or lower `bbs_max_client` and the gate now moves on the next accept, as C's does. |
 | `arg_usage()` prints the literal `bbsd` (`main.c:88-90`) | the same literal ([`daemon::PROG_NAME`](src/daemon.rs)) | `argv[0]` is what the shell typed, so a start through a path or a symlink would print a usage line the C server never prints; the server root still comes from `argv[0]`, as `main.c:230` has it. |
-| A pending partial sequence is answered `KEY_TIMEOUT` on every call, and each answer re-stashes it with a fresh deadline (`io.c:1826-1840`), so a client that has already hung up is never seen while it is there | [`Terminal::read_key`](src/term/mod.rs#L344) drops the kept bytes and answers `KEY_NULL` when the transport reports end of stream | C's sequence would never expire, because the re-stash refreshes it on every call |
+| A pending partial sequence is answered `KEY_TIMEOUT` on every call, and each answer re-stashes it with a fresh deadline (`io.c:1850-1864`), so a client that has already hung up is never seen while it is there | [`Terminal::read_key`](src/term/mod.rs#L344) drops the kept bytes and answers `KEY_NULL` when the transport reports end of stream | C's sequence would never expire, because the re-stash refreshes it on every call |
 | `ssh_channel_poll` re-arms `sock_read_wait` before `epoll_wait` (`bbs_net.c:1151-1160`), because a libssh call such as `ssh_channel_write` may already have taken channel data out of the socket buffer | [`Outbound::read`](src/bbsnet.rs) awaits the channel's own message queue | russh's session task delivers inbound data to that queue itself, so there is no readiness flag to re-arm and no window in which data sits unread |
-| `ESC [ H` and `ESC [ F` are in neither of C's two-byte tables (`io.c:1401-1517`), so they reach the editor as text and paint a star | [`key::decode`](src/term/key.rs) reads them as Home and End | xterm-style clients send exactly these bytes for those two keys |
-| Keys that arrive in one batch share a paint pass and the last one's band wins: `Ctrl-Y` blanks the rows below it, the `Ctrl-K` behind it narrows the band to a single row (`editor.c:2152-2161`, the batched `continue` at `1884-1891`), and `Ctrl-W`/`Ctrl-X` (`1903-1906`) returns before the row just typed is drawn | [`View::cover_stale`](src/editor.rs) widens each band back over the rows the batch blanked, and an exit key waits for the paint pass it interrupted | the bytes were in the file all along; only the screen had lost them, and reopening the post brought them back |
+| `ESC [ H` and `ESC [ F` are in neither of C's two-byte tables (`io.c:1425-1541`), so they reach the editor as text and paint a star | [`key::decode`](src/term/key.rs) reads them as Home and End | xterm-style clients send exactly these bytes for those two keys |
+| Keys that arrive in one batch share a paint pass and the last one's band wins: `Ctrl-Y` blanks the rows below it, the `Ctrl-K` behind it narrows the band to a single row (`editor.c:2312-2321`, the batched `continue` at `1884-1891`), and `Ctrl-W`/`Ctrl-X` (`1903-1906`) returns before the row just typed is drawn | [`View::cover_stale`](src/editor.rs) widens each band back over the rows the batch blanked, and an exit key waits for the paint pass it interrupted | the bytes were in the file all along; only the screen had lost them, and reopening the post brought them back |
 
 ### 10.2 C quirks we reproduced on purpose
 
@@ -1023,7 +1029,7 @@ app disagrees with us. These behaviours are therefore reproduced verbatim and pi
 | `S_DEFAULT = 0x3` (list + experience) and **no post bit** | [`privilege.rs`](src/privilege.rs) | making new accounts "more convenient" would diverge from the web app |
 | A station that **refuses** the connection is only reported when the ten-second budget runs out, and then as `连接超时！` | [`bbsnet::connect`](src/bbsnet.rs) | C's wait loop keeps spinning on a socket that is writable but unconnected, and the keys pressed while the bar runs are spent on the connect; failing fast would change both the screen and what reaches the station |
 | The editors' **ten-line limit admits nine**: `split_data_lines` is a do/while, so the newline that closes the tenth line is counted as an eleventh line of its own | [`user_info_update.rs`](src/user_info_update.rs), [`text::split_data_lines`](src/text.rs) | counting the lines the way a reader does would accept texts C refuses with `长度超过限制 (10行)`, and the same counter decides what the profile page and the board lists fit on their screens |
-| A delete ending exactly at the end of a data line keeps **the display row the cursor sat on** as a zero-width row: `editor_data_delete` re-splits that one line from the edited row, not from its head (`editor.c:898-914`) | [`EditorData::delete`](src/editor.rs) | re-wrapping from the head drops the row, the cursor's line then runs past the end of the document, and the next keystroke is located back onto row 0 — which types over the first line |
+| A delete ending exactly at the end of a data line keeps **the display row the cursor sat on** as a zero-width row: `editor_data_delete` re-splits that one line from the edited row, not from its head (`editor.c:902-918`) | [`EditorData::delete`](src/editor.rs) | re-wrapping from the head drops the row, the cursor's line then runs past the end of the document, and the next keystroke is located back onto row 0 — which types over the first line |
 | The naming prompt **starts out holding `宝宝`** (`chicken.c:177`) and `get_data` counts that prefill as the beginning of the line (`screen.c:375-377`), so Enter alone names the chicken 宝宝 and a typed name rides on it: `宝宝` then `新鸡` is accepted as `宝宝新鸡` | [`chicken::create_a_egg`](src/chicken.rs) | the same buffer seeds the 改名字 prompt with the current name, so an editor that cleared the prefill would rename the chicken to something its owner never typed |
 | `chictime` is **read and never assigned**: `show_chicken` (`chicken.c:221-231`) thins and dirties a chicken past 200 of them, and no line in `chicken.c` sets the field, so the starved-and-dirty coop C describes cannot happen | [`chicken::show_chicken`](src/chicken.rs) | it is a documented feature of the game that the code does not deliver; delivering it would be a design change, and the field is kept so the record still parses the same fourteen numbers |
 | The site's text files are **split at 80 columns in the widest width measure when they are loaded** (`file_loader.c:87`, `STR_WIDTH_MODE_WIDEST` at `str_process.h:26`), so a wider client sees the help pages, `welcome.txt` and the active-board panel wrapped at 80, and a resize only redraws the pager around those same lines from the one that was on top (`screen.c:1017-1024`) | [`display_file`](src/screen.rs) pre-splits at `SCREEN_COLS` and pages the same offsets; only the frame follows the window | re-splitting per client width would change the page count and the line a reader resumes on, diverging from every help screen C ever showed; the article cache got its per-width buckets for exactly this reason, and these files did not |
@@ -1055,7 +1061,7 @@ never smuggled into a port.
 - Output is buffered in `Terminal` and only reaches the wire on `flush` (C's `iflush`). Reading a key always
   flushes first, so a prompt can never be swallowed. The buffer is not bounded to 8 KiB like C's, so a queue
   that fills up is not a state the port has: a slow client makes the write itself wait, and a broken one fails
-  it, which is where the session notices the peer is gone (`io.c:859-867`).
+  it, which is where the session notices the peer is gone (`io.c:862-870`).
 
 ### 11.1 The handful of types worth learning first
 

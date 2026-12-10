@@ -5,7 +5,6 @@ use std::time::Duration;
 
 /// The editor's leave key, which is what the prompt after it is answered with.
 const CTRL_W: u8 = 0x17;
-const ESC: u8 = 0x1b;
 
 /// A site root with nothing in it but the directories the eight paths need.
 fn root(name: &str) -> PathBuf {
@@ -121,28 +120,14 @@ async fn a_saved_edit_lands_on_both_copies() {
     )
     .unwrap();
 
-    let screen = run(
-        &root,
-        &[
-            b"1\r",
-            b"HELLO\r",
-            &[CTRL_W],
-            b"S",
-            b"\r",
-            &[ESC],
-            b"S",
-            b" ",
-        ],
-    )
-    .await;
+    let screen = run(&root, &[b"1\r", b"HELLO\r", &[CTRL_W], b"S", b" "]).await;
 
+    // The preview step is gone (`167e72a`): `ESC P` inside the editor shows the same thing, so
+    // the question below it offers save, cancel and edit again from the first draw.
     assert!(
-        screen.contains("(P)预览, (C)取消 or (E)再编辑?"),
+        screen.contains("(S)保存, (C)取消 or (E)再编辑? [E]: "),
         "{screen}"
     );
-    // The `(S)` typed before anything was previewed only asked the same question again: the
-    // line that offers it is written once, after the pager has run.
-    assert_eq!(count(&screen, "(S)保存, (P)预览"), 1, "{screen}");
     assert!(
         screen.contains("修改已完成，需要重新加载配置后才会生效..."),
         "{screen}"
@@ -184,36 +169,21 @@ async fn a_saved_edit_lands_on_both_copies() {
 }
 
 /// `(E)` re-enters the editor, and the answer line after it is the plain one again — the
-/// `previewed = 0` of `:148`.
+/// `previewed = 0` of `:144`.
 #[tokio::test]
-async fn editing_again_clears_the_saved_answer() {
+async fn editing_again_reenters_the_editor_and_cancels() {
     let root = root("re-edit");
     std::fs::write(root.join(DATA_WELCOME), "欢迎回来\n").unwrap();
 
-    let screen = run(
-        &root,
-        &[
-            b"1\r",
-            &[CTRL_W],
-            b"\r",
-            &[ESC],
-            b"E",
-            &[CTRL_W],
-            b"C",
-            b" ",
-        ],
-    )
-    .await;
+    let screen = run(&root, &[b"1\r", &[CTRL_W], b"E", &[CTRL_W], b"C", b" "]).await;
 
-    // The previewed prompt is the plain one with `(S)保存, ` in front of it, so of the three
-    // times the plain phrase was written only one carried that prefix: the line redrawn after
-    // the second editor run is the plain one again.
+    // `E` runs the editor again and draws the one question a second time; the cancel behind it
+    // still writes nothing.
     assert_eq!(
-        count(&screen, "(P)预览, (C)取消 or (E)再编辑? [P]: "),
-        3,
+        count(&screen, "(S)保存, (C)取消 or (E)再编辑? [E]: "),
+        2,
         "{screen}"
     );
-    assert_eq!(count(&screen, "(S)保存, (P)预览"), 1, "{screen}");
     assert!(screen.contains("取消更改..."), "{screen}");
     // The cancel still wrote nothing, in either spelling of the path.
     assert_eq!(

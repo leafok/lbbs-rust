@@ -120,7 +120,7 @@ async fn too_many_lines_returns_to_the_editor() {
 }
 
 /// Nine lines are what the ten allowed are spent on: the do/while of `split_data_lines`
-/// (`str_process.c:222`) yields a display line *after* the closing newline too, so an editor
+/// (`str_process.c:229`) yields a display line *after* the closing newline too, so an editor
 /// buffer of nine newline-terminated lines counts as ten and is the longest save C accepts.
 #[tokio::test]
 async fn nine_lines_are_within_the_limit() {
@@ -149,9 +149,9 @@ async fn a_tenth_line_is_the_empty_one_after_it() {
     );
 }
 
-/// `data_file_mgr.c:198-201` was the model for the guard `user_info_update.c:154-157` now has of
-/// its own. The loop itself still hands the last saved text out — the rejected over-length
-/// one, here — and it is the caller that no longer believes it.
+/// `user_info_update.c:154-157` is the shutdown guard the caller now has of its own: the loop
+/// itself still hands the last saved text out — the rejected over-length one, here — and it is
+/// the caller that no longer believes it.
 #[tokio::test]
 async fn a_shutdown_between_rounds_hands_the_last_text_to_the_caller() {
     let ten = "行1234567890\n".repeat(10);

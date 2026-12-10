@@ -66,8 +66,8 @@ const FOOTER_COLORS: [&str; 7] = [
 const PREFIX_WORDS: usize = 5;
 const WORD: usize = 8;
 
-/// `ARTICLE_CACHE_WIDTHS` (`article_cache.c:46`, declared at `article_cache.h:40`): the buckets a
-/// cache can exist at, each one a directory of its own (`article_cache.h:21-22`). A screen wider
+/// `ARTICLE_CACHE_WIDTHS` (`article_cache.c:46`, declared at `article_cache.h:35`): the buckets a
+/// cache can exist at, each one a directory of its own (`article_cache.h:16-17`). A screen wider
 /// than the last bucket reuses it, so the render only ever runs at these three widths.
 pub const ARTICLE_CACHE_WIDTHS: [usize; ARTICLE_CACHE_WIDTH_COUNT] = [80, 120, 160];
 /// `ARTICLE_CACHE_WIDTH_COUNT`.
@@ -297,7 +297,7 @@ pub fn generate_width(
     // offsets, and a part whose final offset falls short of its length was wrapped away.
     //
     // C hands `split_data_lines` the number of *slots* in that table and stops one line before
-    // it fills them (`str_process.c:247`), so the port asks for one line fewer than the table
+    // it fills them (`str_process.c:254`), so the port asks for one line fewer than the table
     // has places. A post that long is rare, but it decides how many bytes the body keeps:
     // 65535 lines here, exactly as in a file the C loader wrote.
     let header_lines = text::split_data_lines(
