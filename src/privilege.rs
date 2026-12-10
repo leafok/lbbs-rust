@@ -84,7 +84,7 @@ impl Default for UserPriv {
 }
 
 impl UserPriv {
-    /// The starting point of `load_priv` (`:152-155`), before any query has run.
+    /// The starting point of `load_priv` (`:154-157`), before any query has run.
     pub fn new(uid: i32) -> Self {
         Self {
             uid,
@@ -98,7 +98,7 @@ impl UserPriv {
         &self.sections
     }
 
-    /// `search_priv` (`:31-61`): the binary search, with C's `found` flag. An insert at the
+    /// `search_priv` (`:31-63`): the binary search, with C's `found` flag. An insert at the
     /// offset it returns therefore keeps the list sorted, which is what makes every stored
     /// board findable again — the flag also means a miss is a miss, not the slot the search
     /// stopped beside.
@@ -128,7 +128,7 @@ impl UserPriv {
         (left as usize, found)
     }
 
-    /// `setpriv` (`:63-101`). `sid == 0` is the global word, not a list entry.
+    /// `setpriv` (`:65-103`). `sid == 0` is the global word, not a list entry.
     pub fn setpriv(&mut self, sid: i16, s_priv: i32, is_favor: bool) -> Result<(), Full> {
         if sid == 0 {
             self.g_priv = s_priv;
@@ -158,7 +158,7 @@ impl UserPriv {
         Ok(())
     }
 
-    /// `getpriv` (`:103-115`): the stored word, or the global one for an unknown board, or
+    /// `getpriv` (`:105-117`): the stored word, or the global one for an unknown board, or
     /// `S_NONE` for a negative `sid`. `sid == 0` is never a list entry, so it always reads
     /// the global word — which is how `checkpriv(&BBS_priv, 0, priv)` works in the menu.
     pub fn getpriv(&self, sid: i16) -> (i32, bool) {
@@ -245,7 +245,7 @@ impl Dropped {
     }
 }
 
-/// `setpriv` had nowhere left to put the entry (`:81-84`); `Dropped` is what reports it
+/// `setpriv` had nowhere left to put the entry (`:83-86`); `Dropped` is what reports it
 /// instead of leaving the refusal silent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Full;
@@ -255,7 +255,7 @@ pub struct Full;
 pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
     let mut privs = UserPriv::new(uid);
 
-    // Permission (`:162`): the two global bits come only from a verified account.
+    // Permission (`:164`): the two global bits come only from a verified account.
     if let Some(flags) = db.user_flags(uid).await? {
         if flags.p_post {
             privs.g_priv |= S_POST;
@@ -265,13 +265,13 @@ pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
         }
     }
 
-    // Admin (`:183`).
+    // Admin (`:185`).
     if let Some(major) = db.admin_major(uid).await? {
         privs.level |= if major { P_ADMIN_M } else { P_ADMIN_S };
         privs.g_priv |= if major { S_ALL } else { S_ADMIN };
     }
 
-    // Section master (`:205`).
+    // Section master (`:207`).
     let mut dropped = Dropped::default();
     for row in db.masterships(uid).await? {
         let sid = row.sid;
@@ -285,7 +285,7 @@ pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
     }
     dropped.report(uid, "section master");
 
-    // Section status (`:237`), a per-board pass over every enabled board.
+    // Section status (`:239`), a per-board pass over every enabled board.
     let mut dropped = Dropped::default();
     for row in db.section_levels().await? {
         let sid = row.sid;
@@ -305,7 +305,7 @@ pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
     }
     dropped.report(uid, "section status");
 
-    // Section ban (`:279`).
+    // Section ban (`:286`).
     let mut dropped = Dropped::default();
     for sid in db.banned_sids(uid).await? {
         let (s_priv, is_favor) = privs.getpriv(sid);
@@ -315,7 +315,7 @@ pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
     }
     dropped.report(uid, "section ban");
 
-    // Favourites (`:308`): the flag lives on the list entry, and reaching a board through
+    // Favourites (`:346`): the flag lives on the list entry, and reaching a board through
     // the global word first is what materialises the entry.
     let mut dropped = Dropped::default();
     for sid in db.favorite_sids(uid).await? {

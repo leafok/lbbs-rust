@@ -36,14 +36,14 @@ use crate::session::Session;
 /// `USER_MONEY_MAX` (`money.h:14`), one billion.
 pub const USER_MONEY_MAX: i32 = 1_000_000_000;
 
-/// `BBS_user_money` (`:21`), the balance as this game last read it.
+/// `BBS_user_money` (`:22`), the balance as this game last read it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Wallet {
     balance: i32,
 }
 
 impl Wallet {
-    /// [`money_balance`] (`:23-26`): the number the status line prints, not the number in the
+    /// [`money_balance`] (`:24-27`): the number the status line prints, not the number in the
     /// column.
     pub fn balance(&self) -> i32 {
         self.balance
@@ -56,7 +56,7 @@ impl Wallet {
     }
 }
 
-/// `money_refresh` (`:203-239`): the one money call that runs outside a transaction, and the one
+/// `money_refresh` (`:205-241`): the one money call that runs outside a transaction, and the one
 /// `chicken_main` (`chicken.c:63-65`) refuses to start the game without.
 pub async fn money_refresh(session: &Session, wallet: &mut Wallet) -> i32 {
     match session.state.db.game_money(session.privs.uid).await {
@@ -71,13 +71,13 @@ pub async fn money_refresh(session: &Session, wallet: &mut Wallet) -> i32 {
     0
 }
 
-/// `money_deposit` (`:28-116`). Returns the amount actually put in the account, which is less
+/// `money_deposit` (`:28-118`). Returns the amount actually put in the account, which is less
 /// than `money` once the balance sits under `USER_MONEY_MAX`, `0` for an amount that is not
 /// positive, `-1` for a database that could not be reached or asked, and `-2` for an account
 /// already at or over the billion.
 pub async fn money_deposit(session: &Session, wallet: &mut Wallet, money: i32) -> i32 {
     if money <= 0 {
-        // `:36-39`: before `db_open`, so before any SQL.
+        // `:37-40`: before `db_open`, so before any SQL.
         return 0;
     }
     let uid = session.privs.uid;
@@ -97,11 +97,11 @@ pub async fn money_deposit(session: &Session, wallet: &mut Wallet, money: i32) -
             return -1;
         }
     };
-    // `:74-77`: `BBS_user_money` is only overwritten when a row came back.
+    // `:76-79`: `BBS_user_money` is only overwritten when a row came back.
     let balance = read.unwrap_or(wallet.balance);
 
     let Some((next, credited)) = credit(balance, money) else {
-        // `:90-94`: nothing is written, and the transaction C never started is never committed.
+        // `:92-96`: nothing is written, and the transaction C never started is never committed.
         return -2;
     };
 
@@ -118,7 +118,7 @@ pub async fn money_deposit(session: &Session, wallet: &mut Wallet, money: i32) -
     credited
 }
 
-/// `money_withdraw` (`:118-201`). Returns the amount taken out — the whole sum or nothing —
+/// `money_withdraw` (`:120-203`). Returns the amount taken out — the whole sum or nothing —
 /// `0` for an amount that is not positive, `-1` for a database error, and `-2` for a balance
 /// that will not cover it.
 pub async fn money_withdraw(session: &Session, wallet: &mut Wallet, money: i32) -> i32 {
@@ -145,7 +145,7 @@ pub async fn money_withdraw(session: &Session, wallet: &mut Wallet, money: i32) 
     let balance = read.unwrap_or(wallet.balance);
 
     let Some((next, taken)) = debit(balance, money) else {
-        // `:175-179`: `No enough balance`, no `UPDATE`.
+        // `:177-181`: `No enough balance`, no `UPDATE`.
         return -2;
     };
 
@@ -162,7 +162,7 @@ pub async fn money_withdraw(session: &Session, wallet: &mut Wallet, money: i32) 
     taken
 }
 
-/// The three branches of `:80-94`. `None` is the `-2` of `:90-94`: an account already at the
+/// The three branches of `:82-96`. `None` is the `-2` of `:92-96`: an account already at the
 /// cap, which C reports before it writes anything.
 fn credit(balance: i32, money: i32) -> Option<(i32, i32)> {
     if balance + money < USER_MONEY_MAX {
@@ -174,7 +174,7 @@ fn credit(balance: i32, money: i32) -> Option<(i32, i32)> {
     }
 }
 
-/// The test of `:170-179`. `None` is the `-2` of `:175-179`.
+/// The test of `:172-181`. `None` is the `-2` of `:177-181`.
 fn debit(balance: i32, money: i32) -> Option<(i32, i32)> {
     if balance >= money {
         Some((balance - money, money))

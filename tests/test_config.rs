@@ -3,15 +3,34 @@ use super::*;
 #[test]
 fn parses_live_style_config_with_crlf_and_comments() {
     let text = "bbs_id LBBS-devel\r\nbbs_name MyBBS\r\nbbs_port 2323\r\n\
+                    bbs_editor_scroll_region 1\r\n\
                     bbs_max_client 1000 # Keep it as low as possible\r\n\
                     bbs_start_dt 2000-10-30\r\nbbs_sys_id 600\r\n\r\n";
     let (cfg, warns) = parse(text);
     assert_eq!(cfg.bbs_id, "LBBS-devel");
     assert_eq!(cfg.bbs_name, "MyBBS");
     assert_eq!(cfg.telnet_port, 2323);
+    assert!(
+        cfg.editor_scroll_region,
+        "bbs_editor_scroll_region 1 turns the region on"
+    );
     assert_eq!(cfg.max_client, 1000);
     assert_eq!(cfg.start_dt, "2000年10月30日");
     assert_eq!(cfg.sys_id, 600);
+    assert!(warns.0.is_empty(), "{warns:?}");
+}
+
+/// `init.c:145-153` (`5da34eb`): a toggle, not a number — anything but `0` and `1` is reported and
+/// left off, because an unverified DECSTBM client is exactly the case the switch exists for.
+#[test]
+fn editor_scroll_region_outside_the_toggle_falls_back_to_off() {
+    let (cfg, warns) = parse("bbs_editor_scroll_region 7\n");
+    assert!(!cfg.editor_scroll_region);
+    assert_eq!(warns.0.len(), 1);
+    assert!(warns.0[0].starts_with("Ignore config bbs_editor_scroll_region"));
+
+    let (cfg, warns) = parse("bbs_editor_scroll_region 0\n");
+    assert!(!cfg.editor_scroll_region);
     assert!(warns.0.is_empty(), "{warns:?}");
 }
 

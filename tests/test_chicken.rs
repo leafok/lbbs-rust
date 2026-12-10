@@ -85,7 +85,7 @@ macro_rules! page {
     }
 
 /// The fifteen fields `save_chicken` writes come back out of [`Chicken::parse`] unchanged, and
-/// the line is the one `fprintf` of `:151-152` would have written: space separated, one space
+/// the line is the one `fprintf` of `:153-154` would have written: space separated, one space
 /// after the name.
 #[test]
 fn the_record_round_trips_through_its_own_line() {
@@ -111,11 +111,11 @@ fn the_record_round_trips_through_its_own_line() {
     let line = chicken.line();
     assert_eq!(
         line, "37 21 11 4 130 1 9 2 6 3 12 7 8 2 小花 ",
-        "the field order of `:151-152`"
+        "the field order of `:153-154`"
     );
     let (back, fields) = Chicken::parse(line.as_bytes());
     assert_eq!(back, chicken);
-    assert_eq!(fields, 15, "the count `:121` compares against");
+    assert_eq!(fields, 15, "the count `:123` compares against");
 }
 
 /// `%s` reads one token, so a record with anything after the name has it ignored — which is what
@@ -127,7 +127,7 @@ fn a_sixteenth_field_is_not_part_of_the_name() {
     assert_eq!(chicken.name, "小鸡".as_bytes());
     assert_eq!(fields, 15, "fifteen were matched and the rest left unread");
 
-    // A line with too few fields is the `Error in chicken data` of `:121-124`, and the numbers it
+    // A line with too few fields is the `Error in chicken data` of `:123-126`, and the numbers it
     // does not carry read as the `0` `c_atoi` answers.
     let (short, fields) = Chicken::parse(b"5 6 7 ");
     assert_eq!(fields, 3);
@@ -136,7 +136,7 @@ fn a_sixteenth_field_is_not_part_of_the_name() {
     assert!(short.name.is_empty());
 }
 
-/// The eight `case` groups of `:256-384`, the ages above sixteen that take the 大怪鸟 of `:388`
+/// The eight `case` groups of `:263-422`, the ages above sixteen that take the 大怪鸟 of `:426`
 /// instead, and the shape of a `switch` that has no `default` to catch either.
 #[test]
 fn the_picture_is_chosen_by_the_age_c_switches_on() {
@@ -166,7 +166,7 @@ fn the_picture_is_chosen_by_the_age_c_switches_on() {
     );
 }
 
-/// A record on disk, aged by the calendar: see the note on `:127-134` in the header.
+/// A record on disk, aged by the calendar: see the note on `:129-136` in the header.
 async fn age_of(root: &Path) -> Chicken {
     let (loaded, _) = page!(root, [], |term, session, path| load_chicken(
         &mut term,
@@ -176,7 +176,7 @@ async fn age_of(root: &Path) -> Chicken {
     loaded.expect("the record is there")
 }
 
-/// `:127-134` counts whole months since the birthday without forgetting the years, and a span
+/// `:129-136` counts whole months since the birthday without forgetting the years, and a span
 /// that is negative because this year's birthday has not come round gets the year back.
 #[tokio::test]
 async fn the_age_is_the_calendar_subtraction_of_load_chicken() {
@@ -213,7 +213,7 @@ async fn the_age_is_the_calendar_subtraction_of_load_chicken() {
     );
     assert_eq!(age_of(&root).await.age, now.day() as i32 - 1);
 
-    // Born on the 28th, looked at before the 28th: the span is negative, and `:131-134` makes
+    // Born on the 28th, looked at before the 28th: the span is negative, and `:133-136` makes
     // it the year-and-a-bit that has actually passed rather than a subtraction below zero.
     let root = self::root("age-negative");
     write_record(
@@ -234,15 +234,15 @@ async fn the_age_is_the_calendar_subtraction_of_load_chicken() {
         assert_eq!(
             picture(chicken.age),
             None,
-            "and an age past the last `case` of `:256-384` draws nothing"
+            "and an age past the last `case` of `:263-422` draws nothing"
         );
     } else {
         assert_eq!(chicken.age, now.day() as i32 - 28);
     }
 }
 
-/// `save_chicken` (`:153-160`) cuts the file to the length it has just written, so a chicken
-/// renamed shorter takes the tail of the longer name away with it. Before `:153-160` the debris
+/// `save_chicken` (`:155-162`) cuts the file to the length it has just written, so a chicken
+/// renamed shorter takes the tail of the longer name away with it. Before `:155-162` the debris
 /// stayed in the record, harmless only because `%s` stops at the first space.
 #[tokio::test]
 async fn a_shorter_record_cuts_the_tail_of_the_longer_one() {
@@ -273,7 +273,7 @@ async fn a_shorter_record_cuts_the_tail_of_the_longer_one() {
     assert_eq!(fields, 15);
 }
 
-/// `:145-149`: the record `save_chicken` cannot open is the record it does not write. Before
+/// `:147-151`: the record `save_chicken` cannot open is the record it does not write. Before
 /// `c96f842` the `FILE *` went to `fprintf` unchecked, so this is the line the daemon used to
 /// take down with it.
 #[tokio::test]
@@ -291,7 +291,7 @@ async fn a_record_that_cannot_be_opened_is_not_written() {
     assert!(!path.exists(), "and no record appears in its place");
 }
 
-/// `chictime` (`:41`) is read by `show_chicken` (`:223-231`) and assigned by no line of
+/// `chictime` (`:42`) is read by `show_chicken` (`:225-233`) and assigned by no line of
 /// `chicken.c`, so the thinning and dirtying it gates cannot happen: nothing that reaches the
 /// field can raise it past 200.
 #[test]
@@ -313,7 +313,7 @@ fn a_sale_is_worth_what_c_adds_up() {
     assert_eq!(price(1, 1, 1, 1, 1), 10 + 7 + 10 + 1 + 10);
 }
 
-/// `srand(time(NULL))` and `rand() % 3` (`:798-799`): the chicken has one hand per second, and it
+/// `srand(time(NULL))` and `rand() % 3` (`:834-835`): the chicken has one hand per second, and it
 /// keeps it for every guess made inside that second.
 #[test]
 fn the_chicken_holds_one_hand_per_second() {
@@ -327,7 +327,7 @@ fn the_chicken_holds_one_hand_per_second() {
     assert_eq!(seen, [true, true, true], "and all three hands come up");
 }
 
-/// `guess` (`:783-852`): the outcome table of `:818-848`, driven by a seed chosen for the hand it
+/// `guess` (`:819-888`): the outcome table of `:854-884`, driven by a seed chosen for the hand it
 /// gives the chicken rather than by the clock.
 #[tokio::test]
 async fn the_guess_table_moves_the_record_the_way_c_writes_it() {
@@ -336,7 +336,7 @@ async fn the_guess_table_moves_the_record_the_way_c_writes_it() {
     let rock = (0..200u64).find(|s| opponent(*s) == 1).unwrap();
     let cloth = (0..200u64).find(|s| opponent(*s) == 2).unwrap();
 
-    // 石头 against the chicken's 石头 is the `tie()` of `:834`, and `tie` of `865-872` takes no
+    // 石头 against the chicken's 石头 is the `tie()` of `:870`, and `tie` of `865-872` takes no
     // record: the verdict line is all that changes.
     let mut chicken = hen("猜拳");
     let (ret, screen) = page!(&root, [b"2", b" "], |term, session, path| async {
@@ -353,8 +353,8 @@ async fn the_guess_table_moves_the_record_the_way_c_writes_it() {
         "a tie moves nothing"
     );
 
-    // 布 against 布 ties the same way (`:845`), and 石头 against 剪刀 is the `win_c()` of `:832`,
-    // which counts the hand for the player at `:854-863`.
+    // 布 against 布 ties the same way (`:881`), and 石头 against 剪刀 is the `win_c()` of `:868`,
+    // which counts the hand for the player at `:890-899`.
     let mut chicken = hen("猜拳");
     page!(&root, [b"3", b" "], |term, session, path| guess(
         &mut term,
@@ -371,8 +371,8 @@ async fn the_guess_table_moves_the_record_the_way_c_writes_it() {
     ));
     assert_eq!((chicken.winn, chicken.losee), (1, 0), "the player won");
 
-    // 剪刀 against 石头 is the `lose()` of `:825`, which counts against the player and pays the
-    // chicken two happiness (`:875-884`).
+    // 剪刀 against 石头 is the `lose()` of `:861`, which counts against the player and pays the
+    // chicken two happiness (`:911-920`).
     let mut chicken = hen("猜拳");
     page!(&root, [b"1", b" "], |term, session, path| guess(
         &mut term,
@@ -383,7 +383,7 @@ async fn the_guess_table_moves_the_record_the_way_c_writes_it() {
     assert_eq!(chicken.happy, 2, "and is happier for it");
 }
 
-/// An answer that is not one of the three hands leaves at `:793-796`: no chicken hand is drawn,
+/// An answer that is not one of the three hands leaves at `:829-832`: no chicken hand is drawn,
 /// no verdict, no counter.
 #[tokio::test]
 async fn a_hand_that_is_not_one_of_three_is_not_a_hand() {
@@ -393,15 +393,15 @@ async fn a_hand_that_is_not_one_of_three_is_not_a_hand() {
         let ret = guess(&mut term, &mut chicken, 7).await;
         (ret, ())
     });
-    assert_eq!(ret.0, -1, "the error input of `:793-796`");
+    assert_eq!(ret.0, -1, "the error input of `:829-832`");
     assert!(screen.contains("[1]-剪刀 [2]-石头 [3]-布: "), "{screen}");
     assert!(!screen.contains("小鸡:"), "{screen}");
     assert_eq!((chicken.winn, chicken.losee), (0, 0));
 }
 
-/// `create_a_egg` (`:167-219`) with nothing typed: `name_tmp` starts as `宝宝` (`:177`) and
+/// `create_a_egg` (`:169-221`) with nothing typed: `name_tmp` starts as `宝宝` (`:179`) and
 /// `get_data` counts the buffer it leaves behind, so Enter alone is a name. The egg weighs twice
-/// the hour it was laid in and starts with ten meals and five snacks (`:204-205`).
+/// the hour it was laid in and starts with ten meals and five snacks (`:206-207`).
 #[tokio::test]
 async fn an_egg_nobody_named_is_called_baby() {
     let root = root("egg-default");
@@ -442,11 +442,11 @@ async fn an_egg_nobody_named_is_called_baby() {
     );
     assert!(
         log.contains(&format!("[{}/{}  ", now.month0() as i32 + 1, now.day())),
-        "the stamp of `:212-216` is the hour the page opened, not the minute the name landed: {log}"
+        "the stamp of `:214-218` is the hour the page opened, not the minute the name landed: {log}"
     );
 }
 
-/// A name the filter knows is masked (`:185-193`) and asked again — and since `:191` empties the
+/// A name the filter knows is masked (`:187-195`) and asked again — and since `:193` empties the
 /// buffer the prompt is prefilled from, the masked text is never offered back as an answer: the
 /// second round opens blank, an Enter there is no name, and only a clean third answer counts.
 #[tokio::test]
@@ -480,7 +480,7 @@ async fn a_masked_name_is_emptied_and_asked_again() {
     );
     assert!(
         !screen.contains('*'),
-        "the mask of `:191` stays inside the buffer that is then emptied: {screen}"
+        "the mask of `:193` stays inside the buffer that is then emptied: {screen}"
     );
     assert_eq!(
         screen.matches("帮小鸡取个好名字: ").count(),
@@ -495,7 +495,7 @@ async fn a_masked_name_is_emptied_and_asked_again() {
     assert_eq!(
         chicken.name,
         "花花".as_bytes(),
-        "the masked buffer is never the one `:194` copies"
+        "the masked buffer is never the one `:196` copies"
     );
     let log = log_lines(&root);
     assert!(
@@ -508,9 +508,9 @@ async fn a_masked_name_is_emptied_and_asked_again() {
     );
 }
 
-/// `:109-113`: an egg that cannot be opened again after it was laid is reported and the game
+/// `:111-115`: an egg that cannot be opened again after it was laid is reported and the game
 /// refused. The record it leaves on disk stays the egg — unparsed, unsaved — and the
-/// `Error in chicken data` of `:121-124` is never reached because there is no handle to read
+/// `Error in chicken data` of `:123-126` is never reached because there is no handle to read
 /// through. A process the kernel never refuses — root — cannot answer this, and says so.
 #[test]
 fn an_egg_that_cannot_be_read_back_refuses_the_game() {
@@ -581,7 +581,7 @@ fn write_badwords(name: &str, body: &str) -> PathBuf {
     path
 }
 
-/// Clearing the line with `ESC` is not an answer: the loop of `:181-197` asks again, and the
+/// Clearing the line with `ESC` is not an answer: the loop of `:183-199` asks again, and the
 /// name typed after it is the name the egg gets.
 #[tokio::test]
 async fn clearing_the_name_asks_again() {
@@ -605,7 +605,7 @@ async fn clearing_the_name_asks_again() {
     );
 }
 
-/// `[1]` with an empty store (`:527-531`) is `pressany(5)` and nothing else: `没食物啦..` over the
+/// `[1]` with an empty store (`:532-536`) is `pressany(5)` and nothing else: `没食物啦..` over the
 /// menu, one key, and the numbers untouched.
 #[tokio::test]
 async fn an_empty_food_store_is_the_only_answer() {
@@ -641,7 +641,7 @@ async fn an_empty_food_store_is_the_only_answer() {
     );
 }
 
-/// A meal is the arithmetic of `:547-557`: one food, one fatigue, one satisfaction, and weight by
+/// A meal is the arithmetic of `:551-561`: one food, one fatigue, one satisfaction, and weight by
 /// `5 - age` while the chicken is under five — which is why a chicken whose birthday has not come
 /// this month (`age` negative) gains more than five.
 #[tokio::test]
@@ -671,7 +671,7 @@ async fn a_meal_fattens_a_young_chicken_by_its_age() {
     assert!(again, "the meal is not an exit");
     assert!(
         screen.contains("Ｃｏｋｅ"),
-        "the scene of `:535-543`: {screen}"
+        "the scene of `:612-620`: {screen}"
     );
     assert!(screen.contains("我在吃饭"), "pressany(0): {screen}");
     assert_eq!(
@@ -680,7 +680,7 @@ async fn a_meal_fattens_a_young_chicken_by_its_age() {
     );
     assert_eq!(chicken.weight, 13, "10 + (5 - 2)");
 
-    // Past five it is the single gram of `:556`.
+    // Past five it is the single gram of `:560`.
     let mut grown = Chicken {
         food: 3,
         weight: 10,
@@ -723,7 +723,7 @@ async fn a_meal_fattens_a_young_chicken_by_its_age() {
     assert_eq!(backdated.weight, 22);
 }
 
-/// Two hundred and one grams is the `death()` of `:570-573`, which the chicken reaches through
+/// Two hundred and one grams is the `death()` of `:574-577`, which the chicken reaches through
 /// both warnings: `太重了啦..肥鸡~~` at a hundred and one, `鸡撑晕了~~` at a hundred and fifty-one,
 /// and no message at all past two hundred — just `呜...小鸡挂了....` and a new egg to name.
 #[tokio::test]
@@ -765,7 +765,7 @@ async fn a_chicken_stuffed_past_two_hundred_grams_dies() {
     assert!(log.contains("养了一只叫 \x1b[33m宝宝新鸡"), "{log}");
 }
 
-/// `[3]` is the cleaned coop of `:606-623`: five fatigue for nothing, and `clean` back to zero.
+/// `[3]` is the cleaned coop of `:610-627`: five fatigue for nothing, and `clean` back to zero.
 #[tokio::test]
 async fn cleaning_the_coop_costs_five_fatigue() {
     let root = root("clean");
@@ -793,7 +793,7 @@ async fn cleaning_the_coop_costs_five_fatigue() {
     assert_eq!((chicken.clean, chicken.tiredstrong), (0, 6));
 }
 
-/// `[6]` asks the database for twenty 糖糖 before it fills the store (`:632-645`). With nothing
+/// `[6]` asks the database for twenty 糖糖 before it fills the store (`:636-661`). With nothing
 /// behind it — the `-1` [`crate::money`] answers when the `BEGIN` fails — the screen says
 /// `糖果不足!!`, and `food` and the cached balance both stay where they were.
 #[tokio::test]
@@ -831,7 +831,7 @@ async fn a_shop_the_database_cannot_answer_sells_nothing() {
     );
 }
 
-/// `[t]` is the same test for fifty 糖糖 (`:695-708`): a database that cannot answer leaves the
+/// `[t]` is the same test for fifty 糖糖 (`:711-726`): a database that cannot answer leaves the
 /// fatigue exactly where the rest of the screen said it should go.
 #[tokio::test]
 async fn resting_costs_money_or_does_not_happen() {
@@ -857,11 +857,11 @@ async fn resting_costs_money_or_does_not_happen() {
     assert!(screen.contains("糖果不足!!"), "{screen}");
     assert_eq!(
         chicken.tiredstrong, 30,
-        "`tiredstrong = 0` of `:706` is only for the payer"
+        "`tiredstrong = 0` of `:724` is only for the payer"
     );
 }
 
-/// `[9]` under five is the refusal of `:681-687`, and the negative ages `load_chicken` can
+/// `[9]` under five is the refusal of `:697-703`, and the negative ages `load_chicken` can
 /// produce are under five too.
 #[tokio::test]
 async fn a_minor_cannot_be_sold() {
@@ -974,7 +974,7 @@ async fn only_a_lowercase_y_sells() {
     }
 }
 
-/// `[k]` is the case arm of `:692-694`, which calls `death()` (`:741-768`): the log line, `呜...小鸡挂了....`,
+/// `[k]` is the case arm of `:708-710`, which calls `death()` (`:777-804`): the log line, `呜...小鸡挂了....`,
 /// `笨史了...赶出系统...`, one key, the record unlinked and a new egg hatched in its place — the
 /// naming prompt arriving in the middle of the action that asked for the kill.
 #[tokio::test]
@@ -1018,8 +1018,8 @@ async fn a_killed_chicken_hatches_a_new_egg() {
     assert!(log.contains("的小鸡 \x1b[33m旧鸡  \x1b[36m挂了~~"), "{log}");
 }
 
-/// `[c]` renames from the name the record already has (`:710-713`), and unlike the naming loop a
-/// hit leaves the old name in place: `:721-725` only copies when the count is nothing.
+/// `[c]` renames from the name the record already has (`:728-731`), and unlike the naming loop a
+/// hit leaves the old name in place: `:757-761` only copies when the count is nothing.
 #[tokio::test]
 async fn a_bad_rename_keeps_the_name_it_had() {
     let root = root("rename");
@@ -1085,7 +1085,7 @@ async fn a_bad_rename_keeps_the_name_it_had() {
     );
 }
 
-/// `[5]` is `situ()` (`:886-902`): the record printed from both sides, and `pressany(4)` when the
+/// `[5]` is `situ()` (`:922-938`): the record printed from both sides, and `pressany(4)` when the
 /// player is ahead or level, `pressany(3)` when behind.
 #[tokio::test]
 async fn the_record_is_read_from_both_sides() {
@@ -1137,8 +1137,8 @@ async fn the_record_is_read_from_both_sides() {
     assert!(screen.contains("笨蛋..输给鸡?"), "pressany(3): {screen}");
 }
 
-/// Any other byte at the question (`:731`) is no action at all, and `q` is the only answer that
-/// stops the loop without redrawing (`:728-730`).
+/// Any other byte at the question (`:767`) is no action at all, and `q` is the only answer that
+/// stops the loop without redrawing (`:764-766`).
 #[tokio::test]
 async fn an_unknown_answer_only_redraws_and_q_leaves() {
     let root = root("menu");
@@ -1167,7 +1167,7 @@ async fn an_unknown_answer_only_redraws_and_q_leaves() {
     assert!(screen.contains("要做些什么呢?: "), "{screen}");
     assert!(
         screen.contains("c 改名字   k 杀鸡   t 消除非疲劳($50)   q 退出"),
-        "the help bar of `:485-486`: {screen}"
+        "the help bar of `:523-524`: {screen}"
     );
     assert!(
         screen.contains("重量:20"),
@@ -1176,7 +1176,7 @@ async fn an_unknown_answer_only_redraws_and_q_leaves() {
     assert_eq!(chicken, before, "and changed nothing");
 }
 
-/// `:473-484`: a size the transport recorded before the menu opened is taken at the loop top,
+/// `:511-522`: a size the transport recorded before the menu opened is taken at the loop top,
 /// and the fixed layout is cleared and painted again — help bar on row 23 included.
 #[tokio::test]
 async fn a_size_recorded_at_entry_repaints_the_menu() {
@@ -1226,7 +1226,7 @@ async fn a_size_recorded_at_entry_repaints_the_menu() {
     );
 }
 
-/// `:494-504`: a resize that arrives while the question waits is answered inside the menu —
+/// `:532-542`: a resize that arrives while the question waits is answered inside the menu —
 /// clear, paint, and ask again, with the choice still to come.
 #[tokio::test]
 async fn a_window_change_at_the_question_repaints_and_asks_again() {
@@ -1281,7 +1281,7 @@ async fn a_window_change_at_the_question_repaints_and_asks_again() {
     );
 }
 
-/// A chicken past twenty fatigue is told so (`:518-524`) before whatever it was asked to do runs —
+/// A chicken past twenty fatigue is told so (`:518-529`) before whatever it was asked to do runs —
 /// the rest screen does not replace the action, it prints over the top of the screen.
 #[tokio::test]
 async fn the_rest_screen_is_painted_before_the_answer_counts() {
@@ -1321,7 +1321,7 @@ async fn the_rest_screen_is_painted_before_the_answer_counts() {
     );
 }
 
-/// `show_chicken` (`:221-417`): the numbers of `:237-251`, with 糖糖 right-aligned in eight like
+/// `show_chicken` (`:223-455`): the numbers of `:239-258`, with 糖糖 right-aligned in eight like
 /// `%8d`, the picture `age` picks, and the two menu rows.
 #[tokio::test]
 async fn the_status_line_carries_the_wallet_and_the_record() {
@@ -1373,7 +1373,7 @@ async fn the_status_line_carries_the_wallet_and_the_record() {
     );
 }
 
-/// The smell warning of `:404-411` is the only place `show_chicken` stops for a key: past ten
+/// The smell warning of `:442-449` is the only place `show_chicken` stops for a key: past ten
 /// `便便` the row `便便好多..臭臭...` appears at `moveto(10, 30)` and the redraw waits for the
 /// reader.
 #[tokio::test]
@@ -1396,8 +1396,8 @@ async fn a_dirty_coop_interrupts_the_redraw() {
         "and the rows below it still came: {screen}"
     );
 
-    // Fifteen is `:408-409`: the death is announced over the warning, mid-draw — and the
-    // `press_any_key()` of `:410` still waits for the reader afterwards, because the branch was
+    // Fifteen is `:446-447`: the death is announced over the warning, mid-draw — and the
+    // `press_any_key()` of `:448` still waits for the reader afterwards, because the branch was
     // taken on the old `clean` and the new egg's zero does not close it.
     let root = self::root("show-dead");
     let mut dying = Chicken {
@@ -1423,8 +1423,8 @@ async fn a_dirty_coop_interrupts_the_redraw() {
     );
 }
 
-/// `weight < 0` (`:232-235`) is the other way into `death`, and it is checked before anything is
-/// drawn: the screen gets no status line at all, only the two rows of `:760-761` and a new egg.
+/// `weight < 0` (`:234-237`) is the other way into `death`, and it is checked before anything is
+/// drawn: the screen gets no status line at all, only the two rows of `:796-797` and a new egg.
 #[tokio::test]
 async fn a_starved_chicken_dies_before_the_screen() {
     let root = root("show-thin");
@@ -1447,12 +1447,12 @@ async fn a_starved_chicken_dies_before_the_screen() {
     assert!(screen.contains("呜...小鸡挂了...."), "{screen}");
     assert!(
         !screen.contains("重量:-1"),
-        "the status line of `:237-251` never ran: {screen}"
+        "the status line of `:239-258` never ran: {screen}"
     );
     assert_eq!(chicken.name, "宝宝新鸡".as_bytes());
 }
 
-/// The `switch` of `:256-384` covers nothing above sixteen, and `:388-402` is the 大怪鸟 that
+/// The `switch` of `:263-422` covers nothing above sixteen, and `:426-440` is the 大怪鸟 that
 /// answers for all of it: one picture for every age past sixteen, whatever the number.
 #[tokio::test]
 async fn anything_past_sixteen_is_the_same_monster() {

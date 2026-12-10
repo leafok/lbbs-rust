@@ -54,7 +54,7 @@ fn text(outcome: &Outcome) -> Vec<u8> {
     }
 }
 
-/// `(C)` is the `goto cleanup` of `:138-143` that leaves `ret` at zero: no update, and the
+/// `(C)` is the `goto cleanup` of `:140-145` that leaves `ret` at zero: no update, and the
 /// text the editor holds is never even saved out of it.
 #[tokio::test]
 async fn cancelling_leaves_the_text_unsaved() {
@@ -68,7 +68,7 @@ async fn cancelling_leaves_the_text_unsaved() {
     assert!(screen.contains("取消更改..."), "{screen}");
 }
 
-/// `CR` and `(S)` are one case of the switch (`:107-108`), and an answer that passes the line
+/// `CR` and `(S)` are one case of the switch (`:109-110`), and an answer that passes the line
 /// count is the `break` C follows with its update — with the text as the editor holds it.
 #[tokio::test]
 async fn an_answer_of_save_hands_the_text_to_the_update() {
@@ -79,8 +79,8 @@ async fn an_answer_of_save_hands_the_text_to_the_update() {
     assert_eq!(count(&screen, "再编辑? [S]: "), 1, "{screen}");
 }
 
-/// A key that is none of the four (`:147-148`) redraws the same question, and `(E)` goes back
-/// through the editor (`:144-146`) before it asks again.
+/// A key that is none of the four (`:149-150`) redraws the same question, and `(E)` goes back
+/// through the editor (`:146-148`) before it asks again.
 #[tokio::test]
 async fn an_invalid_answer_asks_the_same_question_again() {
     let (outcome, screen) = round(
@@ -99,7 +99,7 @@ async fn an_invalid_answer_asks_the_same_question_again() {
 }
 
 /// Eleven display lines are one more than the ten the screen allows, and the `ch = 'E'` of
-/// `:134-135` sends the reader back to the editor rather than out to the update.
+/// `:136-137` sends the reader back to the editor rather than out to the update.
 #[tokio::test]
 async fn too_many_lines_returns_to_the_editor() {
     let long = "行1234567890\n".repeat(11);
@@ -131,8 +131,8 @@ async fn nine_lines_are_within_the_limit() {
     assert!(!screen.contains("超过限制"), "{screen}");
 }
 
-/// The tenth line closes the text with the newline that gives the eleventh, which `:127` and
-/// `:302` count against their limit of ten.
+/// The tenth line closes the text with the newline that gives the eleventh, which `:129` and
+/// `:340` count against their limit of ten.
 #[tokio::test]
 async fn a_tenth_line_is_the_empty_one_after_it() {
     let ten = "行1234567890\n".repeat(10);
@@ -190,7 +190,7 @@ async fn a_shutdown_between_rounds_hands_the_last_text_to_the_caller() {
 }
 
 /// The same fall-out with nothing behind it: C's `intro` was never written to, so the loop
-/// reports an empty save. `:154-157` is what keeps that empty text out of the column.
+/// reports an empty save. `:156-159` is what keeps that empty text out of the column.
 #[tokio::test]
 async fn a_shutdown_before_the_first_round_saves_nothing() {
     let (client, server) = Pipe::new();
@@ -231,8 +231,8 @@ async fn only_a_running_daemon_writes_the_text() {
     assert_eq!(kept_for_writing(&session, b"line one\n".to_vec()), None);
 }
 
-/// The save buffer of `:109` is the same 4 KB as the column, and a text past it is the `-3`
-/// of `:110-115`: the length of the text is what fails, not the number of lines it makes.
+/// The save buffer of `:111` is the same 4 KB as the column, and a text past it is the `-3`
+/// of `:112-117`: the length of the text is what fails, not the number of lines it makes.
 #[tokio::test]
 async fn a_text_past_the_save_buffer_gives_up() {
     let long = "x\n".repeat(2049);
@@ -242,7 +242,7 @@ async fn a_text_past_the_save_buffer_gives_up() {
     assert!(!screen.contains("超过限制"), "{screen}");
 }
 
-/// `check_badwords(intro, '*')` (`:117`) masks the buffer the update reads from, so the
+/// `check_badwords(intro, '*')` (`:119`) masks the buffer the update reads from, so the
 /// column gets the censored text rather than what was typed.
 #[tokio::test]
 async fn the_saved_text_is_the_masked_one() {
@@ -283,7 +283,7 @@ async fn the_saved_text_is_the_masked_one() {
     std::fs::remove_file(&dict).unwrap();
 }
 
-/// The number gate of `user_sign_edit` (`:218-225`) stands in front of every query, which is
+/// The number gate of `user_sign_edit` (`:220-227`) stands in front of every query, which is
 /// what makes the two negative returns tellable apart on a session with no database: `-1` is
 /// the number, `-2` the query.
 #[tokio::test]
@@ -339,7 +339,7 @@ async fn the_introduction_screen_starts_at_its_query() {
     assert!(!screen.contains("再编辑"), "{screen}");
 }
 
-/// `:220-225` reads the number with `atoi`, so anything that is not one of three names no
+/// `:222-227` reads the number with `atoi`, so anything that is not one of three names no
 /// slot: the empty answer a timeout leaves, a negative, and a number past the list.
 #[test]
 fn only_three_numbers_are_slots() {

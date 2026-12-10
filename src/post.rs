@@ -48,7 +48,7 @@ use crate::term::Terminal;
 use crate::term::key::{KEY_ESC, KEY_NULL, KEY_TIMEOUT};
 use crate::text;
 
-/// The four arena fields `article_del` reads (`:40`, `:155`, `:166-173`, `:191`, `:202`).
+/// The four arena fields `article_del` reads (`:41`, `:157`, `:168-175`, `:193`, `:204`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Deletable {
     pub aid: i32,
@@ -69,7 +69,7 @@ impl From<&Article> for Deletable {
 }
 
 /// The three figures a delete derives from "who deletes what": `m_del`, the experience delta,
-/// and the `bbs_article_op` letter (`:155`, `:166-173`, `:191`). An author pays 20 for a root
+/// and the `bbs_article_op` letter (`:157`, `:168-175`, `:193`). An author pays 20 for a root
 /// and 5 for a reply; a moderator takes 50 and 15 and leaves `m_del = 1` behind.
 pub fn delete_cost(target: &Deletable, uid: i32) -> (i32, i32, char) {
     let own = target.uid == uid;
@@ -264,10 +264,10 @@ pub async fn article_excerption_set(
         .await?;
     }
 
-    // C took the pool before committing and gave it back when a commit failed (`:208-269`), so
+    // C took the pool before committing and gave it back when a commit failed (`:210-276`), so
     // both the order and the revert are the original's. A pool that no longer holds the article
     // is C's `ret = -3`: no commit, and the dropped transaction undoes the SQL. The two `-3`s
-    // of `:221-224` and `:254-257` hand the write lock back on the way out, which is what
+    // of `:223-226` and `:261-264` hand the write lock back on the way out, which is what
     // `780e8ef` added; the guard here is a scope, so it has no path that could keep it.
     if let Err(err) = session
         .state
@@ -485,7 +485,7 @@ pub async fn article_post(
     }
 
     if session.state.is_exiting() {
-        // "Do not save data on shutdown" (`:219`).
+        // "Do not save data on shutdown" (`:221`).
         return Ok(false);
     }
 
@@ -651,7 +651,7 @@ pub async fn article_modify(
 
     let mut tx = session.state.db.begin().await?;
 
-    // The modified body is a new row, pointed at the article that already exists (`:666`).
+    // The modified body is a new row, pointed at the article that already exists (`:682`).
     let new_cid = db::insert_content(&mut tx, aid, &content).await?;
     db::apply_edit(&mut tx, aid, new_cid, content_display_length, reply_note).await?;
     db::log_article_op(&mut tx, aid, session.privs.uid, 'M', &session.hostaddr).await?;
@@ -719,7 +719,7 @@ pub async fn article_reply(
     let fixed = term.fixed_width();
     let mut title: Vec<u8> = Vec::new();
     let mut title_input = format!("Re: {}", target.title).into_bytes();
-    // The prefilled title is cut to what the prompt can show before it is ever drawn (`:798`).
+    // The prefilled title is cut to what the prompt can show before it is ever drawn (`:834`).
     let split = text::split_line(&title_input, TITLE_INPUT_MAX_LEN, false, fixed);
     title_input.truncate(split.bytes.min(title_input.len()));
 
@@ -750,7 +750,7 @@ pub async fn article_reply(
 
     let mut data = editor::EditorData::load(b"", fixed, term.cols());
     let mut sign_id = 0i32;
-    // A reply starts with notification off, unlike a new post (`:764` versus `:51`).
+    // A reply starts with notification off, unlike a new post (`:800` versus `:52`).
     let mut reply_note = false;
     let mut full_quote = false;
     let mut ch: u32 = KEY_T;
@@ -1026,7 +1026,7 @@ pub async fn article_reply(
 }
 
 /// `clearscr(); moveto(1, 1); prints(prompt); iflush();` and the key loop that follows it
-/// (`:50-78`). `yes` is the uppercase letter that accepts; `CR`, `ESC`, `N`, a timeout and a
+/// (`:50-80`). `yes` is the uppercase letter that accepts; `CR`, `ESC`, `N`, a timeout and a
 /// hung-up client all refuse, as they do in C.
 async fn ask(term: &mut Terminal, session: &Session, prompt: &str, yes: u32) -> bool {
     screen::clearscr(term);

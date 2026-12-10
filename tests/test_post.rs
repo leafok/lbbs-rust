@@ -77,7 +77,7 @@ fn the_digest_prices_a_topic_over_a_reply_and_an_original_over_a_reprint() {
     }
 }
 
-/// `:215-233` and `:248-265`: the pool update takes the board lock, gives it back, and takes it
+/// `:217-235` and `:255-272`: the pool update takes the board lock, gives it back, and takes it
 /// again to undo itself when the commit fails. `780e8ef` is the second `gives it back` — a
 /// toggle the pool refused while the lock was held used to leave the board locked for every
 /// session in the process. The port holds [`crate::state::AppState::board_mut`] in a scope, so
@@ -151,6 +151,7 @@ fn detached_session() -> Session {
         bbs_address: "127.0.0.1".into(),
         telnet_port: 2323,
         ssh_port: 2322,
+        editor_scroll_region: false,
         max_client: 10,
         max_client_per_ip: 2,
         start_dt: "2023-11-14".into(),

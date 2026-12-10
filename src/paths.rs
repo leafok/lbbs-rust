@@ -92,7 +92,7 @@ pub const SESSION_ID_LEN: usize = 32;
 pub const IP_ADDR_LEN: usize = 50;
 pub const MAX_USER_IDLE_TIME: u64 = 600;
 
-/// `BBS_user_off_line` (`bbs.c:43`) — the idle window the online list is filtered by. It is
+/// `BBS_user_off_line` (`bbs.c:44`) — the idle window the online list is filtered by. It is
 /// deliberately wider than `MAX_USER_IDLE_TIME`, which only expires a session's own lock.
 pub const USER_OFF_LINE_SECS: i64 = 900;
 

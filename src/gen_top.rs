@@ -4,11 +4,11 @@
 //! `var/bbs_top.txt` (`:11`) is the text the `T`op menu item pages through and `data_files_startup`
 //! preloads; `var/bbs_top_menu.conf` (`:12`) is the menu block the daemon appends to its menu set,
 //! whose `@LOCATE_ARTICLE` lines carry the same rendered rows so the screen and the menu cannot
-//! drift apart. Both come from one query (`:32-38`): the ten most-read articles of the recommended
+//! drift apart. Both come from one query (`:32-39`): the ten most-read articles of the recommended
 //! boards posted in the last week, ordered by digest first, then by reads plus replies, then by
 //! how often the piece was forwarded.
 //!
-//! The layout is `:14-30` for the headers, `:47-81` for one row and `:86-90` for the tail, and the
+//! The layout is `:14-31` for the headers, `:47-83` for one row and `:88-92` for the tail, and the
 //! whole thing is `buffer_text` and `buffer_menu` written out at the end.
 //!
 //! # Deviations from PHP
@@ -33,7 +33,7 @@ use sqlx::FromRow;
 use crate::batch::{self, Batch, Failure};
 use crate::paths::{CONF_TOP10_MENU, VAR_BBS_TOP};
 
-/// The query of `:32-38`. `section_config.recommend` narrows it to the boards the staff flagged,
+/// The query of `:32-39`. `section_config.recommend` narrows it to the boards the staff flagged,
 /// and `SUBDATE(NOW(), INTERVAL 7 DAY)` is evaluated by the server, in the session time zone
 /// `db_open` set.
 const SQL: &str = "SELECT AID, bbs.title AS title, sname,
@@ -50,7 +50,7 @@ const TEXT_HEADER: &str = concat!(
     "\n",
 );
 
-/// `S_TOP10`, the screen block the menu file ends with (`:17-22`). The heredoc's blank line before
+/// `S_TOP10`, the screen block the menu file ends with (`:18-23`). The heredoc's blank line before
 /// its terminator is not part of the string, which is why these blocks end after the last text
 /// line.
 const SCREEN_HEADER: &str = concat!(
@@ -59,7 +59,7 @@ const SCREEN_HEADER: &str = concat!(
     "                     \x1b[1;34m-----\x1b[37m=====\x1b[41;37m 本站十大热门话题 \x1b[40m=====\x1b[34m-----\x1b[m\n",
 );
 
-/// `M_TOP10`, `:24-30`.
+/// `M_TOP10`, `:25-31`.
 const MENU_HEADER: &str = concat!(
     "#---------------------------------------------------------------------\n",
     "%menu M_TOP10\n",
@@ -79,7 +79,7 @@ pub struct Entry {
     pub sub_dt: Option<NaiveDateTime>,
 }
 
-/// `:14-90`: the text file and the menu file the ten rows produce.
+/// `:14-92`: the text file and the menu file the ten rows produce.
 pub fn assemble(rows: &[Entry]) -> Result<(String, String), Failure> {
     let mut text = String::from(TEXT_HEADER);
     let mut screen = String::from(SCREEN_HEADER);
@@ -89,7 +89,7 @@ pub fn assemble(rows: &[Entry]) -> Result<(String, String), Failure> {
         let rank = index + 1;
         let (line_section, line_article) = render(row, rank)?;
 
-        // `:69-76`.
+        // `:71-78`.
         text.push_str(&line_section);
         text.push_str("\n  ");
         text.push_str(&line_article);
@@ -98,7 +98,7 @@ pub fn assemble(rows: &[Entry]) -> Result<(String, String), Failure> {
         screen.push_str(&line_section);
         screen.push_str("\n\n");
 
-        // `:73`: the row the article lands on is two lines per rank plus the two header lines.
+        // `:75`: the row the article lands on is two lines per rank plus the two header lines.
         menu.push_str(&format!(
             "@LOCATE_ARTICLE   {}, 3, 1, 0,   \"{}|{}\",    \"{}\"\n",
             rank * 2 + 2,
@@ -108,7 +108,7 @@ pub fn assemble(rows: &[Entry]) -> Result<(String, String), Failure> {
         ));
     }
 
-    // `:86-87`: the screen closes, and the menu file ends with it.
+    // `:88-89`: the screen closes, and the menu file ends with it.
     screen.push_str("%\n");
     menu.push_str("%\n");
     menu.push_str(&screen);
@@ -116,7 +116,7 @@ pub fn assemble(rows: &[Entry]) -> Result<(String, String), Failure> {
     Ok((text, menu))
 }
 
-/// `:50-67`, the two lines one ranking contributes: the board's row and the title's row.
+/// `:50-69`, the two lines one ranking contributes: the board's row and the title's row.
 fn render(row: &Entry, rank: usize) -> Result<(String, String), Failure> {
     let s_title = batch::text(&row.s_title);
     let sname = batch::text(&row.sname);
@@ -131,7 +131,7 @@ fn render(row: &Entry, rank: usize) -> Result<(String, String), Failure> {
         batch::format_datetime(&row.sub_dt, "M d H:i:s")
     );
 
-    // `:50`, then `:63-67`: sixty cells, padded out to sixty.
+    // `:51`, then `:65-69`: sixty cells, padded out to sixty.
     let title = batch::first_line(batch::text(&row.title), 60);
     let title_pad = batch::pad(60, batch::str_length(&title) as i64)?;
     let line_article =

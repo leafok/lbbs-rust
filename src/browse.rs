@@ -2,8 +2,8 @@
 //!
 //! Port of `src/section_list_display.c` plus the six list queries of
 //! `src/section_list_loader.c` (`query_section_articles` `981`, `locate_article_in_section`
-//! `:1076`, `last_article_in_section` `:1190`, `scan_unread_article_in_section` `:1232`,
-//! `scan_article_in_section_by_{uid,username,title}` `:1277`, `:1337`, `:1397`). The screen is
+//! `:1084`, `last_article_in_section` `:1198`, `scan_unread_article_in_section` `:1240`,
+//! `scan_article_in_section_by_{uid,username,title}` `:1285`, `:1345`, `:1405`). The screen is
 //! the list of `screen_list_rows()` rows under two header lines, the cursor a `>` in column 1;
 //! every key either moves that cursor, replaces the rows, or opens the article — which is the
 //! only place browsing marks a post read and the only place a thread gets starred. The page
@@ -79,7 +79,7 @@ pub const ROWS: usize = ARTICLE_LIMIT_PER_PAGE as usize;
 /// The first list row, `moveto(4 + i, 1)`.
 pub const FIRST_ROW: usize = 4;
 
-/// `BBS_section_list_load_interval` (`bbs.c:38`): how long a keyless listing may go before the
+/// `BBS_section_list_load_interval` (`bbs.c:39`): how long a keyless listing may go before the
 /// screen re-queries itself.
 pub const SECTION_LIST_LOAD_INTERVAL: i64 = 1;
 
@@ -137,10 +137,10 @@ pub enum SelectCmd {
 /// The negative returns of `section_list_display`, each of which C logs at the failing call.
 #[derive(Debug)]
 pub enum BrowseError {
-    /// `log_error("Section %s not found", sname)` (`:705`), and the same from a list query
+    /// `log_error("Section %s not found", sname)` (`:721`), and the same from a list query
     /// after the loader dropped the board out from under the listing.
     SectionNotFound,
-    /// `log_error("Forbid access to unauthorized section, sid=%d, uid=%d", …)` (`:711`).
+    /// `log_error("Forbid access to unauthorized section, sid=%d, uid=%d", …)` (`:729`).
     Forbidden { sid: i16, uid: i32 },
     /// `log_debug("Invalid page_id=%d, not in range [0, %d)")` (`section_list_loader.c:1024`).
     OutOfRange { sid: i16, page_id: i32 },
@@ -1199,7 +1199,7 @@ impl Listing {
 
         while !session.state.is_exiting() {
             // The window may have changed while a sub-screen (pager, editor, user info) owned
-            // the display; re-derive the page grid around the selected article (`:781-806`).
+            // the display; re-derive the page grid around the selected article (`:817-842`).
             match listing.resync(term).await {
                 changed if changed < 0 => return Ok(()),
                 changed if changed > 0 => listing.query(session)?,
@@ -1553,7 +1553,7 @@ impl Listing {
     }
 
     /// A 20-per-page location written on the current window's grid: C's
-    /// `section_list_locate` reads `screen_list_rows()` (`:131`) rather than the `page_size`
+    /// `section_list_locate` reads `screen_list_rows()` (`:133`) rather than the `page_size`
     /// the page in hand was built for, which is what lets a scan typed into a resized window
     /// land in the grid the list is about to draw.
     fn on_grid(&self, located: Located, page_size: i32) -> Located {
@@ -1780,7 +1780,7 @@ impl Listing {
         }
     }
 
-    /// The `VIEW_ARTICLE` arm (`:908-1141`): the reader, the keys its pager hands back, and the
+    /// The `VIEW_ARTICLE` arm (`:944-1188`): the reader, the keys its pager hands back, and the
     /// row the cursor ends on. `loop` is C's `do … while (loop)`, which keeps the reader open
     /// after a move that landed on another post.
     async fn read_article(

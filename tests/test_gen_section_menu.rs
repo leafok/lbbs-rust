@@ -88,7 +88,7 @@ fn ex_rows_put_the_generation_date_where_the_master_was() {
         )],
     }];
     let out = ex_class_menus(&groups).unwrap();
-    // `:283-295`: the block opens with the divider and the class's own `%menu` header.
+    // `:290-333`: the block opens with the divider and the class's own `%menu` header.
     assert!(out.starts_with("#---------------------------------------------------------------------\n%menu M_EX_Test\ntitle       0, 0, \"精华区 > 水区\"\n"));
     assert!(out.contains(&format!(
             "@LIST_EX_SECTION   4, 4, 1, 0,   \"Board\",    \"    12 ＋  Board{}[水区]{}板块{}2026.10.15\"\n",

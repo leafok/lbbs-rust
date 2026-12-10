@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! The class/section hierarchy the batch generators walk, ported from
-//! `utils/lib/section_list.inc.php` — `load_section_list` (`:3-69`), whose SQL is `:7-13` and
-//! whose grouping is `:29-63`.
+//! `utils/lib/section_list.inc.php` — `load_section_list` (`:3-71`), whose SQL is `:7-13` and
+//! whose grouping is `:29-65`.
 //!
 //! The PHP function takes two callables: a `$filter` that decides whether a section is in the
 //! output at all, and a `$udf_value_gen` that fetches whatever extra numbers the caller wants
@@ -45,7 +45,7 @@ pub struct Row {
     pub write_user_level: i16,
 }
 
-/// The `"name"`, `"title"` and friends PHP builds for a section (`:49-57`), minus its
+/// The `"name"`, `"title"` and friends PHP builds for a section (`:49-59`), minus its
 /// `udf_values`, which [`load`] keeps beside the section instead.
 #[derive(Debug, Clone)]
 pub struct Section {
@@ -57,7 +57,7 @@ pub struct Section {
     pub write_user_level: i16,
 }
 
-/// One entry of the hierarchy: `"cid"`, `"name"`, `"title"`, `"sections"` (`:34-40`).
+/// One entry of the hierarchy: `"cid"`, `"name"`, `"title"`, `"sections"` (`:35-41`).
 #[derive(Debug, Clone)]
 pub struct Group<T> {
     pub cid: i16,
@@ -106,7 +106,7 @@ where
     let mut sections: Vec<(Section, T)> = Vec::new();
 
     for row in rows {
-        // `:31-45`: the class closes when the id changes, and a class whose sections were all
+        // `:31-46`: the class closes when the id changes, and a class whose sections were all
         // filtered out is never opened — the guard is on the accumulated list, not on the id.
         if row.cid != last_cid {
             if !sections.is_empty() {
@@ -124,13 +124,13 @@ where
             last_title = text(&row.c_title);
         }
 
-        // `:47-58`: filter first, then the per-section values; a filtered row costs no query.
+        // `:47-60`: filter first, then the per-section values; a filtered row costs no query.
         if let Some(value) = inspect(row.clone()).await {
             sections.push((Section::from(&row), value));
         }
     }
 
-    // `:60-68`: the class still open when the result set ended.
+    // `:62-70`: the class still open when the result set ended.
     if !sections.is_empty() {
         groups.push(Group {
             cid: last_cid,

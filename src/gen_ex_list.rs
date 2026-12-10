@@ -1,21 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! The digest trees under `var/gen_ex/`, ported from `utils/bin/gen_ex_list.php`.
 //!
-//! One file per board, named by its `SID` (`:148`), holding a `%menu M_EX_<sid>_<fid>` block for
+//! One file per board, named by its `SID` (`:150`), holding a `%menu M_EX_<sid>_<fid>` block for
 //! the board's digest root and for every directory below it, plus the `S_EX_DIR` screen that
-//! `M_EX_*` items open (`:100-127`). `gen_ex_dir` (`:2-88`) is the recursion: a directory's block
+//! `M_EX_*` items open (`:102-129`). `gen_ex_dir` (`:2-90`) is the recursion: a directory's block
 //! is emitted, then each sub-directory's whole tree is generated *before* the line that opens it
-//! (`:30-36`), which is why a sub-menu always precedes its parent's item.
+//! (`:30-37`), which is why a sub-menu always precedes its parent's item.
 //!
-//! Only the boards the daemon flagged are touched — `ex_menu_update` (`:132`) is set when a
+//! Only the boards the daemon flagged are touched — `ex_menu_update` (`:134`) is set when a
 //! digest article appears or disappears — and each file written is followed by the `UPDATE` that
-//! clears the flag and stamps `ex_menu_tm` (`:151`), the timestamp `gen_section_menu` prints in
+//! clears the flag and stamps `ex_menu_tm` (`:153`), the timestamp `gen_section_menu` prints in
 //! its own board rows.
 //!
 //! # Deviations from PHP
 //!
 //! * `dir REGEXP '^<dir>[^/]+/$'` and `IF(dir IS NULL, '', dir) = '<dir>'` had their argument
-//!   interpolated by the PHP after `mysqli_real_escape_string` (`:17-19`, `:50-56`). The pattern
+//!   interpolated by the PHP after `mysqli_real_escape_string` (`:18-20`, `:50-58`). The pattern
 //!   is now built by `CONCAT` and the path is a bound parameter, so the same text reaches the
 //!   server with no escaping left to audit; `SID` was already a column value.
 //! * A padded field that would need a negative number of spaces — a 50-character directory name
@@ -35,7 +35,7 @@ use crate::batch::{self, Batch, EXIT_DEEP, Failure};
 use crate::db::Db;
 use crate::paths::VAR_GEN_EX_MENU_DIR;
 
-/// `:100-127`, the screen every digest menu opens. The twenty blank rows are the menu area, and
+/// `:102-129`, the screen every digest menu opens. The twenty blank rows are the menu area, and
 /// the header's space run is what puts 日 期 over the date column — the length test below is what
 /// keeps this block byte-for-byte the PHP's.
 const SCREEN: &str = concat!(
@@ -47,14 +47,14 @@ const SCREEN: &str = concat!(
     "%\n",
 );
 
-/// `:17-19`: the directories one level below the given path. The PHP interpolated the escaped
+/// `:18-20`: the directories one level below the given path. The PHP interpolated the escaped
 /// path into the `REGEXP`; `CONCAT` hands the same pattern to the server with nothing to audit.
 const CHILDREN_SQL: &str = concat!(
     "SELECT FID, dir, name, dt FROM ex_dir WHERE SID = ? AND dir REGEXP ",
     "CONCAT('^', ?, '[^/]+/$') AND enable ORDER BY dir"
 );
 
-/// `:50-56`: the articles of one directory, `IF(dir IS NULL, '', dir)` being how the root — whose
+/// `:50-58`: the articles of one directory, `IF(dir IS NULL, '', dir)` being how the root — whose
 /// path is the empty string — collects the files that are in no directory.
 const ARTICLES_SQL: &str = concat!(
     "SELECT bbs.AID, title, sub_dt FROM bbs
@@ -64,7 +64,7 @@ const ARTICLES_SQL: &str = concat!(
 				AND IF(dir IS NULL, '', dir) = ? ORDER BY bbs.AID"
 );
 
-/// `:129-133`: the boards whose digest tree is out of date.
+/// `:131-135`: the boards whose digest tree is out of date.
 const SECTIONS_SQL: &str = concat!(
     "SELECT section_config.SID, section_config.title AS s_title
 				FROM section_config
@@ -73,7 +73,7 @@ const SECTIONS_SQL: &str = concat!(
 				ORDER BY section_class.sort_order, section_config.sort_order"
 );
 
-/// `:151`: the flag this tool clears and the timestamp `gen_section_menu` prints.
+/// `:153`: the flag this tool clears and the timestamp `gen_section_menu` prints.
 const MARK_FRESH_SQL: &str =
     "UPDATE section_config SET ex_menu_tm = NOW(), ex_menu_update = 0 WHERE SID = ?";
 
@@ -88,7 +88,7 @@ fn menu_header(sid: i16, fid: i32, name: &str) -> String {
     )
 }
 
-/// `:41-44`: the line that opens a sub-directory. Field 5 is the raw path, which is what the
+/// `:42-45`: the line that opens a sub-directory. Field 5 is the raw path, which is what the
 /// `S_EX_DIR` screen and `@LIST_EX_SECTION` hand back as the current directory.
 fn dir_item(
     sid: i16,
@@ -109,7 +109,7 @@ fn dir_item(
     ))
 }
 
-/// `:66-74`: an article of one directory. The padding counts the title before its quotes were
+/// `:68-76`: an article of one directory. The padding counts the title before its quotes were
 /// backslashed, so an escaped title is longer than the fifty-five cells it was measured in.
 fn article_item(
     aid: i32,
@@ -133,7 +133,7 @@ fn article_item(
     ))
 }
 
-/// `:2-88`: this directory's block, then every directory below it, then its own articles. `None`
+/// `:2-90`: this directory's block, then every directory below it, then its own articles. `None`
 /// is the `false` the PHP returned after printing the reason.
 async fn gen_ex_dir(
     db: &Db,
@@ -145,7 +145,7 @@ async fn gen_ex_dir(
     let mut output = String::new();
     let mut output_cur_dir = menu_header(sid, fid, name);
 
-    // `:17-48`, the child directories of this one: the pattern is this path plus exactly one more
+    // `:17-49`, the child directories of this one: the pattern is this path plus exactly one more
     // segment, which is how the flat `ex_dir` table is walked as a tree.
     let children: Vec<DirRow> = match sqlx::query_as::<_, DirRow>(CHILDREN_SQL)
         .bind(sid)
@@ -190,7 +190,7 @@ async fn gen_ex_dir(
         display_row = 0;
     }
 
-    // `:50-78`, the articles filed in exactly this directory.
+    // `:50-80`, the articles filed in exactly this directory.
     let articles: Vec<ArticleRow> = match sqlx::query_as::<_, ArticleRow>(ARTICLES_SQL)
         .bind(sid)
         .bind(dir)
@@ -214,14 +214,14 @@ async fn gen_ex_dir(
         display_row = 0;
     }
 
-    // `:80-87`.
+    // `:82-89`.
     output_cur_dir.push_str("%\n");
     output.insert_str(0, &output_cur_dir);
 
     Ok(Some(output))
 }
 
-/// `:129-166`: every board whose digest tree is out of date, regenerated and marked fresh.
+/// `:131-168`: every board whose digest tree is out of date, regenerated and marked fresh.
 pub async fn run(tool: Batch) -> Result<(), Failure> {
     let sections: Vec<SectionRow> = sqlx::query_as::<_, SectionRow>(SECTIONS_SQL)
         .fetch_all(tool.db.pool())
@@ -231,7 +231,7 @@ pub async fn run(tool: Batch) -> Result<(), Failure> {
     for section in sections {
         let name = batch::text(&section.s_title);
         let Some(buffer) = gen_ex_dir(&tool.db, section.sid, 0, "", name).await? else {
-            // `:161`: this board failed, the next one still runs.
+            // `:163`: this board failed, the next one still runs.
             print!("gen_ex_dir({}, /) error\n", section.sid);
             continue;
         };
@@ -241,7 +241,7 @@ pub async fn run(tool: Batch) -> Result<(), Failure> {
             &format!("{SCREEN}{buffer}"),
         )?;
 
-        // `:151-157`: the write is what earned the timestamp, so a failure stops the run here.
+        // `:153-159`: the write is what earned the timestamp, so a failure stops the run here.
         sqlx::query(MARK_FRESH_SQL)
             .bind(section.sid)
             .execute(tool.db.pool())

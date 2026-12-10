@@ -55,7 +55,7 @@ use crate::term::Terminal;
 use crate::term::key::{KEY_NULL, KEY_TIMEOUT, to_upper};
 use crate::{db, lml, text};
 
-/// `BBS_user_sign_max_len` and `BBS_user_sign_max_line` (`:33-34`). The introduction's two live
+/// `BBS_user_sign_max_len` and `BBS_user_sign_max_line` (`:34-35`). The introduction's two live
 /// in [`crate::paths`] beside the rest of `include/user_list.h`, and `BBS_user_sign_cnt` (`:35`)
 /// is the third arm of [`SignSlot::from_index`].
 const USER_SIGN_MAX_LEN: usize = 4096;
@@ -68,10 +68,10 @@ const KEY_C: u32 = b'C' as u32;
 const KEY_E: u32 = b'E' as u32;
 const KEY_S: u32 = b'S' as u32;
 
-/// How the editor loop of `:89-152` ended.
+/// How the editor loop of `:91-154` ended.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
-    /// C's `break` (`:151`, `:326`), which carries the text `editor_data_save` filled in. The
+    /// C's `break` (`:153`, `:364`), which carries the text `editor_data_save` filled in. The
     /// fall-out of a loop that the shutdown ended before its body ran again is this too, and
     /// then it carries that round's leftover.
     Update(Vec<u8>),
@@ -80,14 +80,14 @@ enum Outcome {
     Cleanup(i32),
 }
 
-/// `user_intro_edit` (`:38-199`). The return is C's `ret`, because `menu_proc.c:440` tests it for
+/// `user_intro_edit` (`:38-201`). The return is C's `ret`, because `menu_proc.c:440` tests it for
 /// its `log_error`; the menu is redrawn either way.
 pub async fn user_intro_edit(term: &mut Terminal, session: &mut Session) -> i32 {
     let uid = session.privs.uid;
 
-    // `:53-87`: the query, the fetch, and the `row[0] ? row[0] : ""` of `:76`. No row at all is
-    // C's `mysql_fetch_row() failed` (`:79-83`), a failed statement its `Query user_pubinfo
-    // error` (`:62-67`), and `mysql_store_result` returning NULL (`:68-73`) is a third thing a
+    // `:55-89`: the query, the fetch, and the `row[0] ? row[0] : ""` of `:78`. No row at all is
+    // C's `mysql_fetch_row() failed` (`:81-85`), a failed statement its `Query user_pubinfo
+    // error` (`64-69`), and `mysql_store_result` returning NULL (`70-75`) is a third thing a
     // pool cannot answer separately.
     let stored = match session.state.db.introduction(uid).await {
         Ok(Some(cell)) => cell.unwrap_or_default(),
@@ -116,13 +116,13 @@ pub async fn user_intro_edit(term: &mut Terminal, session: &mut Session) -> i32 
         Outcome::Cleanup(ret) => return ret,
     };
 
-    // `:154-157`: the shutdown that ended the loop is not an answer. C goes to `cleanup` with
+    // `:156-159`: the shutdown that ended the loop is not an answer. C goes to `cleanup` with
     // the `ret` it was given at the top of the function, and the text goes with it.
     let Some(saved) = kept_for_writing(session, saved) else {
         return 0;
     };
 
-    // `:159-183`.
+    // `:161-185`.
     if let Err(err) =
         db::update_introduction(&session.state.db, uid, &String::from_utf8_lossy(&saved)).await
     {
@@ -141,15 +141,15 @@ pub async fn user_intro_edit(term: &mut Terminal, session: &mut Session) -> i32 
     1
 }
 
-/// `user_sign_edit` (`:201-374`): the same round, with a number in front of it.
+/// `user_sign_edit` (`:203-412`): the same round, with a number in front of it.
 pub async fn user_sign_edit(term: &mut Terminal, session: &mut Session) -> i32 {
     let uid = session.privs.uid;
 
-    // `:218-225`.
+    // `:220-227`.
     screen::clearscr(term);
-    // `get_data(1, 1, prompt, buf, sizeof(buf), 1)` (`:219`): one display cell out of a two-byte
+    // `get_data(1, 1, prompt, buf, sizeof(buf), 1)` (`:221`): one display cell out of a two-byte
     // buffer. C throws the return code away, so a timeout is answered with the empty `buf` the
-    // stack had and `atoi` (`:220`) reads that as no slot at all.
+    // stack had and `atoi` (`:222`) reads that as no slot at all.
     let typed = screen::get_data(
         term,
         1,
@@ -195,7 +195,7 @@ pub async fn user_sign_edit(term: &mut Terminal, session: &mut Session) -> i32 {
         Outcome::Cleanup(ret) => return ret,
     };
 
-    // `:329-332`.
+    // `:367-370`.
     let Some(saved) = kept_for_writing(session, saved) else {
         return 0;
     };
@@ -216,13 +216,13 @@ pub async fn user_sign_edit(term: &mut Terminal, session: &mut Session) -> i32 {
     1
 }
 
-/// `:154-157` and `:329-332`: on the way out the daemon takes the text back. `None` is the
+/// `:156-159` and `:367-370`: on the way out the daemon takes the text back. `None` is the
 /// `goto cleanup` that answers a shutdown with no `UPDATE` and no notice.
 fn kept_for_writing(session: &Session, saved: Vec<u8>) -> Option<Vec<u8>> {
     (!session.state.is_exiting()).then_some(saved)
 }
 
-/// The `for (ch = 'E'; !SYS_server_exit;)` of `:89-152`, which `:264-327` repeats word for word
+/// The `for (ch = 'E'; !SYS_server_exit;)` of `:91-154`, which `:271-365` repeats word for word
 /// apart from the two numbers and the word in the over-length message. `noun` is that word.
 async fn edit_round(
     term: &mut Terminal,
@@ -232,7 +232,7 @@ async fn edit_round(
     max_lines: usize,
     noun: &str,
 ) -> Outcome {
-    // `intro` (`:47`) and `sign` (`:210`): buffers C leaves uninitialised, which is what an
+    // `intro` (`:48`) and `sign` (`:212`): buffers C leaves uninitialised, which is what an
     // update forced out by the shutdown writes from.
     let mut saved: Vec<u8> = Vec::new();
     let mut ch: u32 = KEY_E;
@@ -254,14 +254,14 @@ async fn edit_round(
             KEY_NULL | KEY_TIMEOUT => return Outcome::Cleanup(0),
             KEY_CR | KEY_S => {
                 let Some(mut bytes) = data.save(max_len) else {
-                    // `:110-115`, `:285-290`: the text outgrew the save buffer.
+                    // `:112-117`, `:323-328`: the text outgrew the save buffer.
                     tracing::error!("editor_data_save() error");
                     return Outcome::Cleanup(-3);
                 };
                 session.state.badwords().mask(&mut bytes, b'*');
                 saved = bytes;
 
-                // `lml_render(intro, intro_f, sizeof(intro_f), SCREEN_COLS, 0)` (`:124`, `:299`),
+                // `lml_render(intro, intro_f, sizeof(intro_f), SCREEN_COLS, 0)` (`:126`, `:337`),
                 // whose output buffer is twice the save buffer plus the byte C ends it with.
                 let rendered = lml::render(
                     &saved,
@@ -298,7 +298,7 @@ async fn edit_round(
                 ch = KEY_E;
                 continue;
             }
-            // `default: // Invalid selection` (`:147-148`, `:322-323`).
+            // `default: // Invalid selection` (`:149-150`, `:360-361`).
             _ => continue,
         }
 
@@ -308,8 +308,8 @@ async fn edit_round(
     Outcome::Update(saved)
 }
 
-/// `clearscr(); moveto(1, 1); prints(message); press_any_key();` — the notice of `:129-132`, the
-/// two of `:139-142` and `:304-307`, and the closing line of `:185-188` and `:360-363`.
+/// `clearscr(); moveto(1, 1); prints(message); press_any_key();` — the notice of `:131-134`, the
+/// two of `:141-144` and `:342-345`, and the closing line of `:187-190` and `:398-401`.
 async fn notice(term: &mut Terminal, message: &str) {
     screen::clearscr(term);
     term.moveto(1, 1);

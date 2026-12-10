@@ -154,7 +154,7 @@ fn the_reference_str_length_table() {
         );
     }
 
-    // Malformed input is measured, never walked past. C's own truncated case (`:216`) spells
+    // Malformed input is measured, never walked past. C's own truncated case (`:218`) spells
     // out a whole 中 rather than cutting it, so the three bytes it means to show a partial
     // sequence are what is measured here.
     for (bytes, want) in [

@@ -38,7 +38,7 @@ async fn pending_output_is_flushed_before_reading() {
 
 /// `igetch` used to decode only the bytes its own read happened to return, so an arrow split
 /// across reads came back as a bare escape and took the key typed behind it with it. The
-/// incomplete sequence is now kept for the next read (`io.c:1751-1764`).
+/// incomplete sequence is now kept for the next read (`io.c:1828-1841`).
 #[tokio::test]
 async fn arrow_key_split_across_packets_is_rejoined() {
     let (mut term, client) = session();
@@ -67,7 +67,7 @@ async fn arrow_key_split_across_packets_is_rejoined() {
 }
 
 /// An escape that ends the read is the Escape key itself, answered at once: C only keeps a
-/// sequence whose second byte has arrived (`io.c:1741-1745`).
+/// sequence whose second byte has arrived (`io.c:1818-1822`).
 #[tokio::test]
 async fn a_lone_escape_is_the_escape_key() {
     let (mut term, client) = session();
@@ -82,7 +82,7 @@ async fn a_lone_escape_is_the_escape_key() {
 
 /// A sequence that matches no known key is dead at the byte that cannot be part of one, and
 /// since 1.10.0 the rest of the report goes with it instead of coming back as keystrokes: the
-/// drop runs until a final byte closes it (`key_seq_viable` at `io.c:935-961`, the discard at
+/// drop runs until a final byte closes it (`key_seq_viable` at `io.c:1012-1038`, the discard at
 /// `1715-1733`), and only the bytes behind the closed report are keys again.
 #[tokio::test]
 async fn a_dead_sequence_is_dropped_and_reading_resumes_behind_it() {
@@ -98,7 +98,7 @@ async fn a_dead_sequence_is_dropped_and_reading_resumes_behind_it() {
 }
 
 /// C's `test_igetch_keys`: the keys a single read delivers, and the escaped byte that travels
-/// with an `ESC` in `KEY_ESC_arg` (`io.c:74-76`, `1298-1311`, `1741-1745`).
+/// with an `ESC` in `KEY_ESC_arg` (`io.c:76-78`, `1298-1311`, `1741-1745`).
 #[tokio::test]
 async fn a_single_read_delivers_its_keys_and_their_escape_argument() {
     let (mut term, client) = session();
@@ -198,7 +198,7 @@ async fn bracketed_paste_keeps_its_text_and_drops_its_markers() {
 
 /// C's `test_igetch_sequence_expiry`: the held sequence has C's own 100 ms window, so a key
 /// typed after it is a key and not the completion of the escape. `reset_input` gives the held
-/// bytes up too (`io.c:1833-1858`).
+/// bytes up too (`io.c:1910-1935`).
 #[tokio::test]
 async fn a_sequence_held_past_the_window_is_given_up() {
     let (mut term, client) = session();
@@ -333,7 +333,7 @@ async fn reset_input_drains_pending_keys() {
 }
 
 /// The daemon's `kill(0, SIGTERM)` reached a C child in the middle of its `select()`, and
-/// the `!SYS_server_exit` loop condition at `io.c:1053` answered that wait at once. Without the same cut-short, a session parked at
+/// the `!SYS_server_exit` loop condition at `io.c:1130` answered that wait at once. Without the same cut-short, a session parked at
 /// "press any key" for its idle limit never reaches the exit test its caller is in, and the
 /// drain ends up reporting it as a straggler instead of closing it.
 #[tokio::test]
@@ -370,7 +370,7 @@ async fn a_key_landing_with_the_exit_is_still_the_key() {
     assert_eq!(term.read_key(Duration::from_secs(1)).await, KEY_TIMEOUT);
 }
 
-/// `io_buf_conv` (`io.c:1896-1940`) hands a `0xff` and the byte after it to `igetch`
+/// `io_buf_conv` (`io.c:1973-2017`) hands a `0xff` and the byte after it to `igetch`
 /// without converting them, so the `IAC` triple with which a telnet client answers the
 /// session's negotiation is one unreadable key in either charset - and not, under GBK,
 /// replacement characters whose bytes the line editor completes with real keystrokes.
@@ -398,7 +398,7 @@ async fn a_control_escape_is_not_converted_as_text() {
     }
 }
 
-/// C keeps an unconsumed byte in `stdin_buf` for the next read (`io.c:1945-1957`), so a
+/// C keeps an unconsumed byte in `stdin_buf` for the next read (`io.c:2022-2034`), so a
 /// control escape split across packets is still one escape and not a lone `KEY_CONTROL`
 /// followed by an option byte read as text.
 #[tokio::test]
@@ -416,7 +416,7 @@ async fn a_control_escape_split_across_packets_is_kept_whole() {
 }
 
 /// In UTF-8 nothing holds the `0xff` lead back at the transcoder, so the key reader keeps it
-/// itself (`in_control`, `io.c:1272-1292`) until the bytes behind it arrive.
+/// itself (`in_control`, `io.c:1349-1369`) until the bytes behind it arrive.
 #[tokio::test]
 async fn a_control_lead_split_in_utf8_is_kept_for_the_next_read() {
     let (mut term, client) = session();
@@ -540,10 +540,11 @@ fn screen_size_is_applied_only_when_taken() {
 fn telnet_filter_strips_commands_and_reports_naws() {
     let size = ScreenSize::new();
     let mut filter = TelnetFilter::default();
+    let client_term = ClientTerm::new();
 
     let mut buf = *b"ab";
     assert_eq!(
-        filter.filter(&mut buf, &size),
+        filter.filter(&mut buf, &size, &client_term),
         2,
         "plain bytes pass through"
     );
@@ -551,7 +552,7 @@ fn telnet_filter_strips_commands_and_reports_naws() {
 
     let mut buf = [0xff, 0xff, b'x'];
     assert_eq!(
-        filter.filter(&mut buf, &size),
+        filter.filter(&mut buf, &size, &client_term),
         2,
         "IAC IAC collapses to one literal 0xff"
     );
@@ -563,7 +564,7 @@ fn telnet_filter_strips_commands_and_reports_naws() {
 
     let mut buf = [0xff, 0xfb, 0x1f, b'k'];
     assert_eq!(
-        filter.filter(&mut buf, &size),
+        filter.filter(&mut buf, &size, &client_term),
         1,
         "a WILL NAWS command is stripped"
     );
@@ -571,13 +572,13 @@ fn telnet_filter_strips_commands_and_reports_naws() {
 
     let mut buf = [0xff];
     assert_eq!(
-        filter.filter(&mut buf, &size),
+        filter.filter(&mut buf, &size, &client_term),
         0,
         "a lone IAC yields no data"
     );
     let mut buf = [0xfd, 0x01, b'z'];
     assert_eq!(
-        filter.filter(&mut buf, &size),
+        filter.filter(&mut buf, &size, &client_term),
         1,
         "a command split across chunks is stripped"
     );
@@ -586,7 +587,7 @@ fn telnet_filter_strips_commands_and_reports_naws() {
     // SB NAWS 120 columns x 40 rows.
     let mut report = [0xff, 0xfa, 0x1f, 0x00, 0x78, 0x00, 0x28, 0xff, 0xf0];
     assert_eq!(
-        filter.filter(&mut report, &size),
+        filter.filter(&mut report, &size, &client_term),
         0,
         "an SB NAWS report yields no keystrokes"
     );
@@ -603,12 +604,12 @@ fn telnet_filter_strips_commands_and_reports_naws() {
     let mut head = [0xff, 0xfa, 0x1f, 0x00, 0xff, 0xff, 0x00, 0x18];
     let mut tail = [0xff, 0xf0, b'q'];
     assert_eq!(
-        filter.filter(&mut head, &size),
+        filter.filter(&mut head, &size, &client_term),
         0,
         "the head of a split report yields no data"
     );
     assert_eq!(
-        filter.filter(&mut tail, &size),
+        filter.filter(&mut tail, &size, &client_term),
         1,
         "the tail of a split report is not data"
     );
@@ -624,7 +625,7 @@ fn telnet_filter_strips_commands_and_reports_naws() {
     // SB TERMINAL-TYPE (option 24) is not NAWS: discarded, no resize.
     let mut report = [0xff, 0xfa, 0x18, 0x01, b'x', 0xff, 0xf0, b'r'];
     assert_eq!(
-        filter.filter(&mut report, &size),
+        filter.filter(&mut report, &size, &client_term),
         1,
         "a non-NAWS subnegotiation is discarded"
     );
@@ -633,6 +634,86 @@ fn telnet_filter_strips_commands_and_reports_naws() {
         "data after a non-NAWS subnegotiation is kept"
     );
     assert!(!size.take(), "a non-NAWS subnegotiation raises no resize");
+}
+
+/// `io_client_term_set` (`io.c:297-321`) behind the TERMINAL-TYPE subnegotiation
+/// (`io.c:253-258`, `c5d149e`): the `IS` answer is the only thing the transport keeps of the
+/// client's own name, it never reaches the keystroke stream, and it is no resize.
+#[test]
+fn telnet_filter_records_the_announced_terminal_type() {
+    let size = ScreenSize::new();
+    let mut filter = TelnetFilter::default();
+    let client_term = ClientTerm::new();
+
+    // SB TERMINAL-TYPE IS "xterm", then a keystroke.
+    let mut report = [
+        0xff, 0xfa, 0x18, 0x00, b'x', b't', b'e', b'r', b'm', 0xff, 0xf0, b'k',
+    ];
+    assert_eq!(
+        filter.filter(&mut report, &size, &client_term),
+        1,
+        "the IS subnegotiation yields no keystrokes"
+    );
+    assert_eq!(report[0], b'k', "the keystroke after it is kept");
+    assert_eq!(
+        client_term.get(),
+        b"xterm",
+        "the IS answer records the name the client announced"
+    );
+    assert!(
+        !size.take(),
+        "a terminal-type answer is not a geometry change"
+    );
+
+    // SEND (0x01) asks the server to answer; it announces nothing.
+    let mut ask = [0xff, 0xfa, 0x18, 0x01, 0xff, 0xf0];
+    assert_eq!(
+        filter.filter(&mut ask, &size, &client_term),
+        0,
+        "the SEND request yields no keystrokes"
+    );
+    assert_eq!(
+        client_term.get(),
+        b"xterm",
+        "a SEND does not overwrite the announced name"
+    );
+
+    // An IS with no name at all is nothing to record (`io.c:340`).
+    let mut empty = [0xff, 0xfa, 0x18, 0x00, 0xff, 0xf0, b'z'];
+    assert_eq!(filter.filter(&mut empty, &size, &client_term), 1);
+    assert_eq!(
+        client_term.get(),
+        b"xterm",
+        "an empty IS leaves the last announced name standing"
+    );
+
+    // A split report is recorded when its tail arrives, like the NAWS report above.
+    let mut head = [0xff, 0xfa, 0x18, 0x00, b'v', b't', b'1', 0x00];
+    let mut tail = [0xff, 0xf0];
+    assert_eq!(filter.filter(&mut head, &size, &client_term), 0);
+    assert_eq!(client_term.get(), b"xterm", "half a name is no name");
+    assert_eq!(filter.filter(&mut tail, &size, &client_term), 0);
+    assert_eq!(client_term.get(), b"vt1");
+}
+
+/// A name longer than the record is cut to the bytes it can hold, the way `strncpy` into
+/// `io_client_term[TERMINAL_NAME_MAX]` does.
+#[test]
+fn client_term_holds_the_name_the_record_fits() {
+    let term = ClientTerm::new();
+    let long = vec![b'q'; ClientTerm::NAME_MAX + 8];
+    term.set(&long);
+    assert_eq!(
+        term.get().len(),
+        ClientTerm::NAME_MAX,
+        "the announced name is cut to the record"
+    );
+    term.set(b"");
+    assert_eq!(
+        term.get().len(),
+        ClientTerm::NAME_MAX,
+        "an empty name is skipped"
+    );
 }
 
 /// The key reader reports a taken size before it decodes anything, and a change that arrives
@@ -666,4 +747,35 @@ async fn read_key_reports_resizes() {
 
     client.push(b"x");
     assert_eq!(term.read_key(Duration::from_millis(100)).await, b'x' as u32);
+}
+
+/// `io_telnet_negotiate` (`io.c:576-608`) pinned on both transports, as C test #20 does: the SSH
+/// arm emits nothing at all, and the telnet arm emits the option byte for byte — not the
+/// `IAC IAC` an escaped data write would turn `0xff` into.
+#[tokio::test]
+async fn negotiation_bytes_reach_only_the_telnet_transport() {
+    const OPTION: [u8; 6] = [0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03];
+
+    let (mut term, mut client) = session();
+    assert!(
+        term.telnet_negotiate(&OPTION).await.is_ok(),
+        "the transport that skips the negotiation returns like C's 0"
+    );
+    assert!(
+        term.telnet_negotiate(&[]).await.is_err(),
+        "an empty option is C's -1"
+    );
+    assert!(
+        client.take_available().is_empty(),
+        "an SSH channel must never see protocol bytes"
+    );
+
+    let (mut term, mut peer) = telnet_pair().await;
+    term.telnet_negotiate(&OPTION).await.expect("telnet write");
+    let mut got = [0u8; OPTION.len()];
+    tokio::time::timeout(Duration::from_secs(2), peer.read_exact(&mut got))
+        .await
+        .expect("the option reaches the client")
+        .expect("read the option");
+    assert_eq!(got, OPTION, "the option goes out unchanged");
 }

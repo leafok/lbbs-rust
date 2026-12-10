@@ -184,7 +184,7 @@ async fn a_saved_edit_lands_on_both_copies() {
 }
 
 /// `(E)` re-enters the editor, and the answer line after it is the plain one again — the
-/// `previewed = 0` of `:146`.
+/// `previewed = 0` of `:148`.
 #[tokio::test]
 async fn editing_again_clears_the_saved_answer() {
     let root = root("re-edit");

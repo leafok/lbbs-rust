@@ -50,6 +50,20 @@ pub fn clrline(term: &mut Terminal, line_begin: usize, line_end: usize) {
     }
 }
 
+/// `clrregion` (`screen.c:88-102`): blank `line_begin..=line_end` with one Delete Line.
+/// `line_end` is the bottom row of the active DECSTBM region, which is what bounds the blanking:
+/// unlike [`clrtobot`] this cannot reach the row below the region, and unlike [`clrline`] it costs
+/// one sequence no matter how many rows it clears.
+pub fn clrregion(term: &mut Terminal, line_begin: i64, line_end: i64) {
+    let lines = line_end - line_begin + 1;
+    if lines <= 0 {
+        return;
+    }
+
+    term.moveto_signed(line_begin as i32, 0);
+    term.print(&format!("\x1b[{lines}M"));
+}
+
 /// `clrtobot`.
 pub fn clrtobot(term: &mut Terminal, line_begin: usize) {
     term.moveto(line_begin, 0);
@@ -63,7 +77,7 @@ pub fn clearscr(term: &mut Terminal) {
     term.moveto(1, 1);
 }
 
-/// `screen_wait_min_size` (`screen.c:100-120`): park the reader on the "window too small" page
+/// `screen_wait_min_size` (`screen.c:116-136`): park the reader on the "window too small" page
 /// until the client reports a usable size. `-1` is C's disconnect or daemon shutdown.
 pub async fn screen_wait_min_size(term: &mut Terminal) -> i32 {
     loop {
@@ -134,7 +148,7 @@ pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str) {
 
     // At 80 columns the left half keeps its classic 44 columns and the right half the rest;
     // wider terminals scale the split so the date on the right stays near the edge
-    // (`screen.c:1036-1043`). Both gaps are `MAX(0, …)` there (`:1044-1045`), so an over-long
+    // (`screen.c:1059-1066`). Both gaps are `MAX(0, …)` there (`:1067-1068`), so an over-long
     // field eats its own padding instead of pushing the next one off the row.
     let left_width = 44 * cols / 80;
 
@@ -186,7 +200,7 @@ pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64
     let len_online = text::display_width(str_online.as_bytes(), true, fixed);
 
     // The fixed decorations take 15 display columns: 时间[ ] 用户[ ][ ]. The gap is
-    // `MAX(0, …)` in C (`screen.c:1097-1098`), like the one in `show_top`.
+    // `MAX(0, …)` in C (`screen.c:1120-1121`), like the one in `show_top`.
     term.moveto(term.rows(), 0);
     term.clrtoeol();
     term.print(&format!(
@@ -259,7 +273,7 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
     .await
 }
 
-/// `display_data_ex` (`screen.c:681-956`): the pager with an optional resume line.
+/// `display_data_ex` (`screen.c:704-979`): the pager with an optional resume line.
 ///
 /// On entry `line_start` names the line to put on top — C's `*p_line_start` — and a
 /// [`KEY_RESIZE`] leaves the line that was on top there before returning, so the caller can
@@ -488,7 +502,7 @@ pub fn file_key_handler(ch: u32, ctx: &mut DisplayCtx) {
 }
 
 /// `display_file`: page an already-read text file with the file key handler
-/// (`screen.c:973-1009`, its handler `:958-972`).
+/// (`screen.c:996-1032`, its handler `:981-995`).
 ///
 /// C took the pre-wrapped copy out of the shared-memory file cache; the port wraps the
 /// bytes in this session's width mode, which for the 80-column terminal the original
@@ -508,7 +522,7 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
     eof_exit: i32,
 ) -> u32 {
     // The text is split at the classic width, as the shared-memory files were; a resize only
-    // redraws the same lines from the one that was on top (`screen.c:994-1001`).
+    // redraws the same lines from the one that was on top (`screen.c:1017-1024`).
     let lines = text::split_data_lines(
         data,
         SCREEN_COLS,
@@ -585,21 +599,23 @@ fn char_start(bytes: &[u8], index: usize) -> usize {
     i
 }
 
-/// `set_input_echo` (`screen.c:155-168`): tell the telnet client who is going to echo what the
-/// user typed. `false` sends `IAC WILL ECHO, IAC WILL SGA`, after which a `NOECHO` prompt shows
-/// only this side's `*` mask; without it the client keeps its own echo and the password walks
-/// across the screen in clear text.
+/// `set_input_echo` (`screen.c:171-190`): tell the telnet client who is going to echo what the user
+/// typed, with the negotiation that actually says so. RFC 857: `WILL ECHO` is the server offering to
+/// do the echoing — which is what the application-level echo in [`str_input`] assumes — so the client
+/// has to stop echoing locally; `WONT ECHO` hands echoing back to the client. `WILL SGA` travels with
+/// the offer because the server also suppresses the go-ahead, and it is not undone on the way back:
+/// who echoes and who send GA are separate questions.
 ///
-/// The bytes ride the same buffer as C's `prints`, so they are transcoded like any other output —
-/// harmless only because the one caller (`bbs_main.c:368`) speaks before `bbs_charset_select` has
-/// picked anything other than the default UTF-8.
+/// The bytes go out through [`Terminal::telnet_negotiate`], so they reach a telnet socket unchanged
+/// and never reach an SSH channel, where `0xff` is text. C's echo-on arm was `outc('\x83')`, a byte
+/// naming no option.
 pub async fn set_input_echo(term: &mut Terminal, echo: bool) {
-    if echo {
-        // C's `outc('\x83')`: byte 131, which names no telnet option. Nothing calls this arm.
-        term.print_bytes(&[0x83]);
-    } else {
-        term.print_bytes(&[0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03]);
-    }
+    const SERVER_ECHOES: [u8; 6] = [0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03];
+    const CLIENT_ECHOES: [u8; 3] = [0xff, 0xfc, 0x01];
+
+    let _ = term
+        .telnet_negotiate(if echo { &CLIENT_ECHOES } else { &SERVER_ECHOES })
+        .await;
     let _ = term.flush().await;
 }
 

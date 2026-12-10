@@ -11,6 +11,7 @@ fn an_empty_bind_address_is_every_interface() {
         bbs_address: String::new(),
         telnet_port: 2323,
         ssh_port: 2222,
+        editor_scroll_region: false,
         max_client: 10,
         max_client_per_ip: 2,
         start_dt: String::new(),

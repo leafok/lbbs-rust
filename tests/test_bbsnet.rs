@@ -32,6 +32,7 @@ fn shuttle_session(root: &Path, is_ssh: bool) -> Session {
         bbs_address: "127.0.0.1".into(),
         telnet_port: 2323,
         ssh_port: 2322,
+        editor_scroll_region: false,
         max_client: 10,
         max_client_per_ip: 2,
         start_dt: "2023-11-14".into(),

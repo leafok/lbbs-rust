@@ -309,8 +309,8 @@ async fn the_profile_is_cut_at_the_buffer_limit() {
     assert!(screen.ends_with('\n'));
 }
 
-/// `:183` asks for `MIN(SCREEN_ROWS - 1, USER_INFO_MAX_LINE)` offsets, and since `9e1eff6`
-/// `:33` defines that constant as the `BBS_user_intro_max_line + 9` slots the array of `:62`
+/// `:185` asks for `MIN(SCREEN_ROWS - 1, USER_INFO_MAX_LINE)` offsets, and since `9e1eff6`
+/// `:34` defines that constant as the `BBS_user_intro_max_line + 9` slots the array of `:64`
 /// has: nineteen of them, which is what the count and the storage agree on. The `+1` of the
 /// same line is the wrap budget, and C's loop stops one line short of the slots it was given.
 #[tokio::test]
@@ -335,7 +335,7 @@ async fn the_displayed_profile_stops_at_the_line_limit_and_ends_with_a_key() {
     assert!(screen.contains("amy (昵称) 上站 [7]"), "{screen}");
     assert_eq!(
         USER_INFO_MAX_LINE, 19,
-        "the ten introduction lines of `:33` and the nine header lines above them"
+        "the ten introduction lines of `:34` and the nine header lines above them"
     );
     // C asks for nineteen offset slots, which is eighteen display lines: the header, the
     // label and thirteen lines of the introduction, and no more.

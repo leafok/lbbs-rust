@@ -60,7 +60,7 @@ use crate::term::key::{
 };
 
 /// The rows the two drawers fill: `moveto(4 + i, 1)` under `clrline(4, screen_rows - 1)`
-/// (`:69`, `:129`).
+/// (`:71`, `:131`).
 const FIRST_ROW: usize = 4;
 
 /// The letters of `user_list_select`'s switch, which C writes bare.
@@ -72,27 +72,27 @@ const KEY_DOLLAR: u32 = b'$' as u32;
 const KEY_LOWER_S: u32 = b's' as u32;
 const KEY_LOWER_H: u32 = b'h' as u32;
 
-/// The keys `user_online_update` is called with at the top of each round (`:414-418`).
+/// The keys `user_online_update` is called with at the top of each round (`:452-456`).
 const ACTION_ONLINE_USER: &str = "USER_ONLINE";
 const ACTION_USER_LIST: &str = "USER_LIST";
 
-/// Row 2, the three C pieces joined (`:43-45`).
+/// Row 2, the three C pieces joined (`:44-46`).
 const KEY_HELP_LINE: &str = "返回[\x1b[1;32m←\x1b[0;37m,\x1b[1;32mESC\x1b[0;37m] 选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
 查看[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mENTER\x1b[0;37m] 查找[\x1b[1;32ms\x1b[0;37m] \
 帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m";
 
-/// Row 3, the column titles (`:50` and `:54`). The two differ only in their last field, and
+/// Row 3, the column titles (`:51` and `:56`). The two differ only in their last field, and
 /// both are padded to the same width.
 const ONLINE_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 在线时长 空闲   最后活动            \x1b[m";
 const REGISTERED_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 上次登陆距今                        \x1b[m";
 
-/// `select_cmd_t` (`:28-37`).
+/// `select_cmd_t` (`:28-38`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ListCmd {
     Exit,
     ViewUser,
     ChangePage,
-    /// `REDRAW_SCREEN` (`:329`), the `KEY_RESIZE` answer.
+    /// `REDRAW_SCREEN` (`:367`), the `KEY_RESIZE` answer.
     RedrawScreen,
     RefreshList,
     ShowHelp,
@@ -112,14 +112,14 @@ struct View {
     page_size: i32,
 }
 
-/// `USER_INFO users[]` and `USER_ONLINE_INFO online_users[]` (`:352-353`): a page of rows, of
+/// `USER_INFO users[]` and `USER_ONLINE_INFO online_users[]` (`:390-391`): a page of rows, of
 /// which the drawers know two shapes.
 enum Rows {
     Registered(Vec<UserInfo>),
     Online(Vec<OnlineUser>),
 }
 
-/// `user_list_query_page` (`:203`): one window-sized page of the published tables.
+/// `user_list_query_page` (`:205`): one window-sized page of the published tables.
 fn query(state: &AppState, online_user: bool, page_id: i32, page_size: i32) -> (Rows, i32) {
     if online_user {
         let list = state.online();
@@ -136,7 +136,7 @@ fn query(state: &AppState, online_user: bool, page_id: i32, page_size: i32) -> (
     }
 }
 
-/// `user_list_draw_screen` (`:38`): clear, title, key line, column titles. The row the cursor
+/// `user_list_draw_screen` (`:39`): clear, title, key line, column titles. The row the cursor
 /// sits on belongs to `user_list_select`, not here, which is why a redraw after a profile
 /// leaves the cursor to be placed again by the next key round.
 fn draw_screen(term: &mut Terminal, session: &Session, online_user: bool) {
@@ -146,7 +146,7 @@ fn draw_screen(term: &mut Terminal, session: &Session, online_user: bool) {
     } else {
         "[已注册用户]"
     };
-    // `show_top((online_user ? "[线上使用者]" : "[已注册用户]"), BBS_name, "")` (`:41`).
+    // `show_top((online_user ? "[线上使用者]" : "[已注册用户]"), BBS_name, "")` (`:42`).
     screen::show_top(term, title, &session.config.bbs_name, "");
     term.moveto(2, 0);
     term.print(KEY_HELP_LINE);
@@ -160,7 +160,7 @@ fn draw_screen(term: &mut Terminal, session: &Session, online_user: bool) {
 
 impl Rows {
     /// The page before the query fills it, which is what C's two stack arrays hold on the way
-    /// in (`:352-353`).
+    /// in (`:390-391`).
     fn empty(online_user: bool) -> Rows {
         if online_user {
             Rows::Online(Vec::new())
@@ -177,7 +177,7 @@ impl Rows {
         }
     }
 
-    /// `&(online_users[selected_index].user_info)` / `&users[selected_index]` (`:456`), the
+    /// `&(online_users[selected_index].user_info)` / `&users[selected_index]` (`:494`), the
     /// row the profile screen is called with.
     fn user(&self, index: i32) -> Option<UserInfo> {
         let index = usize::try_from(index).ok()?;
@@ -189,8 +189,8 @@ impl Rows {
 }
 
 impl View {
-    /// `user_list_query_page` plus the two adjustments of `user_list_display` (`:394-397`,
-    /// `:467-475`).
+    /// `user_list_query_page` plus the two adjustments of `user_list_display` (`:432-435`,
+    /// `:505-513`).
     fn query(&mut self, state: &AppState, online_user: bool) {
         let (rows, total_page) = query(state, online_user, self.page_id, self.page_size);
         self.rows = rows;
@@ -213,7 +213,7 @@ impl View {
         self.query(state, online_user);
     }
 
-    /// `user_list_draw_items` and `user_online_list_draw_items` (`:61`, `:119`), each of which
+    /// `user_list_draw_items` and `user_online_list_draw_items` (`:63`, `:121`), each of which
     /// starts by wiping the rows it is about to write.
     fn draw_items(&self, term: &mut Terminal) {
         screen::clrline(term, FIRST_ROW, term.rows() - 1);
@@ -235,7 +235,7 @@ impl View {
         }
     }
 
-    /// `show_bottom` of the page counter (`:407-412`), with an empty list as page 1/1.
+    /// `show_bottom` of the page counter (`:445-450`), with an empty list as page 1/1.
     fn show_page_info(&self, term: &mut Terminal, session: &Session) {
         let info = format!(
             "\x1b[33m[第\x1b[36m{}\x1b[33m/\x1b[36m{}\x1b[33m页]",
@@ -245,7 +245,7 @@ impl View {
         screen::show_bottom(term, &info, &session.username, session.login_tm);
     }
 
-    /// `user_list_select` (`:211`).
+    /// `user_list_select` (`:213`).
     async fn select(&mut self, term: &mut Terminal, session: &mut Session) -> ListCmd {
         let old_page_id = self.page_id;
         let mut old_selected = self.selected;
@@ -359,7 +359,7 @@ impl View {
     }
 }
 
-/// `user_list_display` (`:361`), reached as `list_online_user` and `list_user`
+/// `user_list_display` (`:399`), reached as `list_online_user` and `list_user`
 /// (`menu_proc.c:418-436`), which is the same call with the other flag. The `param` the menu
 /// hands both items is discarded by C and so by the port.
 pub async fn user_list_display(term: &mut Terminal, session: &mut Session, online_user: bool) {
@@ -490,7 +490,7 @@ fn since_activity(duration: i64) -> String {
 }
 
 /// One registered user: the pool number, the two names in their columns and the age of the
-/// last visit (`:104-112`).
+/// last visit (`:106-114`).
 fn registered_line(user: &UserInfo, fixed: bool, now: i64) -> String {
     format!(
         "  {:>6}  {} {} {}",
@@ -502,9 +502,9 @@ fn registered_line(user: &UserInfo, fixed: bool, now: i64) -> String {
 }
 
 /// One session: the same three fields, then the two durations and what the session says it is
-/// doing (`:181-195`). The number is `user_online`'s slot, not the user's.
+/// doing (`:183-197`). The number is `user_online`'s slot, not the user's.
 fn online_line(user: &OnlineUser, fixed: bool, now: i64) -> String {
-    // `p_action_title` (`:175-177`): the label of a known action, the raw code of one the
+    // `p_action_title` (`:177-179`): the label of a known action, the raw code of one the
     // dictionary does not know. [`crate::roster::OnlineList::load`] keeps no such row, so in
     // the port the second arm is only the empty action, whose title `load` stores as `""`.
     let title = match user.current_action_title {

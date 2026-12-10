@@ -187,7 +187,7 @@ impl ActiveBoard {
         self
     }
 
-    /// `show_active_board` (`screen.c:1104-1165`). The return is the original's `KEY_NULL` for
+    /// `show_active_board` (`screen.c:1127-1188`). The return is the original's `KEY_NULL` for
     /// a file it could not map, which its caller ignores.
     pub fn show(&mut self, term: &mut Terminal) {
         if self.lines.is_empty() {
@@ -546,7 +546,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
 
         match key {
             KEY_NULL => break,
-            // `:315-322`: a timeout leaves the menu standing until the idle clock runs out, and
+            // `:353-360`: a timeout leaves the menu standing until the idle clock runs out, and
             // then closes it — otherwise the screen sat here for as long as the client stayed
             // connected, holding a slot of `MaxClient` with nobody at the keyboard.
             KEY_TIMEOUT => {
@@ -628,7 +628,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     bbs_welcome(term, session).await;
 
     if session.is_ssh {
-        // `bbs_main.c:398-406` and `screen.c:99-108`: the transport authenticated the account, so
+        // `bbs_main.c:398-406` and `screen.c:115-124`: the transport authenticated the account, so
         // the login prompt is replaced by a greeting — and C hands that greeting to
         // `press_any_key_ex`, which parks the cursor on the bottom row and clears it first.
         // Printing it at wherever the pager left the cursor instead lets that clear erase it.

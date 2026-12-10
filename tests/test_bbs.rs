@@ -1,5 +1,6 @@
 use super::*;
-use crate::term::{ByteIo, Pipe};
+use crate::term::{ByteIo, Pipe, telnet_pair};
+use tokio::io::AsyncReadExt;
 
 /// Run the shutdown item with `answer` typed a quarter second in, which is past the
 /// `reset_input` (`igetch_reset`) that opens the question and so cannot be discarded by it.
@@ -67,9 +68,9 @@ async fn shutdown_asks_before_it_orders_the_exit() {
 }
 
 /// The answer is `char buf[2]` shown one cell wide and the cell already holds the `N`, so
-/// `get_data`'s printable arm (`screen.c:596`) rings the bell instead of taking the key:
+/// `get_data`'s printable arm (`screen.c:662-666`) rings the bell instead of taking the key:
 /// typing over the default is not a way to close the system. Erasing it first is, and
-/// `io.c:1796-1800` folds Ctrl-H and DEL onto the one erase key C then tests for.
+/// `io.c:1873-1877` folds Ctrl-H and DEL onto the one erase key C then tests for.
 #[tokio::test]
 async fn shutdown_takes_the_y_only_after_the_default_is_deleted() {
     for answer in [b"y\r".as_slice(), b"Y\r".as_slice()] {
@@ -296,13 +297,28 @@ async fn the_mbem_item_opens_the_shuttle() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// Everything the session has put on the wire, read until it goes quiet for a quarter second or
+/// the session's end closes the socket.
+async fn wire_so_far(peer: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match tokio::time::timeout(Duration::from_millis(250), peer.read(&mut buf)).await {
+            Ok(Ok(0)) | Err(_) => break,
+            Ok(Ok(n)) => out.extend_from_slice(&buf[..n]),
+            Ok(Err(_)) => break,
+        }
+    }
+    out
+}
+
 /// A session takes the echo away from the client before it asks anything. The `*` mask at the
 /// login prompt only hides what this side prints; without the negotiation a telnet client
 /// still echoes what it typed itself, and the password walks across the screen in clear.
 #[tokio::test]
 async fn a_session_negotiates_the_echo_before_it_asks_anything() {
-    let (mut client, server) = Pipe::new();
-    let mut term = Terminal::new(ByteIo::Pipe(server));
+    // The negotiation is protocol, so only a telnet transport is given it.
+    let (mut term, mut peer) = telnet_pair().await;
     let mut session = crate::session::offline_session();
 
     // The client stays mute, so the session is still waiting on the charset question when the
@@ -313,7 +329,7 @@ async fn a_session_negotiates_the_echo_before_it_asks_anything() {
     )
     .await;
 
-    let wire = client.take_available();
+    let wire = wire_so_far(&mut peer).await;
     let body = wire
         .strip_prefix(&[0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03][..])
         .unwrap_or_else(|| panic!("the session must open with the negotiation: {wire:?}"));
@@ -454,7 +470,7 @@ async fn a_session_waits_on_the_client_not_on_the_shutdown() {
     drop(client);
 }
 
-/// `bbs_main.c:400-401` hands the greeting to `press_any_key_ex`, and `screen.c:101-104` moves
+/// `bbs_main.c:400-401` hands the greeting to `press_any_key_ex`, and `screen.c:117-120` moves
 /// to the bottom row and clears that row *before* printing. Printing the greeting at whatever
 /// cursor position the welcome left, and then clearing the row for an empty prompt, is what
 /// made the line never reach the client.

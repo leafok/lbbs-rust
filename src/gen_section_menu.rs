@@ -2,15 +2,15 @@
 //! `var/menu_merged.conf`, ported from `utils/bin/gen_section_menu.php`.
 //!
 //! The file the daemon actually reads is the hand-written `conf/menu.conf` (`:12`) with six
-//! generated blocks appended: the class list `M_EGROUP` (`:89-153`), one `M__<cname>` board menu
-//! per class, the digest announce list `M_ANNOUNCE` and its `M_EX_<cname>` menus (`:234-303`),
-//! the flat `M_BOARD` list of every board (`:306-342`) and `M_FAVOR_SECTION` (`:345-382`), which
+//! generated blocks appended: the class list `M_EGROUP` (`:91-155`), one `M__<cname>` board menu
+//! per class, the digest announce list `M_ANNOUNCE` and its `M_EX_<cname>` menus (`:236-341`),
+//! the flat `M_BOARD` list of every board (`:344-380`) and `M_FAVOR_SECTION` (`:383-420`), which
 //! repeats those rows with the `SID` in field 3 so a favourite can jump to a board that is not on
 //! the page.
 //!
 //! The numbers come from [`crate::section_list`] twice: once with the article count and the
-//! current board master (`:25-80`), once with only the boards that have a digest article, plus the
-//! count of those and the moment their own list was last generated (`:156-231`).
+//! current board master (`:25-82`), once with only the boards that have a digest article, plus the
+//! count of those and the moment their own list was last generated (`:158-233`).
 //!
 //! # Deviations from PHP
 //!
@@ -22,10 +22,10 @@
 //!   that measure it, which is the order PHP ran the two callables in.
 //! * A failed per-section query keeps the PHP's behaviour: print the driver's text to stdout and
 //!   carry on with the default, which leaves a board counted as empty and a board without a master
-//!   (`:43-47`, `:62-66`, `:190-194`, `:207-211`). Where that default was the poison value `0`
+//!   (`:44-48`, `:64-68`, `:192-196`, `:209-213`). Where that default was the poison value `0`
 //!   handed to `DateTimeImmutable` — which raises `DateMalformedStringException`, so the run died
 //!   with no file written — the port never reaches a date: that default is always paired with a
-//!   digest count of `0`, and a `0` count drops the row (`:280-283`).
+//!   digest count of `0`, and a `0` count drops the row (`:287-290`).
 //! * `intval(log10($count))` stays the float it was for PHP rather than becoming a digit count, so
 //!   `999` and `1000` both pad by `5 - 2` at the boundary where `log10` rounds.
 
@@ -37,7 +37,7 @@ use crate::db::Db;
 use crate::paths::{CONF_MENU, CONF_MENU_SRC};
 use crate::section_list::{self, Group};
 
-/// `:89-95`.
+/// `:91-97`.
 const EGROUP_HEADER: &str = concat!(
     "#---------------------------------------------------------------------\n",
     "%menu M_EGROUP\n",
@@ -45,7 +45,7 @@ const EGROUP_HEADER: &str = concat!(
     "screen      2, 0, S_EGROUP\n",
 );
 
-/// `:234-240`.
+/// `:236-242`.
 const ANNOUNCE_HEADER: &str = concat!(
     "#---------------------------------------------------------------------\n",
     "%menu M_ANNOUNCE\n",
@@ -53,7 +53,7 @@ const ANNOUNCE_HEADER: &str = concat!(
     "screen      2, 0, S_EGROUP\n",
 );
 
-/// `:306-313`.
+/// `:344-351`.
 const BOARD_HEADER: &str = concat!(
     "#---------------------------------------------------------------------\n",
     "%menu M_BOARD\n",
@@ -62,7 +62,7 @@ const BOARD_HEADER: &str = concat!(
     "page        4, 1, 20\n",
 );
 
-/// `:345-353`.
+/// `:383-391`.
 const FAVOR_HEADER: &str = concat!(
     "#---------------------------------------------------------------------\n",
     "%menu M_FAVOR_SECTION\n",
@@ -72,28 +72,28 @@ const FAVOR_HEADER: &str = concat!(
     "page        4, 1, 20\n",
 );
 
-/// Every generated menu block ends with this (`:113-116` and the four after it).
+/// Every generated menu block ends with this (`:115-118` and the four after it).
 const MENU_END: &str = "%\n";
 
-/// `:25-80`'s two values per board.
+/// `:25-82`'s two values per board.
 #[derive(Debug, Clone)]
 pub struct Counts {
     pub article_count: i64,
     pub section_master: String,
 }
 
-/// `:156-231`'s two values per digest board.
+/// `:158-233`'s two values per digest board.
 #[derive(Debug, Clone)]
 pub struct ExCounts {
     pub ex_menu_tm: Option<NaiveDateTime>,
     pub ex_article_count: i64,
 }
 
-/// `:39-40`, the visible articles of one board.
+/// `:40-41`, the visible articles of one board.
 const ARTICLE_COUNT_SQL: &str =
     "SELECT COUNT(*) AS article_count FROM bbs WHERE SID = ? AND visible";
 
-/// `:56-59`: the major master if the board has one, otherwise any master in term.
+/// `:58-61`: the major master if the board has one, otherwise any master in term.
 const SECTION_MASTER_SQL: &str = concat!(
     "SELECT user_list.UID, user_list.username, section_master.major FROM section_master
                     INNER JOIN user_list ON section_master.UID = user_list.UID WHERE SID = ?",
@@ -101,11 +101,11 @@ const SECTION_MASTER_SQL: &str = concat!(
                     ORDER BY major DESC LIMIT 1"
 );
 
-/// `:164-165`: whether this board has anything in its digest tree at all.
+/// `:166-167`: whether this board has anything in its digest tree at all.
 const HAS_EX_SQL: &str =
     "SELECT AID AS ex_article_count FROM bbs WHERE SID = ? AND visible AND gen_ex LIMIT 1";
 
-/// `:188` and `:203-204`.
+/// `:190` and `:205-206`.
 const EX_MENU_TM_SQL: &str = "SELECT ex_menu_tm FROM section_config WHERE SID = ?";
 const EX_COUNT_SQL: &str =
     "SELECT COUNT(*) AS ex_article_count FROM bbs WHERE SID = ? AND visible AND gen_ex";
@@ -131,7 +131,7 @@ struct ExCountRow {
     ex_article_count: i64,
 }
 
-/// `:15-20`: the hand-written menus the generated blocks are appended to.
+/// `:15-21`: the hand-written menus the generated blocks are appended to.
 fn read_menu_source(tool: &Batch) -> Result<String, Failure> {
     let path = tool.path(CONF_MENU_SRC);
     std::fs::read_to_string(&path).map_err(|_| {
@@ -142,7 +142,7 @@ fn read_menu_source(tool: &Batch) -> Result<String, Failure> {
     })
 }
 
-/// `:97-111` and `:242-256`, the two class lists. Only the menu an item opens differs, and the
+/// `:99-113` and `:244-263`, the two class lists. Only the menu an item opens differs, and the
 /// first class of the list is the one drawn on the menu's fourth row.
 fn class_items<T>(prefix: &str, groups: &[Group<T>]) -> Result<String, Failure> {
     let mut out = String::new();
@@ -158,7 +158,7 @@ fn class_items<T>(prefix: &str, groups: &[Group<T>]) -> Result<String, Failure> 
     Ok(out)
 }
 
-/// `:103-105`: the class's section count, its name padded to 32 bytes, its title in brackets.
+/// `:105-107`: the class's section count, its name padded to 32 bytes, its title in brackets.
 fn class_title(count: usize, name: &str, title: &str) -> Result<String, Failure> {
     Ok(format!(
         "{}{count} ＋  {name}{}[{}]",
@@ -168,7 +168,7 @@ fn class_title(count: usize, name: &str, title: &str) -> Result<String, Failure>
     ))
 }
 
-/// `:129`, `:275`, `:319`, `:359`: the class field a board row carries, bracketed and padded to
+/// `:131`, `:282`, `:357`, `:397`: the class field a board row carries, bracketed and padded to
 /// ten cells.
 fn class_field(title: &str) -> Result<String, Failure> {
     Ok(format!(
@@ -178,7 +178,7 @@ fn class_field(title: &str) -> Result<String, Failure> {
     ))
 }
 
-/// `:137-140` and `:325-328`: count, board name padded to 20 bytes, class, board title padded to
+/// `:139-142` and `:363-366`: count, board name padded to 20 bytes, class, board title padded to
 /// 22 cells, and the master or the "board master wanted" text.
 fn section_title(
     count: i64,
@@ -201,13 +201,13 @@ fn section_title(
     ))
 }
 
-/// `str_repeat(" ", 5 - intval(log10($count == 0 ? 1 : $count)))` (`:103`, `:137`, `:285`, `:325`).
+/// `str_repeat(" ", 5 - intval(log10($count == 0 ? 1 : $count)))` (`:105`, `:139`, `:323`, `:363`).
 fn count_pad(count: i64) -> Result<String, Failure> {
     let count = if count == 0 { 1 } else { count };
     batch::pad(5, (count as f64).log10() as i64)
 }
 
-/// `:118-153`: one `M__<cname>` menu per class, its boards in their own order.
+/// `:120-155`: one `M__<cname>` menu per class, its boards in their own order.
 fn class_menus(groups: &[Group<Counts>]) -> Result<String, Failure> {
     let mut out = String::new();
     for group in groups {
@@ -242,7 +242,7 @@ fn class_menus(groups: &[Group<Counts>]) -> Result<String, Failure> {
     Ok(out)
 }
 
-/// `:263-303`: the digest equivalent, with the empty boards dropped and only the first row that
+/// `:270-341`: the digest equivalent, with the empty boards dropped and only the first row that
 /// survives the drop landing on row 4.
 fn ex_class_menus(groups: &[Group<ExCounts>]) -> Result<String, Failure> {
     let mut out = String::new();
@@ -282,7 +282,7 @@ fn ex_class_menus(groups: &[Group<ExCounts>]) -> Result<String, Failure> {
     Ok(out)
 }
 
-/// `:317-342` and `:357-382`: every board of every class in one list, the first row of the whole
+/// `:355-380` and `:395-420`: every board of every class in one list, the first row of the whole
 /// list on row 4. `M_FAVOR_SECTION` is the same text with the `SID` in field 3.
 fn flat_menus(groups: &[Group<Counts>], with_sid: bool) -> Result<String, Failure> {
     let mut out = String::new();
@@ -319,7 +319,7 @@ fn flat_menus(groups: &[Group<Counts>], with_sid: bool) -> Result<String, Failur
     Ok(out)
 }
 
-/// `:89-382`: everything the script appends to the hand-written menus.
+/// `:91-420`: everything the script appends to the hand-written menus.
 pub fn assemble(
     groups: &[Group<Counts>],
     ex_groups: &[Group<ExCounts>],
@@ -373,7 +373,7 @@ pub async fn run(tool: Batch) -> Result<(), Failure> {
         let db = inspect_db.clone();
         async move {
             let sid = row.sid;
-            // `:158-178`: a board with no digest article is not in this list at all.
+            // `:160-180`: a board with no digest article is not in this list at all.
             if !has_ex_article(&db, sid).await {
                 return None;
             }
@@ -381,7 +381,7 @@ pub async fn run(tool: Batch) -> Result<(), Failure> {
             let mut ex_menu_tm = None;
             let mut ex_article_count = 0;
 
-            // `:187-200` then `:202-217`. Either failure leaves the count at zero, and a zero
+            // `:189-202` then `:204-219`. Either failure leaves the count at zero, and a zero
             // count drops the row later, so no date is ever formatted from a bad read.
             match sqlx::query_as::<_, ExTmRow>(EX_MENU_TM_SQL)
                 .bind(sid)
@@ -427,7 +427,7 @@ fn list_error(step: &str, error: sqlx::Error) -> Failure {
     Failure::new(format!("{step}: {error}"), EXIT_DEEP)
 }
 
-/// `:38-53`: the visible article count, zero when the query failed — the board still appears.
+/// `:38-55`: the visible article count, zero when the query failed — the board still appears.
 async fn count(db: &Db, sid: i16) -> i64 {
     match sqlx::query_as::<_, CountRow>(ARTICLE_COUNT_SQL)
         .bind(sid)
@@ -442,7 +442,7 @@ async fn count(db: &Db, sid: i16) -> i64 {
     }
 }
 
-/// `:55-74`: the master's name, empty when there is none or the query failed.
+/// `:57-76`: the master's name, empty when there is none or the query failed.
 async fn master(db: &Db, sid: i16) -> String {
     match sqlx::query_as::<_, MasterRow>(SECTION_MASTER_SQL)
         .bind(sid)
@@ -459,7 +459,7 @@ async fn master(db: &Db, sid: i16) -> String {
     }
 }
 
-/// `:161-177`: the filter of the digest pass, whose failure also drops the board.
+/// `:163-179`: the filter of the digest pass, whose failure also drops the board.
 async fn has_ex_article(db: &Db, sid: i16) -> bool {
     match sqlx::query(HAS_EX_SQL)
         .bind(sid)

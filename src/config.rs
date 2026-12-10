@@ -1,4 +1,4 @@
-//! `conf/bbsd.conf` loader, ported from `load_conf()` in `src/init.c:64-211`.
+//! `conf/bbsd.conf` loader, ported from `load_conf()` in `src/init.c:64-220`.
 //!
 //! The C parser tokenises on `" \t\r\n"`, so the live file's CRLF line endings are tolerated;
 //! keys are matched case-insensitively; and a third token is only accepted as a comment.
@@ -10,7 +10,7 @@ use std::fmt;
 const DELIM: [u8; 4] = [b' ', b'\t', b'\r', b'\n'];
 
 /// `sizeof(char DB_*[max_len + 1]) - 1`: the buffers of `database.c:25-29`, filled by the
-/// `strncpy` calls of `init.c:179-200`.
+/// `strncpy` calls of `init.c:188-209`.
 const DB_HOST_MAX_LEN: usize = 256;
 const DB_FIELD_MAX_LEN: usize = 50;
 
@@ -86,6 +86,9 @@ pub struct Config {
     pub bbs_address: String,
     pub telnet_port: u16,
     pub ssh_port: u16,
+    /// `BBS_editor_scroll_region` (`bbs.c:33`): keep the editor's status row out of the DECSTBM
+    /// scroll region, off until a client is known to honour one.
+    pub editor_scroll_region: bool,
     pub max_client: usize,
     pub max_client_per_ip: usize,
     pub start_dt: String,
@@ -163,7 +166,7 @@ impl fmt::Display for Config {
 }
 
 impl Default for Config {
-    /// Defaults from `src/bbs.c:28-36` and `src/database.c` for the `db_*` keys.
+    /// Defaults from `src/bbs.c:28-37` and `src/database.c` for the `db_*` keys.
     fn default() -> Self {
         Config {
             bbs_id: "Example BBS".to_string(),
@@ -172,6 +175,7 @@ impl Default for Config {
             bbs_address: "0.0.0.0".to_string(),
             telnet_port: 23,
             ssh_port: 22,
+            editor_scroll_region: false,
             max_client: MAX_CLIENT_LIMIT,
             max_client_per_ip: MAX_CLIENT_PER_IP_LIMIT,
             start_dt: "2000年 1月 1日".to_string(),
@@ -249,6 +253,17 @@ pub fn parse(text: &str) -> (Config, ConfigWarnings) {
             "bbs_address" => cfg.bbs_address = c_trunc(value, 50),
             "bbs_port" => cfg.telnet_port = c_atoi(value) as u16,
             "bbs_ssh_port" => cfg.ssh_port = c_atoi(value) as u16,
+            // `init.c:145-153`: anything but 0 or 1 is reported and left off.
+            "bbs_editor_scroll_region" => {
+                let v = c_atoi(value);
+                cfg.editor_scroll_region = v != 0;
+                if v != 0 && v != 1 {
+                    warnings.push(format!(
+                        "Ignore config bbs_editor_scroll_region with incorrect value {v}"
+                    ));
+                    cfg.editor_scroll_region = false;
+                }
+            }
             "bbs_max_client" => {
                 let v = c_atoi(value);
                 if v <= 0 || v > MAX_CLIENT_LIMIT as i64 {

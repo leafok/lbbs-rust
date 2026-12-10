@@ -3,7 +3,7 @@
 //! The C daemon keeps this in process globals — `BBS_username`, `BBS_nickname`,
 //! `BBS_user_exp`, `BBS_user_tz`, `BBS_priv`, `BBS_current_action`, `BBS_login_tm`,
 //! `BBS_last_access_tm`, `hostaddr_client`, `port_client`, `SSH_v2`, `BBS_update_eula` —
-//! which is safe only because `net_server.c:344` forks a process per connection. Here each
+//! which is safe only because `net_server.c:345` forks a process per connection. Here each
 //! connection task owns one [`Session`], so the same fields are struct members and nothing
 //! has to be reset between clients.
 //!
@@ -41,7 +41,7 @@ use crate::term::Terminal;
 use crate::term::key::KEY_NULL;
 use crate::viewlog::ViewLog;
 
-/// `BBS_current_action_refresh_interval` (`bbs.c:59`): how long an unchanged action may go
+/// `BBS_current_action_refresh_interval` (`bbs.c:60`): how long an unchanged action may go
 /// without another `UPDATE user_online`.
 pub const CURRENT_ACTION_REFRESH_INTERVAL: i64 = 60;
 
@@ -239,7 +239,7 @@ impl Session {
         self.last_access_tm = now();
     }
 
-    /// `display_file` (`screen.c:973-1009`) of a file under the server root. A read failure
+    /// `display_file` (`screen.c:996-1032`) of a file under the server root. A read failure
     /// is logged and answered with `KEY_NULL`, the value C returns for it.
     ///
     /// The future is boxed: the pager calls back into [`PagerHooks::show_help`], which
@@ -436,7 +436,7 @@ impl PagerHooks for Session {
         Session::record_activity(self).await;
     }
 
-    /// `display_file_key_handler` (`screen.c:958-972`), the help row of a file pager. A
+    /// `display_file_key_handler` (`screen.c:981-995`), the help row of a file pager. A
     /// feature with its own footer replaces this by wrapping the session in its own hooks.
     async fn key_handler(&mut self, ch: &mut u32, ctx: &mut DisplayCtx) -> i32 {
         screen::file_key_handler(*ch, ctx);
@@ -474,6 +474,7 @@ pub(crate) fn offline_session() -> Session {
         bbs_address: String::new(),
         telnet_port: 2323,
         ssh_port: 2222,
+        editor_scroll_region: false,
         max_client: 1,
         max_client_per_ip: 1,
         start_dt: String::new(),

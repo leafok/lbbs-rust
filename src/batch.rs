@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! What the three batch generators have in common, ported from `utils/lib/db_open.inc.php`
-//! (`:4-32` `db_open`, `:34-42` the connect-and-die step) and from the lines the scripts repeat.
+//! (`:4-33` `db_open`, `:35-43` the connect-and-die step) and from the lines the scripts repeat.
 //!
 //! The originals were `php utils/bin/gen_top.php &c.` runs from a shell or a cron table: no
 //! arguments, the board's database, and one or more files under `var/` written at the end.
@@ -13,7 +13,7 @@
 //!   server and for its generators: `db_host`, `db_username`, `db_password`, `db_database` and
 //!   `db_timezone` stand for `$DB_hostname`, `$DB_username`, `$DB_password`, `$DB_database` and
 //!   `$DB_session_timezone`, and sqlx sends the charset and the session time zone on connect the
-//!   way `db_open` did with `set_charset("utf8")` and `SET time_zone` (`:18-29`).
+//!   way `db_open` did with `set_charset("utf8")` and `SET time_zone` (`:19-30`).
 //! * `!isset($_SERVER["argc"])` kept the scripts from running under a web server. A CLI binary
 //!   always has an argument count, so the same guard becomes "no arguments at all": anything
 //!   else prints `Invalid usage` and leaves with the script's `-1`.
@@ -50,7 +50,7 @@ use crate::db::Db;
 use crate::paths::CONF_BBSD;
 use crate::text;
 
-/// `db_open.inc.php:14-15` plus `:40` — `echo ("Mysqli connection error: " . …)` and
+/// `db_open.inc.php:14-15` plus `:41` — `echo ("Mysqli connection error: " . …)` and
 /// `exit(-1)`, and the same `-1` every script used for `Invalid usage` and for an uncaught error.
 pub const EXIT_FATAL: i8 = -1;
 /// `exit(-2)`: `gen_top.php:44`'s query failure, `gen_ex_list.php:139`'s, and the menu file
@@ -175,9 +175,9 @@ pub fn str_length(s: &str) -> usize {
 
 /// `split_line($str, "", $width, 1, "")` (`str_process.inc.php:66-163`): the longest prefix of
 /// the first display line that fits in `$width` cells. With a one-line limit the wrap test
-/// (`:122-133`, `:141-152`) breaks out of the scan instead of starting a second line, and the
-/// newline branch (`:91-96`) breaks before appending it, so the result is the plain truncation
-/// with the newline left out. `\r` and `\7` are dropped on the way (`:86-89`).
+/// (`:124-135`, `:143-154`) breaks out of the scan instead of starting a second line, and the
+/// newline branch (`:93-98`) breaks before appending it, so the result is the plain truncation
+/// with the newline left out. `\r` and `\7` are dropped on the way (`:88-91`).
 pub fn first_line(s: &str, width: usize) -> String {
     let split = text::split_line(s.as_bytes(), width, false, true);
     let mut end = split.bytes;

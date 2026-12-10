@@ -119,7 +119,7 @@ pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed
         }
 
         if skip_ctrl_seq && c == 0x1b && buf.get(i + 1) == Some(&b'[') {
-            // `:134-159`: parameters are digits, `;` and `?`, and only a run closed by `m`
+            // `:136-161`: parameters are digits, `;` and `?`, and only a run closed by `m`
             // or another letter counts as a sequence. An unterminated one loses the scanned
             // prefix alone, so the byte that stopped the scan is still measured as text.
             let mut k = i + 2;
@@ -216,7 +216,7 @@ pub fn split_data_lines(
         let split = split_line(rest, max_display_len, skip_ctrl_seq, fixed);
         // `split_line` refuses to break a character wider than the budget, so a width smaller
         // than every character in the buffer consumes nothing. C never asked for such a width
-        // (its caller's fixed array is what stops the loop, `:235-239`), but a caller that does
+        // (its caller's fixed array is what stops the loop, `:237-241`), but a caller that does
         // must still terminate rather than append the same offset forever — with `max_lines` of
         // `usize::MAX`, as `break_over_long_lines` asks, that would grow the offset table until
         // memory ran out.

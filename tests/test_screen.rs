@@ -1,6 +1,7 @@
 use super::*;
 use crate::paths::MAX_SPLIT_FILE_LINES;
-use crate::term::{ByteIo, Pipe};
+use crate::term::{ByteIo, Pipe, telnet_pair};
+use tokio::io::AsyncReadExt;
 
 /// A terminal wired to a test peer plus the peer itself.
 fn pair() -> (Terminal, Pipe) {
@@ -320,21 +321,36 @@ async fn str_input_hides_the_password() {
 
 #[tokio::test]
 async fn the_client_is_told_to_stop_echoing() {
-    let (mut term, mut client) = pair();
+    let (mut term, mut client) = telnet_pair().await;
     set_input_echo(&mut term, false).await;
     // `IAC WILL ECHO`, `IAC WILL SGA` — option bytes, and the only thing a `NOECHO` prompt
     // needs to be more than a mask the client can still talk over.
-    assert!(
-        client
-            .take_available()
-            .starts_with(&[0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03]),
-        "the negotiation must go out raw"
-    );
+    let mut got = [0u8; 6];
+    tokio::time::timeout(Duration::from_secs(2), client.read_exact(&mut got))
+        .await
+        .expect("the negotiation reaches a telnet client")
+        .expect("read the negotiation");
+    assert_eq!(got, [0xff, 0xfb, 0x01, 0xff, 0xfb, 0x03]);
 
-    let (mut term, mut client) = pair();
+    let (mut term, mut client) = telnet_pair().await;
     set_input_echo(&mut term, true).await;
-    // C's other arm is the bare byte 131 that no telnet option defines.
-    assert_eq!(client.take_available(), vec![0x83]);
+    // The way back is `IAC WONT ECHO`, which hands echoing to the client. C's old arm was the
+    // bare byte 131, which names no option.
+    let mut got = [0u8; 3];
+    tokio::time::timeout(Duration::from_secs(2), client.read_exact(&mut got))
+        .await
+        .expect("the negotiation reaches a telnet client")
+        .expect("read the negotiation");
+    assert_eq!(got, [0xff, 0xfc, 0x01]);
+
+    // On the pipe transport the same calls are silent: protocol bytes on an SSH channel are text.
+    let (mut term, mut client) = pair();
+    set_input_echo(&mut term, false).await;
+    set_input_echo(&mut term, true).await;
+    assert!(
+        client.take_available().is_empty(),
+        "only a telnet transport is given the negotiation"
+    );
 }
 
 #[tokio::test]

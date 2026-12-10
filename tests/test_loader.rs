@@ -207,7 +207,7 @@ fn an_op_for_an_article_that_is_not_loaded_holds_the_watermark() {
     // Only the first op went through, so the lock is on and the delete never was.
     assert!(board.article_by_aid(1).unwrap().lock);
     assert!(board.article_by_aid(1).unwrap().visible);
-    // The cursor is set per applied op (`:726`), so it sits on the one that landed and the next
+    // The cursor is set per applied op (`:762`), so it sits on the one that landed and the next
     // pass reads the blocked row again.
     assert_eq!(board.last_op_mid(), 5);
 }
@@ -346,7 +346,7 @@ async fn the_op_cursor_belongs_to_the_board_not_to_the_loader() {
     );
 }
 
-/// `net_server.c:800-811`, in the order the parent read it: `SYS_server_exit` first, so a loader
+/// `net_server.c:799-810`, in the order the parent read it: `SYS_server_exit` first, so a loader
 /// that stopped because the daemon asked is never the fault; then the ten seconds of
 /// `LOADER_PROCESS_RESTART_INTERVAL` (`76`), measured with `<` so a loader that lasted exactly
 /// the interval is repairable; and only a reload of the same clock can make the next death fatal.
@@ -362,7 +362,7 @@ fn only_a_loader_that_died_twice_quickly_takes_the_daemon_down() {
     assert_eq!(
         loader_stop_action(false, Some(LOADER_RESTART_INTERVAL)),
         LoaderStop::Restart,
-        "the comparison at `:787` is strict"
+        "the comparison at `:823` is strict"
     );
     assert_eq!(
         loader_stop_action(
@@ -374,7 +374,7 @@ fn only_a_loader_that_died_twice_quickly_takes_the_daemon_down() {
     assert_eq!(
         loader_stop_action(false, None),
         LoaderStop::Restart,
-        "the first death has no restart clock behind it, as `:594` leaves `tm_loader_restart` zeroed"
+        "the first death has no restart clock behind it, as `:598` leaves `tm_loader_restart` zeroed"
     );
 }
 
@@ -491,7 +491,7 @@ fn a_move_to_an_unknown_board_asks_for_a_config_reload() {
         let replay = apply_ops(&mut board, &ops, &extras, false);
         assert_eq!(replay.stop, Some(Stop::UnknownSection));
     });
-    // `:673-682` names the row it could not place, which the pass-level line does not.
+    // `:689-698` names the row it could not place, which the pass-level line does not.
     assert_eq!(common, "", "{common}");
     assert!(
         error.contains(
@@ -664,7 +664,7 @@ fn a_digest_menu_loads_when_its_stamp_moves_and_not_otherwise() {
         );
         assert_eq!(section.ex_menu_tm, 0, "{sid} was stamped by a failed load");
     }
-    // A disabled board is skipped before the stamp is looked at (`:164`), and a NULL
+    // A disabled board is skipped before the stamp is looked at (`:166`), and a NULL
     // `ex_menu_tm` is `atol` of nothing: neither is due for anything.
     assert_eq!(board.section(4).unwrap().ex_menu_tm, 0);
     assert_eq!(board.section(5).unwrap().ex_menu_tm, 0);
@@ -914,7 +914,7 @@ async fn live_load_fills_the_pools() {
         posted += i32::from(board.user_article_count(user.uid).unwrap_or_default() > 0);
     }
     assert!(posted > 0);
-    // The visit total the top page prints, from `user_login_count_load` (`:372`) — a board
+    // The visit total the top page prints, from `user_login_count_load` (`:410`) — a board
     // that has logins recorded has a highest `ID`, and `initial_load` runs the online pass.
     assert!(
         state.login_count() > 0,
@@ -926,7 +926,7 @@ async fn live_load_fills_the_pools() {
     drop(board);
 
     // Every post the scan took needs a file for the reader to open, which is the render of
-    // `:327`. The newest post is the one a tree that never ran the C loader would lack.
+    // `:365`. The newest post is the one a tree that never ran the C loader would lack.
     let cache_dir = root.join(VAR_ARTICLE_CACHE_DIR);
     let cache_dir = cache_dir.to_string_lossy().into_owned();
     let cid = newest_cid.expect("the scan loaded at least one article");

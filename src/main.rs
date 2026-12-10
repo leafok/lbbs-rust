@@ -16,8 +16,8 @@
 //!   because the forked child inherited the op-log cursor it had just read, and a periodic pass
 //!   without that cursor appends new articles but never replays a change. A loader task that dies
 //!   with the daemon still serving is relaunched under [`crate::loader::supervise`], which is
-//!   the reap-and-relaunch branch of `net_server.c:781-820`.
-//! * The `SYS_conf_reload` branch of `net_server.c:959-1034` — `log_restart`, `load_conf`,
+//!   the reap-and-relaunch branch of `net_server.c:780-819`.
+//! * The `SYS_conf_reload` branch of `net_server.c:958-1033` — `log_restart`, `load_conf`,
 //!   `bwf_load`, the EULA `stat`, both menu trees, `load_file`, `load_section_config_from_db`,
 //!   then `kill(0, SIGUSR1)` so the children picked up the same — is [`reload_configuration`],
 //!   run by `SIGHUP`. The last step has no equivalent: there are no children to tell, and the
@@ -326,7 +326,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     spawn_signal_handlers(std::sync::Arc::clone(&state), sink.clone());
 
     // net_server.c:623-698: bind both sockets, or the daemon does not start. The two addresses
-    // are kept because the startup `READY=1` of `net_server.c:748-754` reports them.
+    // are kept because the startup `READY=1` of `net_server.c:747-753` reports them.
     let ports = state.config();
     let telnet_addr = listener_addr(&ports, ports.telnet_port);
     let ssh_addr = listener_addr(&ports, ports.ssh_port);
@@ -393,9 +393,9 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     // anyway, and by here every one of them is drained.
     daemon::instance_unlock();
 
-    // `net_server.c:1202`: what the parent's tail is told — `0` for a run that ended on a
+    // `net_server.c:1201`: what the parent's tail is told — `0` for a run that ended on a
     // shutdown request and `-2` for one that gave up on its loader — beside whether the escalation
-    // abandoned a process (`net_server.c:955`, `main.c:561`).
+    // abandoned a process (`net_server.c:954`, `main.c:561`).
     Ok((state.server_status(), state.is_shutdown_incomplete()))
 }
 
@@ -459,7 +459,7 @@ fn read_menu_file(root: &Path, path: &str, name: &str) -> Result<MenuSet, Startu
     })
 }
 
-/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:678`):
+/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:677`):
 /// an empty `bbs_ip`/`bbs_address` means every v4 address, not the local host.
 fn listener_addr(config: &Config, port: u16) -> String {
     if config.bbs_address.is_empty() {

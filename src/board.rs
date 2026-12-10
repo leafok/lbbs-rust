@@ -172,7 +172,7 @@ pub struct Section {
 }
 
 impl Section {
-    /// `section_list_create` (`:657`). `class_id`, `enable` and the two levels are not
+    /// `section_list_create` (`:673`). `class_id`, `enable` and the two levels are not
     /// arguments there — the loader assigns them from its own queries afterwards.
     pub fn new(sid: i16, sname: &str, stitle: &str, master_list: &str) -> Self {
         Self {
@@ -208,7 +208,7 @@ impl Section {
         self.ontop.len() as i32
     }
 
-    /// `section_list_update` (`:709`): the config fields may change under a loaded board,
+    /// `section_list_update` (`:727`): the config fields may change under a loaded board,
     /// and only `sname` feeds a lookup index (the `by_sid` dictionary is not re-set).
     pub fn update(&mut self, sname: &str, stitle: &str, master_list: &str) {
         self.sname = trunc_bytes(sname, SECTION_NAME_MAX_LEN);
@@ -216,7 +216,7 @@ impl Section {
         self.master_list = trunc_bytes(master_list, MASTER_LIST_BYTES);
     }
 
-    /// `section_list_reset_articles` (`:739`).
+    /// `section_list_reset_articles` (`:775`).
     pub fn reset_articles(&mut self) {
         self.article_count = 0;
         self.topic_count = 0;
@@ -229,7 +229,7 @@ impl Section {
         self.ontop.clear();
     }
 
-    /// `section_list_append_article` (`:807`). `articles` is the arena the new article is
+    /// `section_list_append_article` (`:843`). `articles` is the arena the new article is
     /// copied to the end of.
     pub fn append_article(
         &mut self,

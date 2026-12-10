@@ -114,13 +114,13 @@ pub struct Roster {
 }
 
 impl Roster {
-    /// `user_list_load` (`:143`) over the rows its query returned.
+    /// `user_list_load` (`:145`) over the rows its query returned.
     ///
     /// The C code only rebuilds `index_uid` when the user count or the last `uid` moved,
     /// because a sort of 100000 entries is not free in a 200-process server; rebuilding it
     /// every load costs microseconds here and cannot go stale, so the port always does.
     pub fn load(rows: &[UserRow]) -> Self {
-        // `:227`: the query answered with more accounts than the pool holds, and the tail is
+        // `:229`: the query answered with more accounts than the pool holds, and the tail is
         // dropped on the floor.
         if rows.len() > MAX_USER_COUNT {
             tracing::error!("Too many users, exceed limit {MAX_USER_COUNT}");
@@ -139,7 +139,7 @@ impl Roster {
             })
             .collect();
         index_uid.sort_by(|a, b| a.uid.cmp(&b.uid).then(a.id.cmp(&b.id)));
-        // `:245` and `:250`: the two lines that say what the sort covered.
+        // `:252` and `:257`: the two lines that say what the sort covered.
         let last_uid = users.last().map(|u| u.uid).unwrap_or_default();
         tracing::debug!(
             "Rebuild index of {} users, last_uid={last_uid}",
@@ -272,7 +272,7 @@ pub struct OnlineList {
 }
 
 impl OnlineList {
-    /// `user_online_list_load` (`:258`). A row is skipped when its user is no longer in the
+    /// `user_online_list_load` (`:265`). A row is skipped when its user is no longer in the
     /// roster or its action is not one the daemon knows, which is what the C `continue`s do.
     ///
     /// One deliberate difference: the C code raises `user_count` before it resolves the row,
@@ -311,7 +311,7 @@ impl OnlineList {
                 last_tm: row.last_tm.unwrap_or(0),
             });
             if users.len() >= MAX_USER_ONLINE_COUNT {
-                // `:344`: the list stops at the pool's limit and says so.
+                // `:382`: the list stops at the pool's limit and says so.
                 tracing::error!("Too many online users, exceed limit {MAX_USER_ONLINE_COUNT}");
                 break;
             }

@@ -43,10 +43,10 @@ use crate::term::KEY_RESIZE;
 use crate::term::Terminal;
 use crate::term::key::{KEY_NULL, KEY_TIMEOUT, to_upper};
 
-/// `DATA_FILE_MAX_LEN` (`:33`), the size of the buffer C saves the edited text into.
+/// `DATA_FILE_MAX_LEN` (`:34`), the size of the buffer C saves the edited text into.
 const DATA_FILE_MAX_LEN: usize = 1024 * 1024 * 4;
 
-/// `data_file_list` (`:43-52`): the number the screen prints is the index plus one.
+/// `data_file_list` (`:44-53`): the number the screen prints is the index plus one.
 const DATA_FILE_LIST: [(&str, &str); 8] = [
     ("进站欢迎", DATA_WELCOME),
     ("离站告别", DATA_GOODBYE),
@@ -66,8 +66,8 @@ const KEY_E: u32 = b'E' as u32;
 const KEY_P: u32 = b'P' as u32;
 const KEY_S: u32 = b'S' as u32;
 
-/// `data_file_mgr` (`:56-300`). The menu parameter is unused, as it is in C, and every way out of
-/// the page is the `return REDRAW` of `:300`, which the dispatcher answers itself.
+/// `data_file_mgr` (`:58-338`). The menu parameter is unused, as it is in C, and every way out of
+/// the page is the `return REDRAW` of `:338`, which the dispatcher answers itself.
 pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
     screen::clearscr(term);
     term.moveto(1, 1);
@@ -77,7 +77,7 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
         term.print(&format!("{:>2}. {}", i + 1, name));
     }
 
-    // `get_data(screen_rows, 1, ..., buf, sizeof(buf), 2)` (`:83`): two display cells into a
+    // `get_data(screen_rows, 1, ..., buf, sizeof(buf), 2)` (`:85`): two display cells into a
     // three-byte buffer. C throws the return code away and reads `buf` regardless, so the
     // timeout that [`screen::get_data`] reports as `None` has to be the empty answer C started
     // with — no number, and the menu is redrawn.
@@ -95,13 +95,13 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
     .unwrap_or_default();
     let chosen = match usize::try_from(c_atoi(&String::from_utf8_lossy(&typed)) - 1) {
         Ok(i) if i < DATA_FILE_LIST.len() => i,
-        // `:85-88`: nothing typed, `0`, or a number past the list.
+        // `:87-90`: nothing typed, `0`, or a number past the list.
         _ => return,
     };
     let path = DATA_FILE_LIST[chosen].1;
     let user_path = format!("{path}.user");
 
-    // `:90-96`: the site's own copy if there is one, the file as installed if there is not, and
+    // `:92-98`: the site's own copy if there is one, the file as installed if there is not, and
     // the name in the log is the installed one, because its absence is the news.
     let content = match std::fs::read(session.root.join(&user_path)) {
         Ok(content) => content,
@@ -143,12 +143,12 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
             KEY_NULL | KEY_TIMEOUT => return,
             KEY_CR | KEY_P => {
                 let Some(bytes) = data.save(DATA_FILE_MAX_LEN) else {
-                    // `:170-175`: the text outgrew the 4 MB buffer.
+                    // `:172-177`: the text outgrew the 4 MB buffer.
                     tracing::error!("editor_data_save() error");
                     return;
                 };
                 saved = bytes;
-                // `:176-205`: the preview is split at the live width, and a resize re-splits it
+                // `:178-207`: the preview is split at the live width, and a resize re-splits it
                 // at the new one, resuming at the line that held the byte the old view started
                 // on (`display_data_ex` leaves that byte's line in `line_start`).
                 let mut line_start: i64 = 0;
@@ -190,7 +190,7 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
                 continue;
             }
             KEY_S => {
-                // `:206-211`: saving without having looked at the result is not an answer.
+                // `:208-213`: saving without having looked at the result is not an answer.
                 if !previewed {
                     continue;
                 }
@@ -203,14 +203,14 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
                 ch = KEY_E;
                 continue;
             }
-            // `default: // Invalid selection` (`:221-222`).
+            // `default: // Invalid selection` (`:223-224`).
             _ => continue,
         }
 
         break;
     }
 
-    // `if (SYS_server_exit) goto cleanup;` (`:228-231`): an edit that ends because the daemon is
+    // `if (SYS_server_exit) goto cleanup;` (`:230-233`): an edit that ends because the daemon is
     // going down does not write.
     if session.state.is_exiting() {
         return;
@@ -221,7 +221,7 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
         return;
     }
     // "Make another copy of the data file so that the user editored copy will be kept after
-    // upgrade / reinstall" (`:252`): the same bytes, in this order.
+    // upgrade / reinstall" (`:259`): the same bytes, in this order.
     if let Err(err) = write_copy(&session.root.join(path), path, &saved) {
         tracing::error!("{err}");
         return;
@@ -230,7 +230,7 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
     notice(term, "修改已完成，需要重新加载配置后才会生效...").await;
 }
 
-/// `clearscr(); moveto(1, 1); prints(message); press_any_key();` (`:213-216` and `:273-276`).
+/// `clearscr(); moveto(1, 1); prints(message); press_any_key();` (`:215-218` and `:280-283`).
 async fn notice(term: &mut Terminal, message: &str) {
     screen::clearscr(term);
     term.moveto(1, 1);
@@ -241,7 +241,7 @@ async fn notice(term: &mut Terminal, message: &str) {
     screen::press_any_key(term).await;
 }
 
-/// The `open(O_WRONLY | O_CREAT | O_TRUNC, 0640)`, `write` and `close` of `:233-270`, with C's
+/// The `open(O_WRONLY | O_CREAT | O_TRUNC, 0640)`, `write` and `close` of `:235-277`, with C's
 /// two messages and the path as the list spells it. A file that is already there keeps the mode
 /// it has — `open`'s mode argument is only used on create in C too.
 fn write_copy(file: &Path, name: &str, data: &[u8]) -> Result<(), String> {
