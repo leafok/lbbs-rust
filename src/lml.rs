@@ -238,8 +238,9 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
     let mut tag_start_pos: i64 = -1;
     let mut tag_name_pos: i64 = -1;
     let mut last_i: i64 = -1;
-    // `tag_param_buf` outlives a single tag in C, so `[/url]` with no parameter of its own
-    // closes with whatever was parsed last. The port keeps that shared buffer.
+    // `tag_param_buf` outlives a single tag: a closing tag renders the parameter its opening
+    // tag carried (`d0a35b2`). The port keeps the shared buffer, and the closing tag that spends
+    // the parameter clears it, so a later dangling closing tag has nothing to print.
     let mut param_buf: Vec<u8> = Vec::new();
 
     macro_rules! emit {
@@ -439,21 +440,31 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
                         expand_tag(def, &param_buf, &mut quote_level, &mut disabled, quote_mode)
                     }
                     b']' => {
-                        // `lml.c:488`: a tag with both an output format and a default parameter
-                        // gets that parameter; otherwise the stale buffer is reused.
+                        // `lml.c:491`: a tag with both an output format and a default parameter
+                        // gets that parameter; otherwise the shared buffer is reused.
                         if def.output.is_some() {
                             if let Some(default) = def.default_param {
                                 param_buf = default.as_bytes().to_vec();
                             }
                         }
-                        expand_tag(def, &param_buf, &mut quote_level, &mut disabled, quote_mode)
+                        // The format of a closing tag wraps the parameter its opening tag carried.
+                        // Without one (e.g. a render whose first tag is `[/url]`) there is nothing
+                        // to wrap: a bare "（链接: ）" is dropped rather than printed (`d0a35b2`).
+                        let wraps_param = def.output.is_some_and(|fmt| fmt.contains("%s"));
+                        if def.default_param.is_none() && param_buf.is_empty() && wraps_param {
+                            Vec::new()
+                        } else {
+                            expand_tag(def, &param_buf, &mut quote_level, &mut disabled, quote_mode)
+                        }
                     }
                     // C logs "Bug: tag name not match" and expands nothing.
                     _ => Vec::new(),
                 };
 
                 if matches!(after_name, b' ' | b']') {
-                    if line_width + expanded.len() as i64 > width {
+                    // Wrapping is only worth trying when the line already holds something: at
+                    // column 0 a break adds an empty line and the output is still too wide for it
+                    if line_width > 0 && line_width + expanded.len() as i64 > width {
                         if i > last_i {
                             last_i = i;
                             emit!(b"\n");
@@ -461,13 +472,20 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
                             line_width = 0;
                             i -= 1; // redo at current i
                             continue;
-                        } else {
-                            // Output current tag in plain text if line width exceeded
-                            continue;
                         }
+                        // The tag output is wider than a whole line on its own (a long URL). Emit
+                        // it anyway: the caller wraps lines by its own width, while dropping it
+                        // would lose the content.
                     }
 
                     emit!(&expanded);
+
+                    // A closing tag renders the parameter its opening tag left behind; once it has
+                    // been wrapped it is spent, or a later dangling closing tag prints it again.
+                    if def.name.starts_with('/') && def.output.is_some_and(|fmt| fmt.contains("%s"))
+                    {
+                        param_buf.clear();
+                    }
                 }
             } else {
                 // tag_name not found

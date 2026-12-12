@@ -8,15 +8,15 @@
 //! leaves four differences worth naming:
 //!
 //! * A child counted itself, so `SYS_child_process_count` is the number of *user* processes and
-//!   the loader keeps its own `SYS_loader_process_count` (`common.c:108`, `net_server.c:766`): the
-//!   gate at `net_server.c:1110` compares the children directly. [`Gateway::admit`] reserves the
+//!   the loader keeps its own `SYS_loader_process_count` (`common.c:108`, `net_server.c:805`): the
+//!   gate at `net_server.c:1158` compares the children directly. [`Gateway::admit`] reserves the
 //!   slot for that number, and the loader task of this daemon is not counted by it at all.
 //! * C closes the accepted socket without a word when it refuses it. The port does the same,
 //!   because a client that has been refused gets the same RST either way.
 //! * On exit C signals every child it forked — one `kill(pid, SIGTERM)` per entry of
 //!   `hash_dict_pid_sockaddr`, not the process-group broadcast it used to send, which reached the
 //!   loader too — then `waitpid`s until the count drops, escalates to `kill(pid, SIGKILL)` for
-//!   each of those pids after 15 s and gives up 5 s later (`net_server.c:881-955`). The port runs
+//!   each of those pids after 15 s and gives up 5 s later (`net_server.c:920-994`). The port runs
 //!   the same three clocks ([`Gateway::drain`]) against the same list of live sessions
 //!   ([`Gateway::tasks`]), where [`tokio::task::AbortHandle`] stands for the signal: it stops a
 //!   task that never noticed the exit flag, and the future's `Drop` still gives both accept
@@ -46,7 +46,7 @@ use crate::session::{clamp_bytes, sid_for};
 use crate::state::AppState;
 use crate::term::{ByteIo, Terminal};
 
-/// `WAIT_CHILD_PROCESS_EXIT_TIMEOUT` (`net_server.c:74`): how long the drain waits for the
+/// `WAIT_CHILD_PROCESS_EXIT_TIMEOUT` (`net_server.c:76`): how long the drain waits for the
 /// sessions to notice `SYS_server_exit` on their own.
 pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -78,7 +78,7 @@ pub struct Gateway {
     next_sid: AtomicU64,
     /// `hash_dict_pid_sockaddr`: the live session tasks, under the number their `SID` was made
     /// from, so the drain can stop them one at a time like the pids C walks at
-    /// `net_server.c:931-941`.
+    /// `net_server.c:970-980`.
     tasks: Mutex<HashMap<u64, AbortHandle>>,
 }
 
@@ -130,7 +130,7 @@ impl Gateway {
     }
 
     /// The `hash_dict_set(hash_dict_pid_sockaddr, pid, addr)` the parent runs on the pid the
-    /// moment `fork_server()` returns (`net_server.c:1121-1131`), and the reason the drain has a
+    /// moment `fork_server()` returns (`net_server.c:1169-1179`), and the reason the drain has a
     /// list to walk instead of a broadcast to kill.
     fn track(&self, id: u64, handle: AbortHandle) {
         self.tasks().insert(id, handle);
@@ -138,7 +138,7 @@ impl Gateway {
 
     /// C's `kill((pid_t)p_child->key, SIGKILL)` for every entry of `hash_dict_pid_sockaddr`, and
     /// the `Kill %d of the %d child process listed for this pid` count beside it
-    /// (`net_server.c:927-945`). `AbortHandle::abort` stands for the signal: the task's `Drop`
+    /// (`net_server.c:966-984`). `AbortHandle::abort` stands for the signal: the task's `Drop`
     /// still runs, so the two accept counts go back the way a reaped child's did.
     ///
     /// The handles are cloned out of the list before any of them is cancelled, because an aborted
@@ -168,7 +168,7 @@ impl Gateway {
     }
 
     /// The three numbers of C's first escalation, the `Notify %d of the %d child process listed
-    /// for this pid, %d process counted is not listed` line (`net_server.c:909-911`): the entries
+    /// for this pid, %d process counted is not listed` line (`net_server.c:948-950`): the entries
     /// whose `kill()` did not answer `ESRCH`, the size of the dict afterwards, and the counted
     /// children the dict never held. Here the first is the tasks that were still running when the
     /// exit flag went up.
@@ -182,7 +182,7 @@ impl Gateway {
         (running, listed, self.live().saturating_sub(listed))
     }
 
-    /// `SYS_child_process_count < BBS_max_client` (`net_server.c:1110`), checked and reserved in
+    /// `SYS_child_process_count < BBS_max_client` (`net_server.c:1158`), checked and reserved in
     /// one compare-exchange so two connections cannot both take the last slot. The limit is the
     /// one the config reload published, which is the value C read on every accept; a semaphore
     /// sized at startup would keep letting `bbs_max_client` connections through after the file
@@ -205,7 +205,7 @@ impl Gateway {
         }
     }
 
-    /// The `SYS_child_process_count < BBS_max_client` (`net_server.c:1110`) and
+    /// The `SYS_child_process_count < BBS_max_client` (`net_server.c:1158`) and
     /// `j < BBS_max_client_per_ip` tests, in the order the original ran them, so a connection
     /// that breaks both is reported for the total as C reported it.
     async fn admit(self: &Arc<Self>, addr: SocketAddr) -> Admission {
@@ -236,7 +236,7 @@ impl Gateway {
     }
 
     /// `hash_dict_inc(hash_dict_sockaddr_count, addr, -1)` on the child's exit, together with the
-    /// `hash_dict_del(hash_dict_pid_sockaddr, pid)` of `net_server.c:872-876` that takes the
+    /// `hash_dict_del(hash_dict_pid_sockaddr, pid)` of `net_server.c:911-915` that takes the
     /// session off the drain's list.
     ///
     /// The address's count is given back even when another task is looking at the table: this is
@@ -258,11 +258,11 @@ impl Gateway {
     }
 
     /// `while (!SYS_server_exit || SYS_child_process_count > 0 || SYS_loader_process_count > 0)`
-    /// in the parent: the three escalation clocks of `net_server.c:881-955`.
+    /// in the parent: the three escalation clocks of `net_server.c:920-994`.
     ///
     /// Returns once no session is left or the second timeout expired, which is where C's
     /// `notify_child_exit = 2` branch stopped it. C then sets `SYS_child_process_count = 0`
-    /// (`net_server.c:953`) because the children that outlived the wait are nobody's to count;
+    /// (`net_server.c:992`) because the children that outlived the wait are nobody's to count;
     /// the port leaves the count to the `Drop` of each session, which is the only thing that
     /// still holds a permit for it.
     pub async fn drain(&self) {
@@ -283,7 +283,7 @@ impl Gateway {
             match stage {
                 0 => {
                     // C's one `kill(0, SIGTERM)` became a `kill(pid, SIGTERM)` per entry of
-                    // `hash_dict_pid_sockaddr` (`net_server.c:897-907`), so the loader is no
+                    // `hash_dict_pid_sockaddr` (`net_server.c:936-946`), so the loader is no
                     // longer swept up with the sessions. The port's ask is the flag every menu
                     // loop and key read polls, which reaches the sessions the list never held
                     // too, so the count beside the line is the running ones it did list.
@@ -308,7 +308,7 @@ impl Gateway {
                         "Main process prepare to exit without waiting for {} sessions any longer",
                         self.live()
                     );
-                    // `net_server.c:952-954`: giving up on the wait is the incomplete shutdown,
+                    // `net_server.c:991-993`: giving up on the wait is the incomplete shutdown,
                     // which the parent's closing line reports rather than the status.
                     self.state.mark_shutdown_incomplete();
                     return;
@@ -369,6 +369,8 @@ pub enum Front {
     /// terminal's bytes through the channel. Carries the host keys and the password-only
     /// method list that `ssh_set_auth_methods()` installed.
     Ssh(Arc<russh::server::Config>),
+    /// The WebSocket arm: RFC 6455 framing over the same socket, one binary frame per write.
+    Ws,
 }
 
 impl Front {
@@ -377,11 +379,12 @@ impl Front {
         match self {
             Front::Telnet => "telnet",
             Front::Ssh(_) => "SSH",
+            Front::Ws => "WebSocket",
         }
     }
 }
 
-/// `net_server.c:1133-1148`: the second connection from one address says how many were already
+/// `net_server.c:1181-1196`: the second connection from one address says how many were already
 /// counted, the first says nothing of the kind.
 fn log_accept(admitted: &Admitted, kind: &str) {
     if admitted.same_ip == 0 {
@@ -399,7 +402,7 @@ fn log_accept(admitted: &Admitted, kind: &str) {
 async fn serve_one(admitted: Admitted, stream: TcpStream) {
     let gateway = Arc::clone(&admitted.gateway);
     let addr = admitted.addr;
-    // `net_server.c:492-506`: a telnet connection turns Nagle off before the first byte goes out.
+    // `net_server.c:503-518`: a telnet connection turns Nagle off before the first byte goes out.
     // The interactive paths hand a few bytes to the socket per keystroke, which is exactly what
     // Nagle holds back while a segment is unacknowledged, and the client's delayed ACK waits on the
     // same window, so pasted text arrives in bursts. The SSH path is left alone because libssh
@@ -410,7 +413,7 @@ async fn serve_one(admitted: Admitted, stream: TcpStream) {
     let mut terminal = Terminal::with_size(ByteIo::Tcp(stream), crate::term::ScreenSize::new());
     terminal.set_exit_watch(gateway.state.exit_watch());
 
-    // `net_server.c:494-511`: ask the client to report its window size and every later change
+    // `net_server.c:505-543`: ask the client to report its window size and every later change
     // (RFC 1073), before any charset selection can transcode the bytes. Through the negotiation
     // wrapper, which is what keeps the `0xff` off the converter's path.
     let _ = terminal.telnet_negotiate(&[0xff, 0xfd, 0x1f]).await;
@@ -425,6 +428,46 @@ async fn serve_one(admitted: Admitted, stream: TcpStream) {
 
     bbs::bbs_main(&mut terminal, &mut session).await;
     // `bbs_session_cleanup()`, which C ran on the `cleanup:` label of every exit path.
+    session.cleanup().await;
+}
+
+/// One accepted WebSocket connection (`net_server.c:559-574`, `6a39ba3`): the HTTP upgrade runs
+/// first, then the session speaks the same `bbs_main` over frames.
+async fn serve_ws(admitted: Admitted, mut stream: TcpStream) {
+    let gateway = Arc::clone(&admitted.gateway);
+    let addr = admitted.addr;
+    let mut client_ip = String::new();
+    let codec = match crate::ws::handshake(&mut stream, &mut client_ip).await {
+        Ok(codec) => codec,
+        Err(err) => {
+            tracing::error!("WebSocket handshake with {addr} failed: {err}");
+            return;
+        }
+    };
+    if let Err(err) = stream.set_nodelay(true) {
+        tracing::error!("setsockopt(socket_client, TCP_NODELAY) error ({err})");
+    }
+    let mut terminal =
+        Terminal::with_size(ByteIo::Ws(codec, stream), crate::term::ScreenSize::new());
+    terminal.set_exit_watch(gateway.state.exit_watch());
+
+    // The BBS was talking to the local proxy; the visitor it named is the real peer
+    // (`net_server.c:551-569`).
+    let (ip, port) = if client_ip.is_empty() {
+        (addr.ip().to_string(), addr.port())
+    } else {
+        (client_ip, 0)
+    };
+    let mut session = crate::session::Session::new(
+        Arc::clone(&gateway.state),
+        gateway.root.clone(),
+        admitted.sid(),
+        ip,
+        port,
+        false,
+    );
+
+    bbs::bbs_main(&mut terminal, &mut session).await;
     session.cleanup().await;
 }
 
@@ -467,6 +510,7 @@ pub async fn listen(gateway: Arc<Gateway>, listener: TcpListener, front: Front) 
                                 stream,
                                 Arc::clone(config),
                             )),
+                            Front::Ws => tokio::spawn(serve_ws(admitted, stream)),
                         };
                         gateway.track(id, task.abort_handle());
                     }

@@ -119,7 +119,7 @@ pub enum Decoded {
     /// An `ESC` key plus the number of bytes it consumed and, in the first slot, the byte that
     /// followed it: `KEY_ESC` for `ESC ESC`, the escaped key for an `ESC x` pair that starts no
     /// known sequence, `0` for an `ESC` that ended the read on its own. C carries the same byte
-    /// in `KEY_ESC_arg` (`io.c:76-78`), which is why the pair needs a variant of its own.
+    /// in `KEY_ESC_arg` (`io.c:77-79`), which is why the pair needs a variant of its own.
     Esc(u32, usize),
     /// The buffer ends inside a sequence that can still become a key: the number is the index
     /// at which that sequence starts, so the caller can keep the tail for the next read.
@@ -129,16 +129,16 @@ pub enum Decoded {
     Retry,
 }
 
-/// `KEY_SEQ_LEN_MAX` (`io.c:950`): the longest escape body C keeps for a continuation.
+/// `KEY_SEQ_LEN_MAX` (`io.c:956`): the longest escape body C keeps for a continuation.
 const KEY_SEQ_LEN_MAX: usize = 8;
 
-/// `key_seq_is_final_byte` (`io.c:1044-1048`): the byte that closes a control sequence, known
+/// `key_seq_is_final_byte` (`io.c:1053-1057`): the byte that closes a control sequence, known
 /// or not.
 fn is_final_byte(c: u8) -> bool {
     (0x40..=0x7e).contains(&c)
 }
 
-/// `key_seq_discard` (`io.c:998-1011`): the tail of a sequence that matched no known key.
+/// `key_seq_discard` (`io.c:1007-1020`): the tail of a sequence that matched no known key.
 ///
 /// A sequence can be split over reads, so a discard that was still running when the previous
 /// read ended keeps dropping bytes into this one — otherwise the payload of a fragmented mouse
@@ -156,7 +156,7 @@ pub struct Discard {
     pub started: bool,
 }
 
-/// `key_seq_viable` (`io.c:1015-1041`): whether the bytes after an escape can still become one of
+/// `key_seq_viable` (`io.c:1024-1050`): whether the bytes after an escape can still become one of
 /// the keys [`esc_sequence`] knows. A byte outside the grammar makes the sequence dead, and
 /// both C and the port drop everything through it rather than wait for bytes that can only
 /// make it deader.
@@ -210,7 +210,7 @@ fn esc_sequence(seq: &[u8]) -> Option<u32> {
             b'B' => Some(KEY_DOWN),
             b'C' => Some(KEY_RIGHT),
             b'D' => Some(KEY_LEFT),
-            // `io.c:1425-1449` maps no `H`/`F` here, so a terminal in the xterm-style encoding
+            // `io.c:1489-1513` maps no `H`/`F` here, so a terminal in the xterm-style encoding
             // loses its Home and End; the port reads them as the two editing keys they are.
             b'H' => Some(KEY_HOME),
             b'F' => Some(KEY_END),
@@ -363,7 +363,7 @@ fn tilde_key(rest: &[u8], leading: u8) -> Option<u32> {
     None
 }
 
-/// Decodes one key from the head of `buf`, following `igetch`'s byte loop (`io.c:1312-1839`)
+/// Decodes one key from the head of `buf`, following `igetch`'s byte loop (`io.c:1349-1903`)
 /// in its order: a running discard first, then the `0xff` control lead, then the escape, then
 /// the body of an escape sequence, and only then the plain byte. `discard` is both read and
 /// written across calls, the way `key_seq_discard` survives from one `igetch` to the next.
@@ -424,7 +424,7 @@ pub fn decode(buf: &[u8], discard: &mut Discard) -> Decoded {
                 idx += 1;
                 continue;
             }
-            // `ESC ESC`: the escaped ESC itself (`io.c:1399-1412`).
+            // `ESC ESC`: the escaped ESC itself (`io.c:1457-1470`).
             return Decoded::Esc(KEY_ESC, idx + 1);
         }
         in_esc = false;
@@ -437,7 +437,7 @@ pub fn decode(buf: &[u8], discard: &mut Discard) -> Decoded {
                 return Decoded::Key(key, idx);
             }
             if body.len() == 1 && !key_seq_viable(&body) {
-                // `ESC x` starts no known sequence: report the escaped key (`io.c:1804-1811`).
+                // `ESC x` starts no known sequence: report the escaped key (`io.c:1868-1875`).
                 return Decoded::Esc(c as u32, idx);
             }
             if c == b'm' {
@@ -445,7 +445,7 @@ pub fn decode(buf: &[u8], discard: &mut Discard) -> Decoded {
                 body.clear();
             } else if !key_seq_viable(&body) {
                 // Nothing can extend these bytes: the rest of the sequence is dropped rather
-                // than replayed as keystrokes (`io.c:1816-1834`).
+                // than replayed as keystrokes (`io.c:1880-1898`).
                 if body.len() == 2 && body[0] == b'[' && body[1] == b'M' {
                     discard.left = 3; // X10 mouse report: `ESC [ M <button> <x> <y>`
                     discard.started = true;
@@ -460,7 +460,7 @@ pub fn decode(buf: &[u8], discard: &mut Discard) -> Decoded {
         }
 
         // A plain byte: `igetch` folds a line feed into a carriage return and the trailing
-        // `KEY_BACKSPACE -> BACKSPACE` (`io.c:1897-1901`) is applied here.
+        // `KEY_BACKSPACE -> BACKSPACE` (`io.c:1961-1965`) is applied here.
         if c == b'\n' {
             return Decoded::Key(CR, idx + 1);
         }
@@ -474,13 +474,13 @@ pub fn decode(buf: &[u8], discard: &mut Discard) -> Decoded {
     }
 
     // An escape that ends the read is the Escape key itself, answered without waiting for a
-    // byte that may never come (`io.c:1842-1846`).
+    // byte that may never come (`io.c:1906-1910`).
     if in_esc {
         return Decoded::Esc(0, idx);
     }
 
     // An incomplete sequence is kept for the bytes behind it while one can still become a key;
-    // a dead one was handed to `discard` above (`io.c:1852-1865`).
+    // a dead one was handed to `discard` above (`io.c:1916-1929`).
     if in_control || (in_ascii && !body.is_empty() && key_seq_viable(&body)) {
         return Decoded::Partial(start);
     }

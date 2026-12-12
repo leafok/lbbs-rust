@@ -41,7 +41,7 @@ use crate::roster::{OnlineList, Roster};
 
 /// Everything a client task needs besides its own session.
 pub struct AppState {
-    /// `BBS_*` of `init.c:64-220`. `RELOADCONF` swaps the whole snapshot; a session keeps the
+    /// `BBS_*` of `init.c:64-224`. `RELOADCONF` swaps the whole snapshot; a session keeps the
     /// `Arc` it was built with until it next reaches the menu loop.
     config: RwLock<Arc<Config>>,
     pub db: Db,
@@ -74,7 +74,7 @@ pub struct AppState {
     reloading: AtomicBool,
     /// The wake-up behind that flag.
     reload: Notify,
-    /// `net_server.c:608`: non-zero once the loops gave up on the loader instead of on a
+    /// `net_server.c:640`: non-zero once the loops gave up on the loader instead of on a
     /// shutdown request, which is the difference the exit tail reports.
     server_status: AtomicI32,
     /// `SYS_shutdown_incomplete` (`common.c:112`, `common.h:113`): the stop was asked for and
@@ -268,14 +268,14 @@ impl AppState {
         self.exit.exit();
     }
 
-    /// `net_server.c:805`/`818`, reached by C's caller through the return of `net_server()`
+    /// `net_server.c:844`/`818`, reached by C's caller through the return of `net_server()`
     /// (`1202`): the loop gave up on the loader, which `main.c:642-651` reports as a server
     /// failure rather than as a refusal to start.
     pub fn server_gave_up(&self, status: i32) {
         self.server_status.store(status, Ordering::Release);
     }
 
-    /// `main.c:561` and `net_server.c:954`, the two points where waiting for a process was
+    /// `main.c:561` and `net_server.c:993`, the two points where waiting for a process was
     /// given up on; `main.c:663-667` turns it into a line rather than a status.
     pub fn mark_shutdown_incomplete(&self) {
         self.shutdown_incomplete.store(true, Ordering::Release);
@@ -285,7 +285,7 @@ impl AppState {
         self.shutdown_incomplete.load(Ordering::Acquire)
     }
 
-    /// What `net_server()` would have returned to `main.c:533`.
+    /// What `net_server()` would have returned to `main.c:542-543`.
     pub fn server_status(&self) -> i32 {
         self.server_status.load(Ordering::Acquire)
     }

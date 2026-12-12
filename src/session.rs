@@ -3,7 +3,7 @@
 //! The C daemon keeps this in process globals — `BBS_username`, `BBS_nickname`,
 //! `BBS_user_exp`, `BBS_user_tz`, `BBS_priv`, `BBS_current_action`, `BBS_login_tm`,
 //! `BBS_last_access_tm`, `hostaddr_client`, `port_client`, `SSH_v2`, `BBS_update_eula` —
-//! which is safe only because `net_server.c:345` forks a process per connection. Here each
+//! which is safe only because `net_server.c:356` forks a process per connection. Here each
 //! connection task owns one [`Session`], so the same fields are struct members and nothing
 //! has to be reset between clients.
 //!
@@ -41,7 +41,7 @@ use crate::term::Terminal;
 use crate::term::key::KEY_NULL;
 use crate::viewlog::ViewLog;
 
-/// `BBS_current_action_refresh_interval` (`bbs.c:60`): how long an unchanged action may go
+/// `BBS_current_action_refresh_interval` (`bbs.c:61`): how long an unchanged action may go
 /// without another `UPDATE user_online`.
 pub const CURRENT_ACTION_REFRESH_INTERVAL: i64 = 60;
 
@@ -106,6 +106,10 @@ pub struct Session {
     /// in each board, keyed by `sid` instead of by the board's slot in the shared-memory pool.
     /// Loaded before the two tables above and written just after the goodbye file.
     pub aid_locations: HashMap<i16, i32>,
+    /// `editor_clip` (`editor.c:1010-1011`): the block the last `ESC C` copied, pasted back by
+    /// `ESC V`. C's is process state because a session was a process; here it is the session's,
+    /// so it crosses editor calls exactly as C's crosses `editor_display` calls.
+    pub editor_clip: Vec<u8>,
     /// The `static int display_nickname` of `section_list_display`, which is why the `n` key
     /// outlives the board it was pressed in.
     pub display_nickname: bool,
@@ -138,6 +142,7 @@ impl Session {
             port,
             is_ssh,
             uid: 0,
+            editor_clip: Vec::new(),
             username: String::new(),
             nickname: String::new(),
             exp: 0,
@@ -324,12 +329,12 @@ impl Session {
         }
     }
 
-    /// `bbs_main.c:425` and `432`: the two per-user tables the reading and starring screens
+    /// `bbs_main.c:433` and `432`: the two per-user tables the reading and starring screens
     /// key off. C's `article_view_log_load` / `article_favor_load` failures only aborted the
     /// child at the `goto cleanup`, so here a database that is briefly unreachable costs the
     /// reader its `n` marks and `@` stars for this session, not the session itself.
     ///
-    /// The board reading positions come first, at `bbs_main.c:418`, because they are what the
+    /// The board reading positions come first, at `bbs_main.c:426`, because they are what the
     /// first board list of the session opens at.
     pub async fn load_user_logs(&mut self) {
         self.load_aid_locations();
@@ -371,9 +376,9 @@ impl Session {
         );
     }
 
-    /// `bbs_main.c:463` and `469`: the reads and stars this session accumulated, written
+    /// `bbs_main.c:471` and `469`: the reads and stars this session accumulated, written
     /// just after the goodbye file and before the online row is dropped. The board positions
-    /// go first, at `bbs_main.c:457`.
+    /// go first, at `bbs_main.c:465`.
     pub async fn save_user_logs(&self) {
         self.save_aid_locations();
 
@@ -393,7 +398,7 @@ impl Session {
         }
     }
 
-    /// The line `bbs_main.c:407` writes for every accepted session.
+    /// The line `bbs_main.c:415` writes for every accepted session.
     pub fn log_login(&self) {
         tracing::info!(
             "User [{}] (uid={}) login from {}:{}",
@@ -474,6 +479,7 @@ pub(crate) fn offline_session() -> Session {
         bbs_address: String::new(),
         telnet_port: 2323,
         ssh_port: 2222,
+        ws_port: 0,
         editor_scroll_region: false,
         max_client: 1,
         max_client_per_ip: 1,

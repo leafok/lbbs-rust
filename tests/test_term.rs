@@ -38,7 +38,7 @@ async fn pending_output_is_flushed_before_reading() {
 
 /// `igetch` used to decode only the bytes its own read happened to return, so an arrow split
 /// across reads came back as a bare escape and took the key typed behind it with it. The
-/// incomplete sequence is now kept for the next read (`io.c:1852-1865`).
+/// incomplete sequence is now kept for the next read (`io.c:1916-1929`).
 #[tokio::test]
 async fn arrow_key_split_across_packets_is_rejoined() {
     let (mut term, client) = session();
@@ -67,7 +67,7 @@ async fn arrow_key_split_across_packets_is_rejoined() {
 }
 
 /// An escape that ends the read is the Escape key itself, answered at once: C only keeps a
-/// sequence whose second byte has arrived (`io.c:1842-1846`).
+/// sequence whose second byte has arrived (`io.c:1906-1910`).
 #[tokio::test]
 async fn a_lone_escape_is_the_escape_key() {
     let (mut term, client) = session();
@@ -82,7 +82,7 @@ async fn a_lone_escape_is_the_escape_key() {
 
 /// A sequence that matches no known key is dead at the byte that cannot be part of one, and
 /// since 1.10.0 the rest of the report goes with it instead of coming back as keystrokes: the
-/// drop runs until a final byte closes it (`key_seq_viable` at `io.c:1015-1041`, the discard at
+/// drop runs until a final byte closes it (`key_seq_viable` at `io.c:1024-1050`, the discard at
 /// `1715-1733`), and only the bytes behind the closed report are keys again.
 #[tokio::test]
 async fn a_dead_sequence_is_dropped_and_reading_resumes_behind_it() {
@@ -98,7 +98,7 @@ async fn a_dead_sequence_is_dropped_and_reading_resumes_behind_it() {
 }
 
 /// C's `test_igetch_keys`: the keys a single read delivers, and the escaped byte that travels
-/// with an `ESC` in `KEY_ESC_arg` (`io.c:76-78`, `1298-1311`, `1741-1745`).
+/// with an `ESC` in `KEY_ESC_arg` (`io.c:77-79`, `1298-1311`, `1741-1745`).
 #[tokio::test]
 async fn a_single_read_delivers_its_keys_and_their_escape_argument() {
     let (mut term, client) = session();
@@ -198,7 +198,7 @@ async fn bracketed_paste_keeps_its_text_and_drops_its_markers() {
 
 /// C's `test_igetch_sequence_expiry`: the held sequence has C's own 100 ms window, so a key
 /// typed after it is a key and not the completion of the escape. `reset_input` gives the held
-/// bytes up too (`io.c:1934-1961`).
+/// bytes up too (`io.c:2000-2027`).
 #[tokio::test]
 async fn a_sequence_held_past_the_window_is_given_up() {
     let (mut term, client) = session();
@@ -333,7 +333,7 @@ async fn reset_input_drains_pending_keys() {
 }
 
 /// The daemon's `kill(0, SIGTERM)` reached a C child in the middle of its `select()`, and
-/// the `!SYS_server_exit` loop condition at `io.c:1133` answered that wait at once. Without the same cut-short, a session parked at
+/// the `!SYS_server_exit` loop condition at `io.c:1142` answered that wait at once. Without the same cut-short, a session parked at
 /// "press any key" for its idle limit never reaches the exit test its caller is in, and the
 /// drain ends up reporting it as a straggler instead of closing it.
 #[tokio::test]
@@ -370,7 +370,7 @@ async fn a_key_landing_with_the_exit_is_still_the_key() {
     assert_eq!(term.read_key(Duration::from_secs(1)).await, KEY_TIMEOUT);
 }
 
-/// `io_buf_conv` (`io.c:1999-2043`) hands a `0xff` and the byte after it to `igetch`
+/// `io_buf_conv` (`io.c:2039-2068`) hands a `0xff` and the byte after it to `igetch`
 /// without converting them, so the `IAC` triple with which a telnet client answers the
 /// session's negotiation is one unreadable key in either charset - and not, under GBK,
 /// replacement characters whose bytes the line editor completes with real keystrokes.
@@ -398,7 +398,7 @@ async fn a_control_escape_is_not_converted_as_text() {
     }
 }
 
-/// C keeps an unconsumed byte in `stdin_buf` for the next read (`io.c:2048-2060`), so a
+/// C keeps an unconsumed byte in `stdin_buf` for the next read (`io.c:2088-2109`), so a
 /// control escape split across packets is still one escape and not a lone `KEY_CONTROL`
 /// followed by an option byte read as text.
 #[tokio::test]
@@ -416,7 +416,7 @@ async fn a_control_escape_split_across_packets_is_kept_whole() {
 }
 
 /// In UTF-8 nothing holds the `0xff` lead back at the transcoder, so the key reader keeps it
-/// itself (`in_control`, `io.c:1373-1393`) until the bytes behind it arrive.
+/// itself (`in_control`, `io.c:1431-1451`) until the bytes behind it arrive.
 #[tokio::test]
 async fn a_control_lead_split_in_utf8_is_kept_for_the_next_read() {
     let (mut term, client) = session();
@@ -636,8 +636,8 @@ fn telnet_filter_strips_commands_and_reports_naws() {
     assert!(!size.take(), "a non-NAWS subnegotiation raises no resize");
 }
 
-/// `io_client_term_set` (`io.c:297-321`) behind the TERMINAL-TYPE subnegotiation
-/// (`io.c:253-258`, `c5d149e`): the `IS` answer is the only thing the transport keeps of the
+/// `io_client_term_set` (`io.c:298-322`) behind the TERMINAL-TYPE subnegotiation
+/// (`io.c:254-259`, `c5d149e`): the `IS` answer is the only thing the transport keeps of the
 /// client's own name, it never reaches the keystroke stream, and it is no resize.
 #[test]
 fn telnet_filter_records_the_announced_terminal_type() {
@@ -678,7 +678,7 @@ fn telnet_filter_records_the_announced_terminal_type() {
         "a SEND does not overwrite the announced name"
     );
 
-    // An IS with no name at all is nothing to record (`io.c:343`).
+    // An IS with no name at all is nothing to record (`io.c:347`).
     let mut empty = [0xff, 0xfa, 0x18, 0x00, 0xff, 0xf0, b'z'];
     assert_eq!(filter.filter(&mut empty, &size, &client_term), 1);
     assert_eq!(
@@ -749,7 +749,7 @@ async fn read_key_reports_resizes() {
     assert_eq!(term.read_key(Duration::from_millis(100)).await, b'x' as u32);
 }
 
-/// `io_telnet_negotiate` (`io.c:579-611`) pinned on both transports, as C test #20 does: the SSH
+/// `io_telnet_negotiate` (`io.c:571-615`) pinned on both transports, as C test #20 does: the SSH
 /// arm emits nothing at all, and the telnet arm emits the option byte for byte — not the
 /// `IAC IAC` an escaped data write would turn `0xff` into.
 #[tokio::test]
@@ -780,7 +780,7 @@ async fn negotiation_bytes_reach_only_the_telnet_transport() {
     assert_eq!(got, OPTION, "the option goes out unchanged");
 }
 
-/// `stdin_cr_pending` (`io.c:330-331`, `3087cd4`), C's test #21: the CR of a CRLF pair can end
+/// `stdin_cr_pending` (`io.c:331-332`, `3087cd4`), C's test #21: the CR of a CRLF pair can end
 /// one converted buffer and its LF open the next. A lookahead confined to its own buffer turns
 /// the pair into two line breaks and inserts a blank line into whatever was typed or pasted.
 #[tokio::test]
@@ -835,7 +835,7 @@ async fn a_crlf_pair_cut_across_reads_is_one_break() {
 }
 
 /// The pair must not survive the flush between screens: the drain consumes the CR as the last
-/// byte of a buffer, so only the reset behind the drain can end it (`io.c:1954-1955`).
+/// byte of a buffer, so only the reset behind the drain can end it (`io.c:2020-2021`).
 #[tokio::test]
 async fn a_flush_ends_a_half_crlf_pair() {
     let (mut term, client) = session();

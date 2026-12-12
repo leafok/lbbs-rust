@@ -79,7 +79,7 @@ pub const ROWS: usize = ARTICLE_LIMIT_PER_PAGE as usize;
 /// The first list row, `moveto(4 + i, 1)`.
 pub const FIRST_ROW: usize = 4;
 
-/// `BBS_section_list_load_interval` (`bbs.c:39`): how long a keyless listing may go before the
+/// `BBS_section_list_load_interval` (`bbs.c:40`): how long a keyless listing may go before the
 /// screen re-queries itself.
 pub const SECTION_LIST_LOAD_INTERVAL: i64 = 1;
 

@@ -17,7 +17,7 @@ fn accepted(admission: Admission) -> Admitted {
     }
 }
 
-/// `SYS_child_process_count < BBS_max_client` (`net_server.c:1110`), read against the limit the
+/// `SYS_child_process_count < BBS_max_client` (`net_server.c:1158`), read against the limit the
 /// config holds now: raising `bbs_max_client` opens a slot immediately, which a gate sized at
 /// startup would not.
 #[tokio::test]
@@ -91,7 +91,7 @@ async fn a_per_ip_rejection_gives_the_total_slot_back() {
 }
 
 /// A session is listed under the number its `SID` is spelled from, the way C's child is entered
-/// in `hash_dict_pid_sockaddr` (`net_server.c:1121-1131`), and leaves the list on its own when it
+/// in `hash_dict_pid_sockaddr` (`net_server.c:1169-1179`), and leaves the list on its own when it
 /// ends — which is what makes the drain's list the same set of sessions the count covers.
 #[tokio::test]
 async fn a_session_is_listed_while_it_runs_and_gone_when_it_ends() {
@@ -121,7 +121,7 @@ async fn a_session_is_listed_while_it_runs_and_gone_when_it_ends() {
     assert_eq!(gateway.live(), 0);
 }
 
-/// `net_server.c:931-941` walks the list and kills one pid at a time, and `944-946` reports the
+/// `net_server.c:970-980` walks the list and kills one pid at a time, and `944-946` reports the
 /// walk as `Kill killed of the listed, unlisted counted is not listed`. The three numbers are
 /// only honest if a session that was counted but never listed, and one that finished without
 /// being reaped, are each counted in their own term.
@@ -151,7 +151,7 @@ async fn the_drain_kills_each_listed_session_and_counts_the_rest() {
 
     // And the mirror image of that gap: a session that ended before its entry was made, so the
     // list holds a task that is already over. C's `kill()` answers that with `ESRCH` and leaves
-    // it out of the killed count (`net_server.c:934-940`).
+    // it out of the killed count (`net_server.c:973-979`).
     let ghost = accepted(gateway.admit(addr("10.0.0.4")).await);
     let ghost_id = ghost.id;
     drop(ghost);
@@ -190,7 +190,7 @@ async fn the_drain_kills_each_listed_session_and_counts_the_rest() {
     );
 }
 
-/// `net_server.c:897-911` asks for the exit one pid at a time and reports the walk as `Notify %d
+/// `net_server.c:936-950` asks for the exit one pid at a time and reports the walk as `Notify %d
 /// of the %d child process listed for this pid, %d process counted is not listed`. Unlike the
 /// `SIGKILL` wave, this one deletes nothing, so an entry whose session is already over stays in
 /// the middle number while the first counts only the ones still running.

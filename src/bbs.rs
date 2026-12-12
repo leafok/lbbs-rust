@@ -601,7 +601,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
     }
 }
 
-/// `bbs_main` (`bbs_main.c:312-504`) from its `set_input_echo(0)` on: everything a transport owes
+/// `bbs_main` (`bbs_main.c:312-512`) from its `set_input_echo(0)` on: everything a transport owes
 /// a connection once its terminal and [`Session`] exist.
 ///
 /// What C does around this belongs elsewhere: the signal handlers and the `mprotect` calls to
@@ -620,7 +620,13 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
         return;
     }
 
-    if !bbs_charset_select(term).await {
+    // A WebSocket terminal is UTF-8 by definition, and its user cannot answer the prompt before
+    // the first screen arrives. The browser renderer measures every character by its Unicode
+    // East Asian width, which is the telnet prompt's default (variable): counting every
+    // non-ASCII character as two columns would put narrow ones one column too wide.
+    if term.is_ws() {
+        term.set_fixed_width(false);
+    } else if !bbs_charset_select(term).await {
         return;
     }
 
@@ -628,7 +634,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     bbs_welcome(term, session).await;
 
     if session.is_ssh {
-        // `bbs_main.c:398-406` and `screen.c:115-124`: the transport authenticated the account, so
+        // `bbs_main.c:406-414` and `screen.c:115-124`: the transport authenticated the account, so
         // the login prompt is replaced by a greeting — and C hands that greeting to
         // `press_any_key_ex`, which parks the cursor on the bottom row and clears it first.
         // Printing it at wherever the pager left the cursor instead lets that clear erase it.

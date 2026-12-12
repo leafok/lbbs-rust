@@ -20,7 +20,7 @@ fn consumed(bytes: &[u8]) -> usize {
 }
 
 /// Feed the buffer through one shared [`Discard`] and return the keys, the way successive
-/// `igetch` calls on the same connection share `key_seq_discard` (`io.c:998-1011`).
+/// `igetch` calls on the same connection share `key_seq_discard` (`io.c:1007-1020`).
 fn keys(buf: &[u8]) -> Vec<u32> {
     let mut discard = Discard::default();
     let mut off = 0usize;
@@ -66,7 +66,7 @@ fn editing_keys() {
 }
 
 /// `ESC ESC` is the Escape key, and the escaped `ESC` travels with it in the first slot —
-/// C's `KEY_ESC_arg` (`io.c:1399-1412`). `KEY_CSI`, the old stand-in for it, is gone.
+/// C's `KEY_ESC_arg` (`io.c:1457-1470`). `KEY_CSI`, the old stand-in for it, is gone.
 #[test]
 fn escaped_escape_carries_its_own_byte() {
     assert_eq!(once(b"\x1b\x1b"), Decoded::Esc(KEY_ESC, 2));
@@ -74,7 +74,7 @@ fn escaped_escape_carries_its_own_byte() {
 }
 
 /// An `ESC x` pair that starts no known sequence reports `x` as the escaped key
-/// (`io.c:1804-1811`) instead of a bare escape plus a stray character.
+/// (`io.c:1868-1875`) instead of a bare escape plus a stray character.
 #[test]
 fn escape_over_a_plain_key_reports_that_key() {
     assert_eq!(once(b"\x1bq"), Decoded::Esc(b'q' as u32, 2));
@@ -146,7 +146,7 @@ fn sequences_are_not_confused_with_following_input() {
 #[test]
 fn truncated_escape_is_partial() {
     // An escape that ends the read on its own is the Escape key, with no escaped byte behind
-    // it (`out == 0 && in_esc`, `io.c:1842-1846`).
+    // it (`out == 0 && in_esc`, `io.c:1906-1910`).
     assert_eq!(once(b"\x1b"), Decoded::Esc(0, 1));
     // Everything behind it can still become a sequence, so the whole tail is kept.
     assert_eq!(once(b"\x1b["), Decoded::Partial(0));
@@ -165,7 +165,7 @@ fn the_partial_index_points_at_the_kept_sequence() {
     assert_eq!(once(b"\x1b[?\x1b["), Decoded::Partial(3));
 }
 
-/// `key_seq_viable` (`io.c:1015-1041`): a body byte outside digits and `;` (or a second byte after
+/// `key_seq_viable` (`io.c:1024-1050`): a body byte outside digits and `;` (or a second byte after
 /// `O`, or an eighth body byte) makes the sequence dead, and C drops everything through the byte
 /// that closes it rather than replaying the payload as keys.
 #[test]
@@ -205,7 +205,7 @@ fn unknown_esc_sequence_keeps_scanning_then_is_partial() {
 }
 
 /// The SGR mouse report is a sequence C knows nothing about: one call yields no key and the
-/// payload never comes back as keys (`io.c:1816-1834`).
+/// payload never comes back as keys (`io.c:1880-1898`).
 #[test]
 fn an_sgr_mouse_report_yields_no_keys() {
     assert_eq!(keys(b"\x1b[<0;10;5M"), Vec::<u32>::new());
@@ -214,7 +214,7 @@ fn an_sgr_mouse_report_yields_no_keys() {
 
 /// The X10 report's payload is not grammar at all, so it is dropped by count: three bytes
 /// behind `ESC [ M`, and the drop must survive a split across reads the way `key_seq_discard`
-/// does (`io.c:998-1011`, `1776-1793`).
+/// does (`io.c:1007-1020`, `1776-1793`).
 #[test]
 fn an_x10_mouse_report_yields_no_keys() {
     assert_eq!(keys(b"\x1b[M\x28\x35\x41"), Vec::<u32>::new());

@@ -46,3 +46,4 @@ pub mod user_info_update;
 pub mod userinfo;
 pub mod userlist;
 pub mod viewlog;
+pub mod ws;

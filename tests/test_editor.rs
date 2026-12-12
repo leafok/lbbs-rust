@@ -104,7 +104,7 @@ fn an_enter_breaks_the_line_at_the_cursor() {
 }
 
 /// An Enter on a row that is filled to the last cell. The break writes its line feed into the
-/// row the cursor stands on (`:544-546`) and re-splits only the data line behind it (`:581`),
+/// row the cursor stands on (`:566-568`) and re-splits only the data line behind it (`:603`),
 /// so the full row stays one row — the cursor lands at the head of the second one, not the
 /// third. Measured against C's `editor_data_insert` for the same bytes.
 #[test]
@@ -142,7 +142,7 @@ fn enter_on_a_row_filled_to_the_last_cell_lands_on_the_next_row() {
     assert_eq!(reloaded.total(), 3);
 }
 
-/// The same break one row down, where the data line already spans two rows: `:546-548` glues
+/// The same break one row down, where the data line already spans two rows: `:568-570` glues
 /// the line feed to the row under the cursor, which is the head's last one.
 #[test]
 fn enter_at_the_end_of_the_second_row_of_a_long_line_joins_that_row() {
@@ -163,7 +163,7 @@ fn enter_at_the_end_of_the_second_row_of_a_long_line_joins_that_row() {
 }
 
 /// A line feed that arrives as text instead of as an Enter goes through the insert that keeps
-/// the line whole (`:566-581`), and that one re-splits — nothing is glued, and the cursor
+/// the line whole (`:588-603`), and that one re-splits — nothing is glued, and the cursor
 /// still ends up inside the row the line feed was put on.
 #[test]
 fn a_line_feed_inserted_as_text_keeps_its_own_row_on_a_full_line() {
@@ -180,7 +180,7 @@ fn a_line_feed_inserted_as_text_keeps_its_own_row_on_a_full_line() {
 
 #[test]
 fn typing_past_the_end_of_a_row_carries_the_cursor_onto_the_next() {
-    // `:668-675`: an insert that fills a display line leaves the cursor one cell into the
+    // `:690-697`: an insert that fills a display line leaves the cursor one cell into the
     // row after it.
     let mut data = doc(&"x".repeat(SCREEN_COLS));
     assert_eq!(data.total(), 1);
@@ -211,7 +211,7 @@ fn a_deletion_at_the_end_of_a_line_joins_the_next_one() {
     );
 }
 
-/// `editor.c:881-883` (`6dd6846`) refuses a join that would leave the merged line without the
+/// `editor.c:903-905` (`6dd6846`) refuses a join that would leave the merged line without the
 /// two bytes a split at its end keeps — the pair of checks C's `test_editor.c` #9 makes.
 #[test]
 fn a_join_that_would_leave_no_room_at_the_end_of_the_line_is_refused() {
@@ -253,7 +253,7 @@ fn a_join_that_would_leave_no_room_at_the_end_of_the_line_is_refused() {
     }
 }
 
-/// `editor.c:137-141` and `795-797` (`6dd6846`) reserve the two bytes a split at the end of
+/// `editor.c:159-163` and `795-797` (`6dd6846`) reserve the two bytes a split at the end of
 /// a data line writes, so a line only breaks there once that room is gone.
 #[test]
 fn typing_at_the_end_of_a_line_breaks_it_only_when_no_room_is_left() {
@@ -391,7 +391,7 @@ fn the_rest_of_a_row_deletes_as_one_block() {
 }
 
 /// C's `test_editor.c` #8 with the `ae52b6a` `exclude_lf`: `Ctrl-K` takes the text of the row
-/// and leaves its line feed, so the emptied row stays in the document (`editor.c:846-850`).
+/// and leaves its line feed, so the emptied row stays in the document (`editor.c:868-872`).
 #[test]
 fn ctrl_k_leaves_the_line_and_its_row() {
     let mut data = doc("one\ntwo\nthree");
@@ -407,7 +407,7 @@ fn ctrl_k_leaves_the_line_and_its_row() {
     assert_eq!(data.display_line(0), b"\n");
 }
 
-/// `editor.c:539` (`ae52b6a`): a line that ends on a line feed is broken only when its text
+/// `editor.c:561` (`ae52b6a`): a line that ends on a line feed is broken only when its text
 /// plus the insert no longer fits with one byte free, not two — C's `test_editor.c` #13 types
 /// in front of that line feed on a line already full to its reserve.
 #[test]
@@ -431,7 +431,7 @@ fn a_terminated_line_holds_one_byte_more_than_an_unterminated_one() {
     );
 }
 
-/// `editor.c:495-503`, `:539`: the break a split writes at the end of a line that already
+/// `editor.c:517-525`, `:561`: the break a split writes at the end of a line that already
 /// ends on a line feed is that line feed, so typing there costs the document no empty row.
 #[test]
 fn typing_behind_a_full_line_starts_the_next_without_a_blank_one() {
@@ -452,7 +452,7 @@ fn typing_behind_a_full_line_starts_the_next_without_a_blank_one() {
     );
 }
 
-/// `editor.c:498-502`: a carriage return asked for at that same place does want the empty
+/// `editor.c:520-524`: a carriage return asked for at that same place does want the empty
 /// line, and it is the new data line's own line feed — a row of exactly one byte.
 #[test]
 fn a_break_behind_a_full_line_asks_for_the_empty_row() {
@@ -478,7 +478,7 @@ fn a_break_behind_a_full_line_asks_for_the_empty_row() {
     );
 }
 
-/// `editor.c:881-883`: joining a line whose text ends on a line feed keeps one free byte, not
+/// `editor.c:903-905`: joining a line whose text ends on a line feed keeps one free byte, not
 /// two — the line feed comes along in the copy and is itself the terminator's neighbour.
 #[test]
 fn a_join_with_a_terminated_line_keeps_one_byte_of_reserve() {
@@ -498,7 +498,7 @@ fn a_join_with_a_terminated_line_keeps_one_byte_of_reserve() {
     );
 }
 
-/// `editor.c:143-154` (`dd5b5d1`), the round trip C's `test_editor.c` #7 measures: a closed
+/// `editor.c:165-176` (`dd5b5d1`), the round trip C's `test_editor.c` #7 measures: a closed
 /// line that spills its block comes back terminated where it spilled, and the keystrokes at
 /// the end of that document still only append.
 #[test]
@@ -543,7 +543,7 @@ fn an_over_long_closed_line_loads_terminated_at_the_block_boundary() {
     }
 }
 
-/// `editor.c:120-131` and `138-149` (`dd5b5d1`), from C's `test_editor.c` #13: three block
+/// `editor.c:142-153` and `138-149` (`dd5b5d1`), from C's `test_editor.c` #13: three block
 /// boundaries in one closed line load as three data lines, and typing inside the first one
 /// only adds the character.
 #[test]
@@ -601,7 +601,7 @@ fn a_wide_line_is_broken_between_characters_at_its_block_boundary() {
     assert_eq!(data.lines.len(), 3, "two blocks and the empty tail");
 }
 
-/// `editor.c:120-131` and `142` (`dd5b5d1`), the other half of C's `test_editor.c` #13: a
+/// `editor.c:142-153` and `142` (`dd5b5d1`), the other half of C's `test_editor.c` #13: a
 /// buffer whose last line has no line feed of its own is loaded with its block boundaries
 /// byte-free, so it saves back exactly as it came in and the character at a boundary still
 /// belongs to the block behind it.
@@ -636,7 +636,7 @@ fn an_unclosed_line_crosses_blocks_without_gaining_a_line_feed() {
 #[test]
 fn an_escape_stays_text_and_shows_as_a_star() {
     assert_eq!(
-        escape_display(b"a\x1bb"),
+        escape_display_block(b"a\x1bb", 0, 0),
         b"a\x1b[32m*\x1b[mb".to_vec(),
         "the ESC byte is replaced, its surroundings are untouched"
     );
@@ -657,7 +657,7 @@ fn the_document_refuses_to_grow_past_the_display_line_limit() {
     assert_eq!(data.total(), MAX_EDITOR_DATA_LINES);
 }
 
-/// The same cap as `editor.c:115`, where the display array is the size of the limit: a
+/// The same cap as `include/editor.h:23`, where the display array is the size of the limit: a
 /// body of short lines fills it and the rest of the document is not editable.
 #[test]
 fn loading_stops_counting_display_lines_at_the_limit() {
@@ -680,7 +680,7 @@ fn loading_stops_counting_display_lines_at_the_limit() {
     );
 }
 
-/// `:585-606`, `:678-689`: an edit into a document that already fills the display array
+/// `:607-628`, `:700-711`: an edit into a document that already fills the display array
 /// never adds a row — the text that needs the row the array does not have is dropped, and
 /// what C measured byte for byte on the reference article is what these tests pin.
 #[test]
@@ -714,7 +714,7 @@ fn a_full_document_loses_its_overflow_when_a_row_grows() {
     );
 }
 
-/// `:678-689`: the same cut runs on an edit that is nowhere near the end of the document:
+/// `:700-711`: the same cut runs on an edit that is nowhere near the end of the document:
 /// a full array trims its last row to [`SCREEN_COLS`] - 1 cells whatever happened above it.
 #[test]
 fn a_full_document_loses_the_tail_of_its_last_row() {
@@ -749,7 +749,7 @@ fn a_full_document_loses_the_tail_of_its_last_row() {
     );
 }
 
-/// `:678-689` (`4358c9b`), C's `test_editor.c` #14 (a): the reserve cut walks by whole
+/// `:700-711` (`4358c9b`), C's `test_editor.c` #14 (a): the reserve cut walks by whole
 /// codepoints, so a two-column character at the screen edge comes off entire and the document
 /// loses it for good — the shape of the reference article that started this round.
 #[test]
@@ -927,7 +927,7 @@ fn pasting_into_a_full_document_keeps_it_at_the_limit() {
 /// A document that ends on a line feed is loaded with an empty data line behind its last one,
 /// which is what lets `Ctrl-Y` clear "c\n" down to a zero-width row. An unterminated document
 /// has no such row: its last line takes the plain character delete, and once that has emptied
-/// it the next keystroke is refused at `:777` — the document never loses its last data line.
+/// it the next keystroke is refused at `:799` — the document never loses its last data line.
 #[test]
 fn the_last_data_line_of_an_unterminated_document_outlives_a_line_delete() {
     let mut data = doc("a\nb\nc\n");
@@ -990,7 +990,7 @@ fn the_last_data_line_of_an_unterminated_document_outlives_a_line_delete() {
 
 /// A line feed typed into the end of the last line (`Ctrl-J` reaches [`EditorData::insert`] as
 /// text, not as the `'\r'` that breaks the line) leaves that line terminated with no empty row
-/// behind it. That is the one shape where the `:818-821` refusal bites, and the one where a
+/// behind it. That is the one shape where the `:840-843` refusal bites, and the one where a
 /// whole-line delete would leave the document with no data line at all.
 #[test]
 fn a_terminated_last_line_without_its_own_row_survives_a_line_delete() {
@@ -1003,7 +1003,7 @@ fn a_terminated_last_line_without_its_own_row_survives_a_line_delete() {
     assert_eq!(
         data.total(),
         1,
-        "the re-split stops at the terminator, as C's does (`:659-662`)"
+        "the re-split stops at the terminator, as C's does (`:681-684`)"
     );
 
     let (mut line, mut offset) = (0i64, 0i64);
@@ -1017,7 +1017,7 @@ fn a_terminated_last_line_without_its_own_row_survives_a_line_delete() {
     assert_eq!(data.total(), 1);
 }
 
-/// `:860`: a deletion re-splits with the rows its line already had, so the document gets
+/// `:882`: a deletion re-splits with the rows its line already had, so the document gets
 /// no longer than the array C could show.
 #[test]
 fn a_deletion_at_the_limit_cuts_the_document_back() {
@@ -1052,7 +1052,7 @@ fn a_deletion_at_the_limit_cuts_the_document_back() {
 }
 
 /// Testing #10 of the reference (`5da3fc6`): a line feed is worth a column of the row it ends
-/// to the guard at `:677-689` but not to the loader, so a document whose last row exactly
+/// to the guard at `:699-711` but not to the loader, so a document whose last row exactly
 /// fills the screen keeps all 80 columns until an edit asks for a row the array does not
 /// have. Then the reserve comes off the end of the document, wherever the keystroke was.
 #[test]
@@ -1117,7 +1117,7 @@ fn the_last_row_of_a_full_document_keeps_a_column_of_reserve() {
         "the keystroke at the screen edge costs the document its last character"
     );
 
-    // `:601-604`: the reserve column is not text either. The keystroke that asks for it is
+    // `:623-626`: the reserve column is not text either. The keystroke that asks for it is
     // paid for by the character it replaces, so the row never grows past 79 columns.
     let (mut line, mut offset, mut last_updated) = (LAST, SCREEN_COLS as i64 - 1, 0i64);
     data.insert(&mut line, &mut offset, b"z", &mut last_updated)
@@ -1330,12 +1330,12 @@ async fn the_status_row_describes_the_cursor_and_the_document() {
     edit(&mut term, &mut session, &mut data).await;
     let painted = client.take_available();
     let status = screen(&painted).pop().expect("the status row").clone();
-    // `[mode] … 第line/total行` (`editor.c:1239-1247`) — the mode and the hint open the row, the
+    // `[mode] … 第line/total行` (`editor.c:1298-1306`) — the mode and the hint open the row, the
     // cursor and the counter close it, and the last display line of a newline-terminated document
     // is the empty row the cursor ends on. The row is read off the screen rather than off the byte
     // stream because only the columns that changed are written again (`1152-1195`).
     assert!(
-        status.starts_with("[插入] | 退出[Ctrl-W] | [变宽]"),
+        status.starts_with("[插入] | 退出[Ctrl-X] | [变宽]"),
         "the mode and the hint open the row: {status:?}"
     );
     assert!(
@@ -1356,7 +1356,7 @@ async fn backspace_at_the_start_of_a_row_joins_it_to_the_one_above() {
 
 /// A document that ends on a line feed has the empty row the cursor stands on after `End`.
 /// Backspace joins it upward, and C's re-split of the merged line starts at the cursor's own row
-/// (`editor.c:902-904`) with the rows past it dropped (`:884-909`) — so no empty row is left to
+/// (`editor.c:924-926`) with the rows past it dropped (`:906-931`) — so no empty row is left to
 /// walk down onto, and the next backspace edits the text instead of joining a second time.
 #[tokio::test]
 async fn backspace_after_a_line_feed_leaves_no_row_below_the_text() {
@@ -1389,8 +1389,8 @@ async fn backspace_after_a_line_feed_leaves_no_row_below_the_text() {
 
 /// A wrapped line keeps one display row per screen line, and a deletion that reaches the end of
 /// the line pulls the line below up into that same window. C re-splits from the cursor's row across
-/// `[from, last]` with one row of slack (`editor.c:902-904`) and lets the surplus rows go
-/// (`:884-909`), so a wrapped line shrinks its own rows instead of keeping a row the text no longer
+/// `[from, last]` with one row of slack (`editor.c:924-926`) and lets the surplus rows go
+/// (`:906-931`), so a wrapped line shrinks its own rows instead of keeping a row the text no longer
 /// fills — which is what left a row `↓` could walk onto.
 #[tokio::test]
 async fn backspace_in_a_wrapped_line_moves_its_rows_as_c_does() {
@@ -1497,7 +1497,7 @@ async fn filling_a_line_to_full_keeps_the_next_data_line_visible() {
 
 /// The reported article-472411 keystrokes: down to the second data line, `Ctrl-Y` until nothing is
 /// left below it, then `k`, `j`, `h`, one more `Ctrl-Y` and `b`. Each `Ctrl-Y` re-splits only the data
-/// line it edited, from the row it edited (`editor.c:903-916`), so a row the cursor sits on survives an
+/// line it edited, from the row it edited (`editor.c:925-938`), so a row the cursor sits on survives an
 /// emptied deletion as a zero-width row and the typing below it never reaches the first line: the digits
 /// keep their 80 bytes and `b` is the whole of the second data line.
 #[tokio::test]
@@ -1540,7 +1540,7 @@ async fn ctrl_y_then_typing_below_a_wrapped_first_line() {
 /// SCREEN_COLS+'\n' (81 bytes), so it fills two display rows (row 0 = the 80 digits,
 /// row 1 = the '\n'). Ctrl-Y from row 1 pulls each following line up into row 0; when
 /// the last pull takes the empty trailing line, C keeps a zero-width row after the now
-/// full-width line (`editor.c:903-916`) so `cursor_line()` stays a real row. A re-wrap
+/// full-width line (`editor.c:925-938`) so `cursor_line()` stays a real row. A re-wrap
 /// from the head drops that row, the cursor runs off the end, and the next keystroke is
 /// located back onto row 0 — replacing the first digit and showing '9' where 'k' was typed.
 #[tokio::test]
@@ -1635,7 +1635,7 @@ async fn ctrl_y_removes_a_blank_line() {
 }
 
 /// On the last content line, `Ctrl-Y` removes the text and — matching C — keeps a zero-width
-/// trailing row (`editor.c:903-916`), so the next keystroke lands on it and appends ("a\nb\nk")
+/// trailing row (`editor.c:925-938`), so the next keystroke lands on it and appends ("a\nb\nk")
 /// instead of corrupting the document; a second `Ctrl-Y` there is a no-op.
 #[tokio::test]
 async fn ctrl_y_on_last_line_keeps_empty_row_then_appends() {
@@ -1690,7 +1690,7 @@ fn screen(bytes: &[u8]) -> Vec<String> {
     // `None` is the right half of a wide character and renders as nothing.
     let blank = || vec![Some(" ".to_string()); COLS];
     let mut grid = vec![blank(); ROWS];
-    // DECSTBM, as the editor sets it (`editor.c:1377-1385`, `5da34eb`): a line feed scrolls only the
+    // DECSTBM, as the editor sets it (`editor.c:1436-1444`, `5da34eb`): a line feed scrolls only the
     // rows between the region's top and bottom, which is what keeps the status row out of it. `None`
     // is the whole grid, the way the model worked before the switch existed.
     let mut region: Option<(i64, i64)> = None;
@@ -1852,7 +1852,7 @@ async fn edit_burst(content: &str, input: &[u8]) -> (Vec<String>, EditorData) {
     (screen(&client.take_available()), data)
 }
 
-/// `[mode] … [row,col] 第line/total行` (`editor.c:1239-1247`) — the window the editor claims to be
+/// `[mode] … [row,col] 第line/total行` (`editor.c:1298-1306`) — the window the editor claims to be
 /// showing, read from the cursor bracket that sits just before the line counter.
 fn status_window(rows: &[String]) -> (i64, i64) {
     let status = rows.last().expect("the status row");
@@ -1912,7 +1912,7 @@ fn letters(n: usize) -> String {
 
 /// Regression for the rows that disappear while the text stays intact: the keys arrive as one
 /// batch, so `Ctrl-Y` blanks the rows below it and the `Ctrl-K` that follows narrows the paint
-/// band to its own row (`editor.c:1455-1458`, and the batched `continue` at `2469-2480`). C lets
+/// band to its own row (`editor.c:1502-1505`, and the batched `continue` at `2469-2480`). C lets
 /// the narrower band win and leaves the rows blank until the file is reopened; the port widens
 /// it back over everything the batch blanked.
 #[tokio::test]
@@ -1934,7 +1934,7 @@ async fn a_batched_delete_and_kill_repaints_the_rows_it_blanked() {
 
 /// Regression for the same symptom from the typing side: a character that pushes its line over
 /// the row boundary shoves every row below it down one, so the redraw has to reach as far as the
-/// document used to end (`editor.c:718`, `682`). Stopping at the last row of the line that was
+/// document used to end (`editor.c:741-748`, `:700`). Stopping at the last row of the line that was
 /// edited leaves the rows below showing the text one row too high.
 #[tokio::test]
 async fn a_row_created_by_typing_repaints_what_it_pushed_down() {
@@ -1964,7 +1964,7 @@ async fn the_exit_key_waits_for_the_row_just_typed() {
 
 /// Regression for the Enter or Delete that takes two presses: a sequence split across two
 /// reads used to answer an escape key and throw the rest of the buffer away, which ate both the
-/// key and the Enter typed behind it. `igetch` (`io.c:1312-1839`) consumes the buffer the same
+/// key and the Enter typed behind it. `igetch` (`io.c:1349-1903`) consumes the buffer the same
 /// way; the port waits briefly for the rest instead.
 #[tokio::test]
 async fn a_key_split_across_two_reads_still_edits() {
@@ -1987,7 +1987,7 @@ async fn a_key_split_across_two_reads_still_edits() {
 }
 
 /// `ESC[H` and `ESC[F`, the xterm-style Home and End, are editing keys: C's tables
-/// (`io.c:1129-1230`) leave them unmapped, so they fall through as text and the editor paints a
+/// (`io.c:1138-1244`) leave them unmapped, so they fall through as text and the editor paints a
 /// star. The port reads them as the keys every terminal client sends.
 #[tokio::test]
 async fn home_and_end_move_the_cursor_rather_than_insert_text() {
@@ -2131,7 +2131,7 @@ async fn a_resize_resplits_the_text_under_the_cursor() {
 const ASK_FG: &[u8] = "前景颜色?".as_bytes();
 const ASK_BG: &[u8] = "背景颜色?".as_bytes();
 const ASK_BAD: &[u8] = "选项错误".as_bytes();
-const HINT: &[u8] = b"Ctrl-W";
+const HINT: &[u8] = b"Ctrl-X";
 
 /// How often a byte stream contains `needle`.
 fn count(hay: &[u8], needle: &[u8]) -> usize {
@@ -2202,7 +2202,7 @@ async fn edit_script(content: &str, script: &[&[u8]]) -> (Vec<String>, Vec<u8>, 
 }
 
 /// A resize is reported at the start of a read, the way `igetch` takes the size the transport
-/// recorded (`io.c:1111-1114`), so a test cannot simply change the window while the editor is
+/// recorded (`io.c:1120-1123`), so a test cannot simply change the window while the editor is
 /// parked on its next key: one key has to arrive to release the wait. `Ctrl-@` is that key — the
 /// inner loop's `0` arm takes no action, keeps the loop going, and the read behind it reports the
 /// window change. C's `test_editor.c` pushes the resize key itself for the same reason.
@@ -2249,7 +2249,7 @@ async fn spawn_poked_edit(
 }
 
 /// C's `test_editor.c` #15, the shrink: the cursor's row is below the new grid, so the view
-/// scrolls and leaves it on the last visible row (`editor.c:2287-2291`).
+/// scrolls and leaves it on the last visible row (`editor.c:3080-3084`).
 #[tokio::test]
 async fn a_shrink_pulls_the_cursor_back_onto_the_last_visible_row() {
     let text = "x\n".repeat(50);
@@ -2411,7 +2411,7 @@ async fn esc_f_asks_for_a_foreground_colour_and_inserts_it() {
     );
     assert_eq!(count(&painted, ASK_BAD), 0, "5 is a valid colour digit");
     assert!(
-        rows.last().expect("the status row").contains("Ctrl-W"),
+        rows.last().expect("the status row").contains("Ctrl-X"),
         "the edit ends with the hints, not the question"
     );
 }
@@ -2780,7 +2780,7 @@ fn a_line_of_zero_width_characters_loads_and_saves_whole() {
     }
 }
 
-/// `editor_view_place_line` (`editor.c:1688-1700`) clamps the window top at both ends, and the F5
+/// `editor_view_place_line` (`editor.c:1671-1683`) clamps the window top at both ends, and the F5
 /// re-anchor runs through it (`2031-2035`): a paint row that sits below the cursor's line leaves a
 /// top the document does not have, and the old code pushed the cursor down by that much instead of
 /// moving the window to line 0.
@@ -2817,7 +2817,7 @@ async fn typing_repaints_only_the_changed_tail_of_the_status_row() {
     let mut data = doc("one\ntwo\n");
     edit(&mut term, &mut session, &mut data).await;
     let painted = painted(&mut client);
-    // `editor.c:1258-1301`: the row is written whole once and afterwards only from the first
+    // `editor.c:1317-1360`: the row is written whole once and afterwards only from the first
     // column that differs, with the colours of the skipped prefix put back. The mode word sits
     // at the head of the row, so meeting it twice would mean a whole row went out twice.
     assert_eq!(
@@ -2830,7 +2830,7 @@ async fn typing_repaints_only_the_changed_tail_of_the_status_row() {
     let rows = screen(painted.as_bytes());
     let status = rows.last().expect("the status row");
     assert!(
-        status.starts_with("[插入] | 退出[Ctrl-W]"),
+        status.starts_with("[插入] | 退出[Ctrl-X]"),
         "the mode and the hint open the row: {status:?}"
     );
     assert!(status.ends_with("行"), "the counter closes it: {status:?}");
@@ -2863,7 +2863,7 @@ async fn a_key_that_clears_the_screen_repaints_the_whole_status_row() {
         "column one itself is repainted, not skipped: {status:?}"
     );
     assert!(
-        status.contains("| 退出[Ctrl-W]"),
+        status.contains("| 退出[Ctrl-X]"),
         "the hints are back after the key that cleared the row: {status:?}"
     );
 }
@@ -3008,7 +3008,7 @@ fn delete_line_runs(out: &str) -> Vec<(i64, i64)> {
 }
 
 /// `editor_scroll_region_apply` on the way in, `\033[r` on the way out, and one of each however long
-/// the edit runs (`editor.c:2167-2170`, `:2486-2492`; the reference's `test_editor.c` #25).
+/// the edit runs (`editor.c:2950-2953`, `:2486-2492`; the reference's `test_editor.c` #25).
 #[tokio::test]
 async fn the_scroll_region_is_set_once_and_given_back_once() {
     let paste: String = (0..40).map(|i| format!("line {i}\n")).collect();
@@ -3117,7 +3117,7 @@ async fn one_bulk_pass_clears_one_tail_and_never_the_status_row() {
     );
 }
 
-/// The reference's #26 (`test_region_bottom_no_scroll`, `editor.c:2085-2114`): a row paint that
+/// The reference's #26 (`test_region_bottom_no_scroll`, `editor.c:2862-2897`): a row paint that
 /// lands on the region's bottom row must not leave its line feed behind, or the terminal scrolls
 /// the whole text area for a row the editor is about to overwrite anyway.
 #[tokio::test]
@@ -3158,7 +3158,7 @@ fn lines_with(hay: &str, needle: &str) -> usize {
     hay.lines().filter(|line| line.contains(needle)).count()
 }
 
-/// The second wall's line for the row it cut (`editor.c:683-686`).
+/// The second wall's line for the row it cut (`editor.c:705-708`).
 fn trunc_needle(row: i64) -> String {
     let cap = MAX_EDITOR_DATA_LINES;
     let tail = format!("drops 1 of 2 split lines at display_line({row})");
@@ -3166,7 +3166,7 @@ fn trunc_needle(row: i64) -> String {
 }
 
 /// The over-length clamp's line, naming the columns it kept and the bytes it dropped
-/// (`editor.c:821-826`).
+/// (`editor.c:843-848`).
 fn clamp_needle(kept_cols: i64, dropped_bytes: i64) -> String {
     format!(
         "Last line clamped at limit, display_line_total({}) of {MAX_EDITOR_DATA_LINES} cut display_line({}) to {kept_cols} columns, {dropped_bytes} bytes dropped (bound {} columns)",
@@ -3176,7 +3176,7 @@ fn clamp_needle(kept_cols: i64, dropped_bytes: i64) -> String {
     )
 }
 
-/// C's `event_at_cap` (`tests/test_editor.c:4727`): a document of empty lines whose last row carries
+/// C's `event_at_cap` (`tests/test_editor.c:4732`): a document of empty lines whose last row carries
 /// `last_width` characters, one keystroke typed on that row at `offset`, and the error log the breach
 /// spoke with the saved document beside it.
 ///
@@ -3206,7 +3206,7 @@ fn tail_len(saved: &[u8]) -> usize {
     saved.len() - (MAX_EDITOR_DATA_LINES - 1)
 }
 
-/// Both walls of the cap say what they threw away, in the reference's own words (`editor.c:672-686`,
+/// Both walls of the cap say what they threw away, in the reference's own words (`editor.c:694-708`,
 /// `767-786`; its `test_editor.c` #29 and #30).
 #[test]
 fn each_wall_of_the_document_cap_names_the_row_and_the_loss() {
@@ -3256,7 +3256,7 @@ fn each_wall_of_the_document_cap_names_the_row_and_the_loss() {
 }
 
 /// The three cap events keep three clocks, so whichever spoke first cannot swallow the others
-/// (`editor.c:535-537`): one refusal plus one truncation plus one clamp in the same breath.
+/// (`editor.c:557-559`): one refusal plus one truncation plus one clamp in the same breath.
 #[test]
 fn the_cap_reports_do_not_share_a_clock() {
     let text = format!(
@@ -3301,7 +3301,7 @@ fn the_cap_reports_do_not_share_a_clock() {
 }
 
 /// One line a second rather than one per keystroke, because every byte of a paste meets the same wall
-/// (`editor.c:535-537`, `775-780`). The reference builds a fresh model per keystroke and waits for the
+/// (`editor.c:557-559`, `775-780`). The reference builds a fresh model per keystroke and waits for the
 /// next second; the port's clock is per document, so a burst on one document is the same test.
 #[test]
 fn a_burst_at_the_cap_reports_each_wall_once() {
@@ -3341,7 +3341,7 @@ fn a_burst_at_the_cap_reports_each_wall_once() {
     );
 }
 
-/// C's `load_cap_document` (`tests/test_editor.c:4797`): `MAX - 1` terminated lines, the one at
+/// C's `load_cap_document` (`tests/test_editor.c:4802`): `MAX - 1` terminated lines, the one at
 /// `row_line` carrying `row_text`. The unterminated tail line the loader adds puts the document exactly
 /// on the cap, so a wall reached at `row_line` is reached a hundred rows above the last line.
 fn cap_doc(row_line: usize, row_text: &str) -> String {
@@ -3695,4 +3695,226 @@ async fn the_help_pager_runs_outside_the_region() {
         2,
         "the help pager opens with the region reset, and the exit resets it"
     );
+}
+
+// ---- block editing (`ESC h/t/k/c/v`, C's test #35) ----
+
+/// The editor with a byte pipe and a named account, for the recovery tests: a draft belongs to
+/// the logged-in user under the session's root.
+fn editor_pipe_for(root: &std::path::Path, username: &str) -> (Terminal, Session, Pipe) {
+    let (client, server) = Pipe::new();
+    let mut session = crate::session::offline_session();
+    session.root = root.to_path_buf();
+    session.username = username.to_string();
+    session.current_action_tm = session::now();
+    (Terminal::new(ByteIo::Pipe(server)), session, client)
+}
+
+#[tokio::test]
+async fn a_marked_block_is_drawn_in_reverse_video() {
+    let (mut term, mut session, mut client) = editor_pipe();
+    let mut data = doc("aaa\nbbb\nccc");
+    keys(&client, b"\x1bh\x1b[B\x1bt");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    let wire = client.take_available();
+    assert!(
+        wire.windows(4).any(|w| w == b"\x1b[7m"),
+        "the marked rows are drawn in reverse video"
+    );
+    assert!(
+        wire.windows(5).any(|w| w == b"\x1b[27m"),
+        "reverse video is switched off again"
+    );
+}
+
+#[tokio::test]
+async fn a_copied_block_is_typed_back_at_the_caret() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("aaa\nbbb\nccc\n");
+    keys(&client, b"\x1bh\x1b[B\x1bt\x1bc\x1b[F\x1bv");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(saved(&data), b"aaa\nbbb\nccc\naaa\n");
+}
+
+#[tokio::test]
+async fn the_tail_is_the_character_before_the_caret() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("aaa\nbbb\nccc\n");
+    keys(&client, b"\x1bh\x1b[B\x1b[C\x1bt\x1bc\x1b[F\x1bv");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&data),
+        b"aaa\nbbb\nccc\naaa\nb",
+        "the range ends at the character before the caret"
+    );
+}
+
+#[tokio::test]
+async fn the_head_is_the_caret_and_does_not_swallow_a_sequence() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("ab\x1b[31mcd");
+    // Seven columns right: a b ESC [ 3 1 m c
+    keys(
+        &client,
+        b"\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1bh\x1b[F\x1bt\x1bc\x1b[F\x1bv",
+    );
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&data),
+        b"ab\x1b[31mcdcd",
+        "the block head is the caret and does not pull in the sequence in front of it"
+    );
+}
+
+#[tokio::test]
+async fn the_clipboard_survives_from_one_editor_call_to_the_next() {
+    let (mut term, mut session, client) = editor_pipe();
+
+    let mut first = doc("one\ntwo\n");
+    keys(&client, b"\x1bh\x1b[B\x1bt\x1bc");
+    assert_eq!(edit(&mut term, &mut session, &mut first).await, ctrl(b'W'));
+
+    let mut second = doc("THREE\n");
+    keys(&client, b"\x1b[F\x1bv");
+    assert_eq!(edit(&mut term, &mut session, &mut second).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&second),
+        b"THREE\none\n",
+        "the clipboard crosses editor calls the way C's process-wide one does"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_paste_at_the_cap_says_so_and_adds_nothing() {
+    let text = format!(
+        "{}{}",
+        "\n".repeat(MAX_EDITOR_DATA_LINES - 1),
+        "x".repeat(SCREEN_COLS)
+    );
+    let (mut term, mut session, mut client) = editor_pipe();
+    let mut data = doc(&text);
+    let last_len = data.display_line_length(MAX_EDITOR_DATA_LINES as i64 - 1);
+    keys(&client, b"\x1b[F\x1bh\x1b[D\x1bt\x1bc\x1b[F\x1bv");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        data.total(),
+        MAX_EDITOR_DATA_LINES,
+        "the refused paste adds no line"
+    );
+    assert_eq!(
+        data.display_line_length(MAX_EDITOR_DATA_LINES as i64 - 1),
+        last_len,
+        "the refused paste leaves the last line alone"
+    );
+    let rows = screen(&client.take_available());
+    assert!(
+        rows.last().is_some_and(|row| row.contains("空间不足")),
+        "the refusal is reported on the status row: {:?}",
+        rows.last()
+    );
+}
+
+// ---- the recovery draft (`22e8fd6`, `6980d0c`) ----
+
+fn recovery_root(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("lbbs_editor_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("var/edit_temp")).unwrap();
+    root
+}
+
+fn draft_path(root: &std::path::Path, user: &str) -> std::path::PathBuf {
+    root.join("var/edit_temp").join(user)
+}
+
+#[tokio::test]
+async fn an_abnormal_end_writes_the_draft_the_logged_in_user_can_load() {
+    let root = recovery_root("draft");
+    let user = "tst_recov";
+
+    // The input simply stops: an abnormal end promotes the buffer into the draft file.
+    let (mut term, mut session, client) = editor_pipe_for(&root, user);
+    let mut data = doc("hello\nworld\n");
+    client.push(b"X");
+    drop(client); // the input simply stops: the pipe closing is C's end of input
+    assert_eq!(
+        edit(&mut term, &mut session, &mut data).await,
+        KEY_NULL,
+        "the editor returns when the input ends"
+    );
+    assert_eq!(
+        std::fs::read(draft_path(&root, user)).unwrap(),
+        b"Xhello\nworld\n",
+        "the draft holds the text the abnormal end left"
+    );
+    assert!(
+        !draft_path(&root, user).with_extension("tmp").exists()
+            && !root
+                .join("var/edit_temp")
+                .join(format!("{user}.tmp"))
+                .exists(),
+        "no temporary copy is left behind"
+    );
+
+    // The offer belongs to the editor: an invalid key is ignored, the L behind it loads the
+    // draft, and taking it removes the file.
+    let (mut term, mut session, client) = editor_pipe_for(&root, user);
+    let mut data = doc("");
+    keys(&client, b"xl");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&data),
+        b"Xhello\nworld\n",
+        "an invalid key is ignored and L loads the draft"
+    );
+    assert!(
+        !draft_path(&root, user).exists(),
+        "L removes the draft it took"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn n_cr_and_d_answer_the_draft_question() {
+    let root = recovery_root("answers");
+    let user = "tst_recov";
+    std::fs::write(draft_path(&root, user), b"second\n").unwrap();
+
+    // N and the default CR keep the draft; D removes it.
+    let (mut term, mut session, client) = editor_pipe_for(&root, user);
+    let mut data = doc("");
+    keys(&client, b"n");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(saved(&data), b"", "N leaves the editor empty");
+    assert!(draft_path(&root, user).exists(), "N keeps the draft");
+
+    let (mut term, mut session, client) = editor_pipe_for(&root, user);
+    let mut data = doc("");
+    keys(&client, b"\r");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(saved(&data), b"", "CR leaves the editor empty");
+    assert!(draft_path(&root, user).exists(), "CR keeps the draft");
+
+    let (mut term, mut session, client) = editor_pipe_for(&root, user);
+    let mut data = doc("");
+    keys(&client, b"d");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert!(!draft_path(&root, user).exists(), "D removes the draft");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn an_unchanged_document_writes_no_draft() {
+    let root = recovery_root("unchanged");
+    let user = "tst_recov";
+    let (mut term, mut session, client) = editor_pipe_for(&root, user);
+    let mut data = doc("hello\nworld\n");
+    // No keystroke touches the document; the input simply stops.
+    drop(client);
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, KEY_NULL);
+    assert!(
+        !draft_path(&root, user).exists(),
+        "an abnormal end that changed nothing leaves no draft"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

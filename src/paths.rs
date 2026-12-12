@@ -40,6 +40,8 @@ pub const VAR_BBS_TOP: &str = "var/bbs_top.txt";
 pub const VAR_BBSD_LOCK: &str = "var/bbsd.lock";
 
 pub const VAR_ARTICLE_CACHE_DIR: &str = "var/articles";
+/// `VAR_EDIT_TEMP_DIR` (`common.c:76`): the editor draft files, one per account.
+pub const VAR_EDIT_TEMP_DIR: &str = "var/edit_temp";
 pub const VAR_GEN_EX_MENU_DIR: &str = "var/gen_ex";
 pub const VAR_SECTION_AID_LOC_DIR: &str = "var/section_aid_loc";
 pub const VAR_CHICKEN_DIR: &str = "var/chicken";
@@ -92,7 +94,7 @@ pub const SESSION_ID_LEN: usize = 32;
 pub const IP_ADDR_LEN: usize = 50;
 pub const MAX_USER_IDLE_TIME: u64 = 600;
 
-/// `BBS_user_off_line` (`bbs.c:44`) — the idle window the online list is filtered by. It is
+/// `BBS_user_off_line` (`bbs.c:45`) — the idle window the online list is filtered by. It is
 /// deliberately wider than `MAX_USER_IDLE_TIME`, which only expires a session's own lock.
 pub const USER_OFF_LINE_SECS: i64 = 900;
 

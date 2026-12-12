@@ -374,8 +374,48 @@ fn message_of(event: &Event<'_>) -> Option<String> {
 /// Both streams captured into memory, for the tests that assert on what a module logs. The
 /// subscriber becomes the thread default, so an `async` body would have to stay on one thread;
 /// the C log has no equivalent to this — the lines simply went into `log/bbs.log`.
+/// Swallows every event on the threads that are not inside a capture. Its only job is to own the
+/// process-wide default: with none, tracing caches a callsite's interest from whichever
+/// thread-local subscriber happens to be active, and a callsite can end up registered as
+/// uninterested for a capture that starts a moment later. A global subscriber that is always
+/// interested keeps every event reaching the thread's own capture.
+#[cfg(test)]
+struct Discard;
+
+#[cfg(test)]
+impl Subscriber for Discard {
+    fn enabled(&self, _meta: &Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _span: &span::Attributes<'_>) -> Id {
+        Id::from_u64(SPAN_PLACEHOLDER)
+    }
+
+    fn record(&self, _span: &Id, _values: &span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+
+    fn event(&self, _event: &Event<'_>) {}
+
+    fn enter(&self, _span: &Id) {}
+
+    fn exit(&self, _span: &Id) {}
+}
+
+#[cfg(test)]
+fn install_discard_default() {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(Discard);
+    });
+}
+
 #[cfg(test)]
 pub(crate) fn captured(body: impl FnOnce()) -> (String, String) {
+    install_discard_default();
+
     let common = Arc::new(Mutex::new(Vec::new()));
     let error = Arc::new(Mutex::new(Vec::new()));
     let sink = LogSink {

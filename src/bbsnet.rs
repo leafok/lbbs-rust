@@ -59,7 +59,7 @@
 //!   [`Terminal::print_bytes`] takes the station's output back in UTF-8 and lets [`Terminal`]
 //!   transcode it for the client. What C drops (`//IGNORE`), the station's encoder replaces, and
 //!   what C would copy through unchanged (`//TRANSLIT`, and any byte iconv rejects) becomes the
-//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:1999-2043`)
+//!   replacement character. The `ESC`-plus-one-byte pass-through of `io_buf_conv` (`io.c:2065-2109`)
 //!   is not needed: ANSI sequences are ASCII, and both charsets carry those through untouched.
 //! * A station charset other than `UTF-8` or `GBK` takes C's `iconv_open() error` path.
 //! * `load_bbsnet_conf`'s `-1` (two `calloc` failures) and `-3` (an exhausted item pool, which
@@ -998,7 +998,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
     remote_pass.clear();
 
     term.print("\x1b[1;31m连接成功！\x1b[m\r\n");
-    // `iflush()` here and everywhere in this file is the *output* flush (`io.c:703-946`): nothing
+    // `iflush()` here and everywhere in this file is the *output* flush (`io.c:707-955`): nothing
     // in C's shuttle ever discards typed input, so whatever was pressed while the bar was
     // running is still waiting to reach the station.
     let _ = term.flush().await;
@@ -1444,6 +1444,15 @@ fn strtol_decimal(token: &[u8]) -> (i64, bool) {
 
 /// `bbs_net` (`1718-1824`): the station grid, and the keys that move through it.
 pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
+    // `bbs_net.c:1769-1777` (`6a39ba3`): the WebSocket transport has no shuttle.
+    if term.is_ws() {
+        screen::clearscr(term);
+        term.moveto(1, 1);
+        term.print("WebSocket 模式暂不支持站际穿梭\n");
+        screen::press_any_key(term).await;
+        return 0;
+    }
+
     let stations = match load_conf(&session.root) {
         Ok(stations) => stations,
         Err(e) => {

@@ -20,7 +20,7 @@ fn parses_live_style_config_with_crlf_and_comments() {
     assert!(warns.0.is_empty(), "{warns:?}");
 }
 
-/// `init.c:145-153` (`5da34eb`): a toggle, not a number — anything but `0` and `1` is reported and
+/// `init.c:149-157` (`5da34eb`): a toggle, not a number — anything but `0` and `1` is reported and
 /// left off, because an unverified DECSTBM client is exactly the case the switch exists for.
 #[test]
 fn editor_scroll_region_outside_the_toggle_falls_back_to_off() {
@@ -32,6 +32,18 @@ fn editor_scroll_region_outside_the_toggle_falls_back_to_off() {
     let (cfg, warns) = parse("bbs_editor_scroll_region 0\n");
     assert!(!cfg.editor_scroll_region);
     assert!(warns.0.is_empty(), "{warns:?}");
+}
+
+/// `bbs_ws_port` (`init.c:136-139`, `6a39ba3`): the third listener's port, 0 (the default) to
+/// keep it closed.
+#[test]
+fn the_websocket_port_is_parsed_and_defaults_off() {
+    let (cfg, warns) = parse("bbs_ws_port 2424\n");
+    assert_eq!(cfg.ws_port, 2424);
+    assert!(warns.0.is_empty(), "{warns:?}");
+
+    let (cfg, _) = parse("");
+    assert_eq!(cfg.ws_port, 0, "no listener until the site configures one");
 }
 
 #[test]

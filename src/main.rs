@@ -16,8 +16,8 @@
 //!   because the forked child inherited the op-log cursor it had just read, and a periodic pass
 //!   without that cursor appends new articles but never replays a change. A loader task that dies
 //!   with the daemon still serving is relaunched under [`crate::loader::supervise`], which is
-//!   the reap-and-relaunch branch of `net_server.c:780-819`.
-//! * The `SYS_conf_reload` branch of `net_server.c:958-1033` — `log_restart`, `load_conf`,
+//!   the reap-and-relaunch branch of `net_server.c:819-858`.
+//! * The `SYS_conf_reload` branch of `net_server.c:997-1072` — `log_restart`, `load_conf`,
 //!   `bwf_load`, the EULA `stat`, both menu trees, `load_file`, `load_section_config_from_db`,
 //!   then `kill(0, SIGUSR1)` so the children picked up the same — is [`reload_configuration`],
 //!   run by `SIGHUP`. The last step has no equivalent: there are no children to tell, and the
@@ -51,7 +51,7 @@ use lbbs::menu::MenuSet;
 use lbbs::net::{self, Front, Gateway};
 use lbbs::paths::{
     CONF_BBSD, CONF_BWF, CONF_MENU, CONF_TOP10_MENU, DATA_EULA, VAR_ARTICLE_CACHE_DIR,
-    VAR_CHICKEN_DIR, VAR_SECTION_AID_LOC_DIR,
+    VAR_CHICKEN_DIR, VAR_EDIT_TEMP_DIR, VAR_SECTION_AID_LOC_DIR,
 };
 use lbbs::ssh;
 use lbbs::state::AppState;
@@ -65,7 +65,7 @@ const EXIT_USAGE: u8 = 1;
 const EXIT_STARTUP: u8 = 255;
 /// `load_conf()` or `bwf_load()` failing, which `main.c:273`/`:279` answered with `-2`.
 const EXIT_CONFIG: u8 = 254;
-/// `main.c:675`, `startup_failed ? 1 : 0`: a daemon that never served.
+/// `main.c:684`, `startup_failed ? 1 : 0`: a daemon that never served.
 const EXIT_REFUSAL: u8 = 1;
 
 /// The `cleanup:` tail of a refusal (`main.c:640-662`). The reason is already on the error
@@ -200,6 +200,11 @@ fn main() -> ExitCode {
         tracing::error!("mkdir({VAR_SECTION_AID_LOC_DIR}) error: {err}");
         return refuse(flags.display_error_log);
     }
+    // The editor's recovery drafts (`22e8fd6`); C refuses to start without the directory too.
+    if let Err(err) = create_dir(&root.join(VAR_EDIT_TEMP_DIR)) {
+        tracing::error!("mkdir({}) error: {err}", VAR_EDIT_TEMP_DIR);
+        return refuse(flags.display_error_log);
+    }
     // The chicken records and the one log they share (`chicken.c:31-32`); without the directory
     // `create_a_egg` cannot write its egg and `chicken_main` answers its `-2`.
     if let Err(err) = create_dir(&root.join(VAR_CHICKEN_DIR)) {
@@ -312,7 +317,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     // main.c:394-431: the two user tables, the boards, the op cursor, all articles and the
     // per-user counters, before the first client can be accepted. The `Arc` comes first because
     // the loader that does this pass is the one that carries on doing them: C's
-    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:457` had read
+    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:535-537` had read
     // — and a loader that starts a second one from scratch never replays an article change.
     let state = std::sync::Arc::new(state);
     let mut loader = Loader::new(std::sync::Arc::clone(&state), &root);
@@ -326,16 +331,25 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     spawn_signal_handlers(std::sync::Arc::clone(&state), sink.clone());
 
     // net_server.c:623-698: bind both sockets, or the daemon does not start. The two addresses
-    // are kept because the startup `READY=1` of `net_server.c:747-753` reports them.
+    // are kept because the startup `READY=1` of `net_server.c:786-792` reports them.
     let ports = state.config();
     let telnet_addr = listener_addr(&ports, ports.telnet_port);
     let ssh_addr = listener_addr(&ports, ports.ssh_port);
+    let ws_addr = listener_addr(&ports, ports.ws_port);
     let telnet = net::bind(&telnet_addr).await.map_err(|err| StartupError {
         message: err.to_string(),
     })?;
     let ssh_listener = net::bind(&ssh_addr).await.map_err(|err| StartupError {
         message: err.to_string(),
     })?;
+    // The WebSocket port defaults to 0, which keeps that listener closed (`net_server.c:734-742`).
+    let ws_listener = if ports.ws_port != 0 {
+        Some(net::bind(&ws_addr).await.map_err(|err| StartupError {
+            message: err.to_string(),
+        })?)
+    } else {
+        None
+    };
     drop(ports);
 
     let gateway = Gateway::new(std::sync::Arc::clone(&state), root.clone());
@@ -357,6 +371,13 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
         ssh_listener,
         Front::Ssh(ssh_config),
     ));
+    let ws_task = ws_listener.map(|listener| {
+        tokio::spawn(net::listen(
+            std::sync::Arc::clone(&gateway),
+            listener,
+            Front::Ws,
+        ))
+    });
 
     // net_server.c:733-739, the line `Type=notify` makes `systemctl start` wait for. Both
     // listeners are bound and both accept loops are running, so nothing after it is startup.
@@ -383,6 +404,9 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     gateway.drain().await;
     telnet_task.abort();
     ssh_task.abort();
+    if let Some(task) = ws_task {
+        task.abort();
+    }
     // main.c:485-541 in the other order: C cleans the loader up on every exit path, including a
     // startup failure, and the port's only exit path is this one. The supervisor keeps the
     // loader's own two clocks, so this await is bounded whether or not the pass finished.
@@ -393,9 +417,9 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     // anyway, and by here every one of them is drained.
     daemon::instance_unlock();
 
-    // `net_server.c:1201`: what the parent's tail is told — `0` for a run that ended on a
+    // `net_server.c:1249`: what the parent's tail is told — `0` for a run that ended on a
     // shutdown request and `-2` for one that gave up on its loader — beside whether the escalation
-    // abandoned a process (`net_server.c:954`, `main.c:561`).
+    // abandoned a process (`net_server.c:993`, `main.c:561`).
     Ok((state.server_status(), state.is_shutdown_incomplete()))
 }
 
@@ -459,7 +483,7 @@ fn read_menu_file(root: &Path, path: &str, name: &str) -> Result<MenuSet, Startu
     })
 }
 
-/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:677`):
+/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:716`):
 /// an empty `bbs_ip`/`bbs_address` means every v4 address, not the local host.
 fn listener_addr(config: &Config, port: u16) -> String {
     if config.bbs_address.is_empty() {

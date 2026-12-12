@@ -290,7 +290,7 @@ impl Menu {
 }
 
 /// The parsed tables: one per config file, shared by every session and swapped whole on a
-/// reload, which is what `net_server.c:996-1008` does with `unload_menu` and `load_menu`.
+/// reload, which is what `net_server.c:1035-1047` does with `unload_menu` and `load_menu`.
 #[derive(Debug, Clone, Default)]
 pub struct MenuSet {
     pub menus: Vec<Menu>,

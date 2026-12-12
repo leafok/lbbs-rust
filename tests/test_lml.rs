@@ -176,3 +176,55 @@ fn decode_hex(hex: &str) -> Vec<u8> {
         .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
         .collect()
 }
+
+/// A tag output wider than a whole line on its own (a long URL) must still be emitted: the
+/// caller wraps lines by its own width, and dropping it would lose the link (`d0a35b2`, C's
+/// test #3).
+#[test]
+fn a_tag_output_wider_than_the_line_is_kept() {
+    let url = format!("http://{}", "0123456789".repeat(9));
+    let out = render0(&format!("[url {url}]click[/url]"));
+    assert!(out.contains(&url), "the wide URL survives: {out:?}");
+    assert!(
+        out.contains("（链接: "),
+        "the link wrapper survives: {out:?}"
+    );
+    assert!(
+        !out.contains("[/url]"),
+        "the unrendered closing tag does not leak: {out:?}"
+    );
+
+    // At column 0 the output is emitted without a break: a break there would only add an
+    // empty line in front of a link that is still too wide for it.
+    let out = render1(&format!("[image {url}]"));
+    assert!(
+        out.contains(&url),
+        "a wide image URL survives quote mode: {out:?}"
+    );
+    assert!(
+        !out.starts_with('\n'),
+        "no empty line opens the render: {out:?}"
+    );
+}
+
+/// A tag with a `%s` output and no parameter renders nothing rather than wrapping an empty
+/// value, and a closing tag spends the parameter it prints (`d0a35b2`, C's test #4).
+#[test]
+fn a_dangling_closing_tag_renders_nothing() {
+    assert_eq!(render0("[/url]"), "");
+    assert!(
+        render0("[url http://test.example.com]click[/url]")
+            .contains("（链接: http://test.example.com）")
+    );
+    assert!(render0("[b]x[/b]").contains("\x1b[22m"));
+    // The closing tag spends the parameter; the dangling one behind it has nothing to print.
+    assert_eq!(render0("[user 12]x[/user][/url]"), "x（用户: 12）");
+    // Nested urls cannot both be recovered from one slot, but the inner close must not leave
+    // its parameter behind for the outer one to print twice.
+    let nested = render0("[url http://a.example][url http://b.example]x[/url][/url]");
+    assert_eq!(
+        nested.matches("（链接: ").count(),
+        1,
+        "the link is printed once: {nested:?}"
+    );
+}

@@ -3,10 +3,10 @@
 //!
 //! Port of `src/user_info_display.c` (192 lines) and of `user_list_search`
 //! (`src/user_list_display.c:524-648`), plus the attribute tables of `src/bbs.c` that the
-//! profile is the only reader of: `astro_dates` `:62-64` and `astro_names` `:65-67`,
-//! `BBS_user_level_points` `:68-85` and `BBS_user_level_names` `:87-104`, with the lookups
-//! `get_astro_name` `:108-120`, `get_user_level` `:122-155` and `get_user_level_name`
-//! `:157-160`.
+//! profile is the only reader of: `astro_dates` `:63-65` and `astro_names` `:66-68`,
+//! `BBS_user_level_points` `:69-86` and `BBS_user_level_names` `:88-105`, with the lookups
+//! `get_astro_name` `:109-121`, `get_user_level` `:123-156` and `get_user_level_name`
+//! `:158-161`.
 //!
 //! Both screens are reached from the board list: `Ctrl-A` shows the author of the row under
 //! the cursor (`section_list_display.c:1290-1312`) and `u` opens the search
@@ -44,7 +44,7 @@
 //! * `get_user_level`'s binary search and backward scan together give the largest index
 //!   whose threshold the point has reached, because `BBS_user_level_points[0]` is `INT_MIN`.
 //!   That is what the port computes, and it is why `get_user_level_name`'s unchecked array
-//!   index (`bbs.c:159`) is in range here without a test.
+//!   index (`bbs.c:160`) is in range here without a test.
 //! * `lml_render` can fail with `!lml_ready` (`lml.c:267-271`); the port's render cannot, and
 //!   C's `intro_len > 0` test is `!intro.is_empty()`.
 //! * Timestamps follow the rest of the port: `localtime_r` is `chrono::Local`, so the
@@ -78,8 +78,8 @@ use crate::term::key::{self, CR, KEY_ESC, KEY_NULL, KEY_TIMEOUT};
 const MAX_SESSIONS_PER_USER: usize = 10;
 const USER_INFO_MAX_LEN: usize = 8192;
 
-/// `USER_INFO_MAX_LINE` (`:34`): the introduction plus the nine header lines above it, which since
-/// `9e1eff6` is both the size of the C offset array (`:64`) and the count it asks for (`:187`).
+/// `USER_INFO_MAX_LINE` (`:35`): the introduction plus the nine header lines above it, which since
+/// `9e1eff6` is both the size of the C offset array (`:65`) and the count it asks for (`:187`).
 const USER_INFO_MAX_LINE: usize = USER_INTRO_MAX_LINE + 9;
 
 /// `user_list_search`'s grid (`user_list_display.c:526-528`), including the one extra slot
@@ -88,7 +88,7 @@ const USERS_PER_LINE: usize = 5;
 const MAX_USER_LINES: usize = 20;
 const MAX_USER_CNT: usize = USERS_PER_LINE * MAX_USER_LINES + 1;
 
-/// `astro_dates` and `astro_names` (`bbs.c:62-66`): the day the sign changes in month
+/// `astro_dates` and `astro_names` (`bbs.c:63-67`): the day the sign changes in month
 /// `tm_mon`, and the twelve names with the first one repeated at the end so a December
 /// birthday past its date wraps to 摩羯.
 const ASTRO_DATES: [i32; 12] = [21, 20, 21, 21, 22, 22, 23, 24, 24, 24, 23, 22];
@@ -97,7 +97,7 @@ const ASTRO_NAMES: [&str; 13] = [
     "摩羯",
 ];
 
-/// `BBS_user_level_points` (`bbs.c:68-85`): the point each rank starts at.
+/// `BBS_user_level_points` (`bbs.c:69-86`): the point each rank starts at.
 const USER_LEVEL_POINTS: [i32; 16] = [
     i32::MIN,
     50,
@@ -117,7 +117,7 @@ const USER_LEVEL_POINTS: [i32; 16] = [
     100000,
 ];
 
-/// `BBS_user_level_names` (`bbs.c:87-104`), one per threshold.
+/// `BBS_user_level_names` (`bbs.c:88-105`), one per threshold.
 const USER_LEVEL_NAMES: [&str; 16] = [
     "新手上路",
     "初来乍练",
@@ -140,7 +140,7 @@ const USER_LEVEL_NAMES: [&str; 16] = [
 /// The immortal `life` values, which age neither (`user_info_display.c:156`).
 const IMMORTAL_LIFE: [i32; 4] = [333, 365, 666, 999];
 
-/// `get_astro_name` (`bbs.c:108-120`). A birthday of 0 is the epoch, so a user who never
+/// `get_astro_name` (`bbs.c:109-121`). A birthday of 0 is the epoch, so a user who never
 /// filled the field in reads as 摩羯.
 pub fn astro_name(birthday: i64) -> &'static str {
     let Some(birth) = chrono::Local.timestamp_opt(birthday, 0).single() else {
@@ -154,7 +154,7 @@ pub fn astro_name(birthday: i64) -> &'static str {
     }
 }
 
-/// `get_user_level` (`bbs.c:122-155`).
+/// `get_user_level` (`bbs.c:123-156`).
 pub fn user_level(point: i32) -> usize {
     USER_LEVEL_POINTS
         .iter()
@@ -162,7 +162,7 @@ pub fn user_level(point: i32) -> usize {
         .unwrap_or(0)
 }
 
-/// `get_user_level_name` (`bbs.c:157-160`), whose C array index is unchecked.
+/// `get_user_level_name` (`bbs.c:158-161`), whose C array index is unchecked.
 pub fn user_level_name(level: usize) -> &'static str {
     USER_LEVEL_NAMES[level]
 }
@@ -176,7 +176,7 @@ fn clock_minute(ts: i64) -> String {
         .unwrap_or_default()
 }
 
-/// `user_info_display` (`:42`): the whole profile of one roster row, ending the way C's
+/// `user_info_display` (`:43`): the whole profile of one roster row, ending the way C's
 /// `display_data(…, 1, …)` does — with a press-any-key.
 ///
 /// `user_info_display.c:168-189`: the profile is re-rendered and re-split at the grid in effect
@@ -220,7 +220,7 @@ fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8
         .user_article_count(user.uid)
         .unwrap_or(-1);
 
-    // `:79-97`, where the gender gate only chooses the colour.
+    // `:80-98`, where the gender gate only chooses the colour.
     let gender = user.gender.to_ascii_uppercase();
     let astro = astro_name(user.birthday);
     let astro_str = if user.gender_pub && gender == 'M' {
@@ -242,7 +242,7 @@ fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8
     let sessions = online.sessions_of(user.uid, 0, MAX_SESSIONS_PER_USER);
     let is_online = !sessions.is_empty();
 
-    // `action_str` (`:112-143`): `[标题] ` per session. C tests the room for the bracket, the
+    // `action_str` (`:113-144`): `[标题] ` per session. C tests the room for the bracket, the
     // title, the space, the newline and the NUL before appending any of them, and gives up on
     // the rest of the sessions when it runs out.
     let mut action_str: Vec<u8> = Vec::with_capacity(LINE_BUFFER_LEN);
@@ -261,7 +261,7 @@ fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8
     }
     action_str.push(b'\n');
 
-    // `:145-156`: the first session's address, masked one octet deeper for a caller who is
+    // `:146-157`: the first session's address, masked one octet deeper for a caller who is
     // not staff.
     let login_ip = match sessions.first() {
         Some(session_row) => ipmask::mask(
@@ -276,7 +276,7 @@ fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8
         None => String::new(),
     };
 
-    // `:158-165`: one day of life per day since the last visit, except for the immortals.
+    // `:159-166`: one day of life per day since the last visit, except for the immortals.
     let life = if IMMORTAL_LIFE.contains(&user.life) {
         user.life
     } else {
@@ -351,7 +351,7 @@ fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8
     buf
 }
 
-/// `display_user_info_key_handler` (`:37-40`), which reports nothing and so leaves the
+/// `display_user_info_key_handler` (`:38-41`), which reports nothing and so leaves the
 /// profile with no status row of its own. Everything else is the session's pager bookkeeping.
 struct ProfileHooks<'a> {
     session: &'a mut Session,

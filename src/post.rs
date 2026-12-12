@@ -340,13 +340,16 @@ pub async fn article_post(
 
     while !session.state.is_exiting() {
         screen::clearscr(term);
-        term.moveto(21, 1);
+        // The three summary lines and the command line sit on the bottom of whatever grid the
+        // client has (`659428c`).
+        let rows = term.rows() as i32;
+        term.moveto_signed(rows - 3, 1);
         term.print(&format!(
             "发表文章于 {stitle}[{sname}] 讨论区，类型: {}，回复通知: {}",
             if transship { "转载" } else { "原创" },
             if reply_note { "开启" } else { "关闭" }
         ));
-        term.moveto(22, 1);
+        term.moveto_signed(rows - 2, 1);
         term.print(&format!(
             "标题: {}",
             if title.is_empty() {
@@ -355,12 +358,12 @@ pub async fn article_post(
                 String::from_utf8_lossy(&title).into_owned()
             }
         ));
-        term.moveto(23, 1);
+        term.moveto_signed(rows - 1, 1);
         term.print(&format!("使用第 \x1b[1;32m{sign_id}\x1b[m 个签名"));
 
         if upper(ch) != KEY_T {
             term.print("    按\x1b[1;32m0\x1b[m~\x1b[1;32m3\x1b[m选签名档(0表示不使用)");
-            term.moveto(24, 1);
+            term.moveto_signed(rows, 1);
             term.print(&format!(
                 "\x1b[1;32mT\x1b[m改标题, \x1b[1;32mC\x1b[m取消, \x1b[1;32mZ\x1b[m设为{}, \x1b[1;32mN\x1b[m{}, \x1b[1;32mEnter\x1b[m继续: ",
                 if transship { "原创" } else { "转载" },
@@ -389,7 +392,7 @@ pub async fn article_post(
                     let buf_len = TITLE_POST_BUF_LEN;
                     let Some(typed) = screen::get_data(
                         term,
-                        24,
+                        rows as usize,
                         1,
                         "标题: ",
                         &title_input,
@@ -757,13 +760,16 @@ pub async fn article_reply(
 
     while !session.state.is_exiting() {
         screen::clearscr(term);
-        term.moveto(21, 1);
+        // The three summary lines and the command line sit on the bottom of whatever grid the
+        // client has (`659428c`).
+        let rows = term.rows() as i32;
+        term.moveto_signed(rows - 3, 1);
         term.print(&format!(
             "回复文章于 {stitle}[{sname}] 讨论区, 回复通知: {}, 引用模式: {}",
             if reply_note { "开启" } else { "关闭" },
             if full_quote { "完整" } else { "精简" }
         ));
-        term.moveto(22, 1);
+        term.moveto_signed(rows - 2, 1);
         term.print(&format!(
             "标题: {}",
             if title.is_empty() {
@@ -772,12 +778,12 @@ pub async fn article_reply(
                 String::from_utf8_lossy(&title).into_owned()
             }
         ));
-        term.moveto(23, 1);
+        term.moveto_signed(rows - 1, 1);
         term.print(&format!("使用第 \x1b[1;32m{sign_id}\x1b[m 个签名"));
 
         if upper(ch) != KEY_T {
             term.print("    按\x1b[1;32m0\x1b[m~\x1b[1;32m3\x1b[m选签名档(0表示不使用)");
-            term.moveto(24, 1);
+            term.moveto_signed(rows, 1);
             term.print(&format!(
                 "\x1b[1;32mT\x1b[m改标题, \x1b[1;32mC\x1b[m取消, \x1b[1;32mN\x1b[m{}, \x1b[1;32mQ\x1b[m{}, \x1b[1;32mEnter\x1b[m继续: ",
                 if reply_note {
@@ -806,7 +812,7 @@ pub async fn article_reply(
                     let buf_len = TITLE_REPLY_BUF_LEN;
                     let Some(typed) = screen::get_data(
                         term,
-                        24,
+                        rows as usize,
                         1,
                         "标题: ",
                         &title_input,

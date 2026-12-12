@@ -219,7 +219,7 @@ impl Chicken {
 }
 
 /// `setuserfile(fname, sizeof(fname), DATA_FILE)` (`:72`), which is `snprintf("%s/%d", …, uid)`
-/// (`bbs.c:162-166`): each record lives in the shared directory under its uid.
+/// (`bbs.c:163-167`): each record lives in the shared directory under its uid.
 fn setuserfile(session: &Session) -> PathBuf {
     session
         .root

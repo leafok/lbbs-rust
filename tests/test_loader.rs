@@ -346,7 +346,7 @@ async fn the_op_cursor_belongs_to_the_board_not_to_the_loader() {
     );
 }
 
-/// `net_server.c:799-810`, in the order the parent read it: `SYS_server_exit` first, so a loader
+/// `net_server.c:838-849`, in the order the parent read it: `SYS_server_exit` first, so a loader
 /// that stopped because the daemon asked is never the fault; then the ten seconds of
 /// `LOADER_PROCESS_RESTART_INTERVAL` (`76`), measured with `<` so a loader that lasted exactly
 /// the interval is repairable; and only a reload of the same clock can make the next death fatal.

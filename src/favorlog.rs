@@ -170,7 +170,7 @@ impl FavorLog {
 
     /// `article_favor_save_inc` (`article_favor.c:113-223`): insert the new stars, delete the
     /// removed ones, both batched inside [`Db::favor_update`]. The increment stays in place,
-    /// as in C — the session-end call at `bbs_main.c:469` never merges, because the process
+    /// as in C — the session-end call at `bbs_main.c:477` never merges, because the process
     /// is about to exit.
     pub async fn save_inc(&self, db: &Db) -> Result<(u64, u64), sqlx::Error> {
         if !self.flushable() {
