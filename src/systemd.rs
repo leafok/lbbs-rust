@@ -2,7 +2,7 @@
 //! `sd_notify()` without libsystemd.
 //!
 //! The C parent tells systemd three things, each behind `#ifdef HAVE_SYSTEMD_SD_DAEMON_H`:
-//! `READY=1` once both listeners are bound (`net_server.c:786-792`), `RELOADING=1` and then
+//! `READY=1` once both listeners are bound (`net_server.c:791-808`), `RELOADING=1` and then
 //! `READY=1` around a configuration reload (`963`, `1032`), and `STOPPING=1` as soon as the
 //! exit flag is raised (`758-762`). The unit is `Type=notify`, so `systemctl start` waits for
 //! the first of those and `systemctl reload` for the pair.

@@ -74,7 +74,7 @@ pub struct AppState {
     reloading: AtomicBool,
     /// The wake-up behind that flag.
     reload: Notify,
-    /// `net_server.c:640`: non-zero once the loops gave up on the loader instead of on a
+    /// `net_server.c:645`: non-zero once the loops gave up on the loader instead of on a
     /// shutdown request, which is the difference the exit tail reports.
     server_status: AtomicI32,
     /// `SYS_shutdown_incomplete` (`common.c:112`, `common.h:113`): the stop was asked for and
@@ -159,6 +159,12 @@ impl AppState {
                         files.insert((*name).to_string(), previous);
                     }
                 }
+            }
+            // Both renderings are cached because the cache is shared while the width mode is per
+            // session; an absent variant just leaves the session on the base file.
+            let variant = format!("{name}{}", crate::paths::FILE_VARIANT_SUFFIX);
+            if let Ok(data) = std::fs::read(root.join(&variant)) {
+                files.insert(variant, data);
             }
         }
 
@@ -268,14 +274,14 @@ impl AppState {
         self.exit.exit();
     }
 
-    /// `net_server.c:844`/`818`, reached by C's caller through the return of `net_server()`
+    /// `net_server.c:860`/`818`, reached by C's caller through the return of `net_server()`
     /// (`1202`): the loop gave up on the loader, which `main.c:642-651` reports as a server
     /// failure rather than as a refusal to start.
     pub fn server_gave_up(&self, status: i32) {
         self.server_status.store(status, Ordering::Release);
     }
 
-    /// `main.c:561` and `net_server.c:993`, the two points where waiting for a process was
+    /// `main.c:561` and `net_server.c:1009`, the two points where waiting for a process was
     /// given up on; `main.c:663-667` turns it into a line rather than a status.
     pub fn mark_shutdown_incomplete(&self) {
         self.shutdown_incomplete.store(true, Ordering::Release);

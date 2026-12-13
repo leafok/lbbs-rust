@@ -42,6 +42,8 @@ pub const VAR_BBSD_LOCK: &str = "var/bbsd.lock";
 pub const VAR_ARTICLE_CACHE_DIR: &str = "var/articles";
 /// `VAR_EDIT_TEMP_DIR` (`common.c:76`): the editor draft files, one per account.
 pub const VAR_EDIT_TEMP_DIR: &str = "var/edit_temp";
+/// `FILE_VARIANT_SUFFIX` (`include/file_loader.h:18`): the variable-width sibling of a data file.
+pub const FILE_VARIANT_SUFFIX: &str = ".eaw";
 pub const VAR_GEN_EX_MENU_DIR: &str = "var/gen_ex";
 pub const VAR_SECTION_AID_LOC_DIR: &str = "var/section_aid_loc";
 pub const VAR_CHICKEN_DIR: &str = "var/chicken";

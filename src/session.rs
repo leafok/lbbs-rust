@@ -3,7 +3,7 @@
 //! The C daemon keeps this in process globals — `BBS_username`, `BBS_nickname`,
 //! `BBS_user_exp`, `BBS_user_tz`, `BBS_priv`, `BBS_current_action`, `BBS_login_tm`,
 //! `BBS_last_access_tm`, `hostaddr_client`, `port_client`, `SSH_v2`, `BBS_update_eula` —
-//! which is safe only because `net_server.c:356` forks a process per connection. Here each
+//! which is safe only because `net_server.c:361` forks a process per connection. Here each
 //! connection task owns one [`Session`], so the same fields are struct members and nothing
 //! has to be reset between clients.
 //!
@@ -244,7 +244,7 @@ impl Session {
         self.last_access_tm = now();
     }
 
-    /// `display_file` (`screen.c:996-1032`) of a file under the server root. A read failure
+    /// `display_file` (`screen.c:1010-1050`) of a file under the server root. A read failure
     /// is logged and answered with `KEY_NULL`, the value C returns for it.
     ///
     /// The future is boxed: the pager calls back into [`PagerHooks::show_help`], which
@@ -260,16 +260,28 @@ impl Session {
                 tracing::error!("user_online_update(VIEW_FILE) error: {e}");
             }
 
-            let path = self.root.join(filename);
+            // A variable-width client measures by Unicode East Asian width, so it gets the
+            // ".eaw" sibling when one was installed (`c94eedb`); the base file stays the one cut
+            // with the widest measure.
+            let mut name = filename.to_string();
+            let mut fixed = crate::text::WIDTH_MODE_WIDEST;
+            if !term.fixed_width() {
+                let variant = format!("{filename}{}", crate::paths::FILE_VARIANT_SUFFIX);
+                if self.root.join(&variant).exists() {
+                    name = variant;
+                    fixed = false;
+                }
+            }
+            let path = self.root.join(&name);
             let data = match tokio::fs::read(&path).await {
                 Ok(data) => data,
                 Err(e) => {
-                    tracing::error!("display_file({filename}) error: {e}");
+                    tracing::error!("display_file({name}) error: {e}");
                     return KEY_NULL;
                 }
             };
 
-            screen::display_file(term, self, &data, eof_exit).await
+            screen::display_file(term, self, &data, eof_exit, fixed).await
         })
     }
 

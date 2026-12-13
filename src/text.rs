@@ -33,7 +33,7 @@ pub fn seq_len(lead: u8) -> usize {
 /// which is the largest value `wcwidth()` can return, so any reader's own measure of the same text
 /// is equal or narrower and a stored line can never run past that reader's screen. C passes this
 /// mode explicitly at every persisted split (`article_cache.c:200`, `233`, `251`,
-/// `file_loader.c:87`) and refuses to write a cache from a process measured any other way
+/// `file_loader.c:85`) and refuses to write a cache from a process measured any other way
 /// (`article_cache.c:215-220`); in the port the mode is not a runtime choice at all, so that
 /// refusal has nothing to check.
 pub const WIDTH_MODE_WIDEST: bool = true;

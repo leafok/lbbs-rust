@@ -107,7 +107,7 @@ async fn the_badwords_are_swapped_as_a_whole() {
 
 #[tokio::test]
 async fn a_run_ends_with_what_the_loops_recorded() {
-    // `net_server.c:640` starts at 0 and `806`/`818` record the give-up; `common.c:112` is a
+    // `net_server.c:645` starts at 0 and `806`/`818` record the give-up; `common.c:112` is a
     // second, separate flag — a stop that abandoned a process still leaves happily.
     let state = state();
     assert_eq!(
@@ -128,4 +128,30 @@ async fn a_run_ends_with_what_the_loops_recorded() {
     );
     state.server_gave_up(-2);
     assert_eq!(state.server_status(), -2);
+}
+
+/// `load_file()` (`c94eedb`): the `.eaw` sibling is preloaded beside its base, so a session
+/// reads one cache entry or the other by its own width mode.
+#[tokio::test]
+async fn data_files_cache_their_eaw_sibling() {
+    let root = std::env::temp_dir().join(format!("lbbs_state_eaw_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    std::fs::write(root.join("data/welcome.txt"), b"base\n").unwrap();
+    std::fs::write(root.join("data/welcome.txt.eaw"), b"variant\n").unwrap();
+
+    let state = state();
+    let failed = state.load_data_files(&root);
+    assert_eq!(state.data_file("data/welcome.txt").unwrap(), b"base\n");
+    assert_eq!(
+        state.data_file("data/welcome.txt.eaw").unwrap(),
+        b"variant\n",
+        "the variant is cached under its own name"
+    );
+    assert!(
+        !failed.is_empty(),
+        "the other startup files are absent from this root"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
 }

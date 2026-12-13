@@ -1050,7 +1050,7 @@ fn the_pools_stop_where_the_reference_caps_them() {
 
 #[test]
 fn a_deeper_nest_than_the_path_holds_refuses_the_jump() {
-    // C counts the level off `MAX_MENU_DEPTH` too (`menu.c:1262-1267`); the port refuses the
+    // C counts the level off `MAX_MENU_DEPTH` too (`menu.c:1277-1282`); the port refuses the
     // depth it cannot record the same way.
     let mut data = String::from("%S_ONE\n%\n");
     for depth in 0..=MAX_MENU_DEPTH {
@@ -1160,7 +1160,7 @@ fn parses_the_reference_menu_conf() {
 
     // The post-pass resolved every name, or the parse would have failed.
     for menu in &set.menus {
-        assert!(set.screen_of(menu).is_some(), "{}", menu.name);
+        assert!(set.screen_of(menu, true).is_some(), "{}", menu.name);
     }
     for item in &set.items {
         if item.submenu {
@@ -1209,7 +1209,7 @@ async fn parses_the_reference_top10_menu_conf() {
     assert!(root.title.show);
     assert!(!root.title.text.is_empty());
     assert_eq!(root.screen_name, "S_TOP10");
-    assert!(set.screen_of(root).unwrap().buf.len() > 20);
+    assert!(set.screen_of(root, true).unwrap().buf.len() > 20);
     assert!(root.items.is_empty());
 
     let (mut term, client) = pair();
@@ -1260,4 +1260,34 @@ async fn walks_the_reference_menu_graph() {
         MenuFlow::NoRedraw
     );
     assert!(nav.display_at(nav.cursor()));
+}
+
+/// `c5fcb61`: a background with ambiguous-width glyphs gets an `_eaw` sibling padded for a
+/// variable-width client, and each width mode draws the block that fits it.
+#[test]
+fn a_variable_width_client_draws_the_eaw_background() {
+    let set = MenuSet::parse(
+        b"%S_V\nbase screen\n%\n%S_V_eaw\nvariant screen\n%\n%menu MV\nscreen 2, 0, S_V\n\
+          !.. 0, 0, 0, 0, \"N\", \"item\"\n%\n",
+    )
+    .unwrap();
+    let menu = set.menus.iter().find(|m| m.name == "MV").unwrap();
+    let fixed = set.screen_of(menu, true).unwrap();
+    let variant = set.screen_of(menu, false).unwrap();
+    assert!(fixed.buf.windows(11).any(|w| w == b"base screen"));
+    assert!(variant.buf.windows(14).any(|w| w == b"variant screen"));
+
+    // A config without the sibling draws its only background for both widths.
+    let set = MenuSet::parse(
+        b"%S_V\nbase screen\n%\n%menu MV\nscreen 0, 0, S_V\n!.. 0, 0, 0, 0, \"N\", \"item\"\n%\n",
+    )
+    .unwrap();
+    let menu = set.menus.iter().find(|m| m.name == "MV").unwrap();
+    assert!(
+        set.screen_of(menu, false)
+            .unwrap()
+            .buf
+            .windows(11)
+            .any(|w| w == b"base screen")
+    );
 }

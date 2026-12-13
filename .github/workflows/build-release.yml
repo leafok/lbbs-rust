@@ -179,9 +179,10 @@ jobs:
         # named one by one, like the reference's dist_ lists: a glob would take a file a developer
         # left in data/ straight into the published package
         cp conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/menu.conf "${PKG_ROOT}/conf/"
-        cp data/active_board.txt data/copyright.txt data/editor_help.txt data/eula.txt data/goodbye.txt \
-           data/license.txt data/login_error.txt data/read_help.txt data/register.txt data/version.txt \
-           data/welcome.txt "${PKG_ROOT}/data/"
+        cp data/active_board.txt data/active_board.txt.eaw data/copyright.txt data/editor_help.txt \
+           data/eula.txt data/goodbye.txt data/license.txt data/login_error.txt data/read_help.txt \
+           data/read_help.txt.eaw data/register.txt data/version.txt data/welcome.txt \
+           data/welcome.txt.eaw "${PKG_ROOT}/data/"
         if [ -n "${exe}" ]; then
         	"${WINEBIN}" "${PKG_ROOT}/bin/bbsd${exe}" -v
         else

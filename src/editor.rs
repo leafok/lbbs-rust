@@ -922,7 +922,7 @@ fn escape_display_block(bytes: &[u8], rev_lo: usize, rev_hi: usize) -> Vec<u8> {
     out
 }
 
-/// `screen.c:1030`'s window: the rows the text is painted on, the status row excluded.
+/// `screen.c:1048`'s window: the rows the text is painted on, the status row excluded.
 const SCREEN_BEGIN_ROW: i64 = 1;
 
 /// What C threads as two arguments now that `f14015e` removed `EDITOR_CTX`

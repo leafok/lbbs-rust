@@ -148,7 +148,7 @@ pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str) {
 
     // At 80 columns the left half keeps its classic 44 columns and the right half the rest;
     // wider terminals scale the split so the date on the right stays near the edge
-    // (`screen.c:1059-1066`). Both gaps are `MAX(0, …)` there (`:1067-1068`), so an over-long
+    // (`screen.c:1077-1084`). Both gaps are `MAX(0, …)` there (`:1085-1086`), so an over-long
     // field eats its own padding instead of pushing the next one off the row.
     let left_width = 44 * cols / 80;
 
@@ -200,7 +200,7 @@ pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64
     let len_online = text::display_width(str_online.as_bytes(), true, fixed);
 
     // The fixed decorations take 15 display columns: 时间[ ] 用户[ ][ ]. The gap is
-    // `MAX(0, …)` in C (`screen.c:1120-1121`), like the one in `show_top`.
+    // `MAX(0, …)` in C (`screen.c:1139`), like the one in `show_top`.
     term.moveto(term.rows(), 0);
     term.clrtoeol();
     term.print(&format!(
@@ -502,14 +502,14 @@ pub fn file_key_handler(ch: u32, ctx: &mut DisplayCtx) {
 }
 
 /// `display_file`: page an already-read text file with the file key handler
-/// (`screen.c:996-1032`, its handler `:981-995`).
+/// (`screen.c:1010-1050`, its handler `:981-995`).
 ///
 /// C took the pre-wrapped copy out of the shared-memory file cache; the port wraps the
 /// bytes in this session's width mode, which for the 80-column terminal the original
 /// hard-codes is the same output. `eof_exit` keeps its meaning: `1` ends with a
 /// press-any-key, `2` only flushes.
 ///
-/// The two wrap arguments are the loader's (`file_loader.c:87`): the widest width mode, because
+/// The two wrap arguments are the loader's (`file_loader.c:85`): the widest width mode, because
 /// that index is written once and read back by every later client, and `skip_ctrl_seq` keeps the
 /// colour sequences of an ANSI logo out of the width budget — without it every decorated
 /// row of `data/welcome.txt` is measured by its bytes and breaks in the middle — and the
@@ -520,16 +520,13 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
     hooks: &mut H,
     data: &[u8],
     eof_exit: i32,
+    fixed: bool,
 ) -> u32 {
     // The text is split at the classic width, as the shared-memory files were; a resize only
-    // redraws the same lines from the one that was on top (`screen.c:1017-1024`).
-    let lines = text::split_data_lines(
-        data,
-        SCREEN_COLS,
-        true,
-        text::WIDTH_MODE_WIDEST,
-        MAX_SPLIT_FILE_LINES - 1,
-    );
+    // redraws the same lines from the one that was on top (`screen.c:1035-1042`). The base file
+    // is cut with the widest measure because every reader may show it; its `.eaw` sibling only
+    // ever reaches variable-width clients, so it is cut with the measure they use (`c94eedb`).
+    let lines = text::split_data_lines(data, SCREEN_COLS, true, fixed, MAX_SPLIT_FILE_LINES - 1);
     let mut line_start: i64 = 0;
     loop {
         let ret = display_data_ex(

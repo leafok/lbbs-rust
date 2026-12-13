@@ -542,3 +542,57 @@ async fn a_window_change_repaints_the_center_page_at_the_new_grid() {
         "the footer of the repaint belongs on row 30: {painted:?}"
     );
 }
+
+/// `display_file_name` (`screen.c`, `ba54b3c`): a variable-width client is shown the `.eaw`
+/// sibling of a data file when one was installed, and the base file otherwise.
+#[tokio::test]
+async fn a_variable_width_client_reads_the_eaw_sibling() {
+    let root = std::env::temp_dir().join(format!("lbbs_eaw_display_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    std::fs::write(root.join("data/welcome.txt"), b"base screen\n").unwrap();
+    std::fs::write(root.join("data/welcome.txt.eaw"), b"variant screen\n").unwrap();
+
+    for (fixed, needle) in [(false, &b"variant screen"[..]), (true, &b"base screen"[..])] {
+        let (mut client, server) = Pipe::new();
+        let mut term = Terminal::new(ByteIo::Pipe(server));
+        term.set_fixed_width(fixed);
+        let mut session = crate::session::offline_session();
+        session.root = root.clone();
+
+        let task = tokio::spawn(async move {
+            session
+                .display_file(&mut term, crate::paths::DATA_WELCOME, 2)
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b"\x1b");
+        let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+        let wire = client.take_available();
+        assert!(
+            wire.windows(needle.len()).any(|w| w == needle),
+            "fixed={fixed}: {wire:?}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `display_file_name` (`screen.c:996-1008`, `ba54b3c`): the active board panel picks the
+/// `.eaw` sibling for a variable-width client from the preloaded table.
+#[tokio::test]
+async fn the_active_board_picks_its_eaw_sibling() {
+    let mut session = crate::session::offline_session();
+    let mut files = std::collections::HashMap::new();
+    files.insert("data/active_board.txt".to_string(), b"base\n".to_vec());
+    files.insert(
+        "data/active_board.txt.eaw".to_string(),
+        b"variant\n".to_vec(),
+    );
+    session.state.publish_data_files(files);
+
+    let fixed = ActiveBoard::load(&session, true).unwrap();
+    let variant = ActiveBoard::load(&session, false).unwrap();
+    assert_eq!(fixed.lines, vec!["base".to_string()]);
+    assert_eq!(variant.lines, vec!["variant".to_string()]);
+}

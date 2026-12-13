@@ -195,7 +195,7 @@ async fn pager_draws_a_page_then_the_status_row() {
 }
 
 /// The file pager measures a row by its cells and not its bytes. The C loader wraps the
-/// file with `skip_ctrl_seq` on (`file_loader.c:87`, where the argument is the literal `1`), which is what keeps a row of
+/// file with `skip_ctrl_seq` on (`file_loader.c:85`, where the argument is the literal `1`), which is what keeps a row of
 /// `data/welcome.txt` that spends 15 of its 79 bytes on colour sequences on one screen
 /// row; counted as bytes it breaks in the middle and the logo arrives in fragments.
 #[tokio::test]
@@ -210,7 +210,16 @@ async fn display_file_wraps_a_logo_row_by_cells_not_bytes() {
     let data = format!("{logo}{second}").into_bytes();
 
     let mut hooks = TestHooks::default();
-    let task = tokio::spawn(async move { display_file(&mut term, &mut hooks, &data, 0).await });
+    let task = tokio::spawn(async move {
+        display_file(
+            &mut term,
+            &mut hooks,
+            &data,
+            0,
+            crate::text::WIDTH_MODE_WIDEST,
+        )
+        .await
+    });
     tokio::time::sleep(AFTER_RESET).await;
     client.push(b"\x1b[D");
     assert_eq!(task.await.unwrap(), KEY_LEFT);
@@ -411,7 +420,8 @@ async fn get_data_deleting_a_wide_character_frees_a_column() {
     );
 }
 
-/// `file_loader.c:87` cuts the site's text files in `STR_WIDTH_MODE_WIDEST`: the layout a reader
+/// `file_loader.c:85-86` cuts the site's text files with the mode its caller passes — the widest
+/// one for the base file, the variable one for its `.eaw` sibling (`c94eedb`): the layout a reader
 /// sees is the one the file was measured with, not the one its own `(V)变宽/(F)定宽` answer would
 /// give. Halfwidth katakana separates the two measures — one column to `wcwidth`, two to the fixed
 /// one — so sixty of them are a single row narrowly and two rows widely.
@@ -424,7 +434,16 @@ async fn a_data_file_keeps_the_widest_cut_whatever_the_client_measures() {
     let data = format!("{chars}\n").into_bytes();
 
     let mut hooks = TestHooks::default();
-    let task = tokio::spawn(async move { display_file(&mut term, &mut hooks, &data, 0).await });
+    let task = tokio::spawn(async move {
+        display_file(
+            &mut term,
+            &mut hooks,
+            &data,
+            0,
+            crate::text::WIDTH_MODE_WIDEST,
+        )
+        .await
+    });
     tokio::time::sleep(AFTER_RESET).await;
     client.push(b"\x1b");
     let _ = task.await;

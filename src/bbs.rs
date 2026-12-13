@@ -167,8 +167,17 @@ impl ActiveBoard {
     ///
     /// `None` covers both C failures: the file missing from `data/`, which makes
     /// `show_active_board()` return `KEY_NULL`, and an empty file.
-    pub fn load(session: &Session) -> Option<ActiveBoard> {
-        let data = session.state.data_file(DATA_ACTIVE_BOARD)?;
+    pub fn load(session: &Session, fixed: bool) -> Option<ActiveBoard> {
+        // `display_file_name` (`screen.c:996-1008`): a variable-width client is shown the `.eaw`
+        // sibling when one was installed.
+        let mut name = DATA_ACTIVE_BOARD.to_string();
+        if !fixed {
+            let variant = format!("{DATA_ACTIVE_BOARD}{}", crate::paths::FILE_VARIANT_SUFFIX);
+            if session.state.data_file(&variant).is_some() {
+                name = variant;
+            }
+        }
+        let data = session.state.data_file(&name)?;
         let mut lines: Vec<String> = String::from_utf8_lossy(&data)
             .split('\n')
             .map(|line| line.trim_end_matches('\r').to_string())
@@ -187,7 +196,7 @@ impl ActiveBoard {
         self
     }
 
-    /// `show_active_board` (`screen.c:1127-1188`). The return is the original's `KEY_NULL` for
+    /// `show_active_board` (`screen.c:1145-1209`). The return is the original's `KEY_NULL` for
     /// a file it could not map, which its caller ignores.
     pub fn show(&mut self, term: &mut Terminal) {
         if self.lines.is_empty() {
@@ -235,7 +244,7 @@ fn panel_due(depth: usize, since_last_tick: i64) -> bool {
 pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
     let menus = session.state.menus();
     let mut nav = MenuNav::new(&menus);
-    let mut board = ActiveBoard::load(session);
+    let mut board = ActiveBoard::load(session, term.fixed_width());
     let mut last_action = session::now();
     session.last_access_tm = last_action;
 

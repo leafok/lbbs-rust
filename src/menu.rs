@@ -20,6 +20,9 @@
 //! neither lookup can return anything but a valid menu, and a reload replaces the `Arc` holding
 //! the [`MenuSet`] rather than reusing the table the old one was built in.
 
+/// `MENU_SCREEN_VARIANT_SUFFIX` (`include/menu.h:20`): the variable-width sibling of a background.
+const MENU_SCREEN_VARIANT_SUFFIX: &str = "_eaw";
+
 use std::collections::HashMap;
 use std::fmt;
 
@@ -51,7 +54,7 @@ pub const MAX_MENU_DEPTH: usize = 50;
 /// may run past `MAX_MENU_SCR_BUF_LENGTH` as long as the total holds.
 const SCREEN_BUF_CAPACITY: usize = MAX_MENU_SCR_BUF_LENGTH * MAX_MENUS;
 
-/// `MENU_CONF_DELIM_WITH_SPACE` and `MENU_CONF_DELIM_WITHOUT_SPACE` (`menu.c:50-51`). The second
+/// `MENU_CONF_DELIM_WITH_SPACE` and `MENU_CONF_DELIM_WITHOUT_SPACE` (`menu.c:51-52`). The second
 /// set is what lets a quoted text field keep spaces and commas.
 const DELIM_WITH_SPACE: [u8; 5] = [b' ', b',', b'\t', b'\r', b'\n'];
 const DELIM_WITHOUT_SPACE: [u8; 2] = [b'\r', b'\n'];
@@ -255,6 +258,9 @@ pub struct Menu {
     pub screen_name: String,
     /// Resolved from `screen_name` by the post-pass, which fails the load on an unknown name.
     pub screen_id: Option<MenuScreenId>,
+    /// `screen_id_eaw` (`c5fcb61`): the `_eaw` sibling of `screen_name` for a variable-width
+    /// client, or the base screen when the config defines none.
+    pub screen_id_eaw: Option<MenuScreenId>,
     pub screen_show: bool,
     pub screen_row: i16,
     pub screen_col: i16,
@@ -276,6 +282,7 @@ impl Menu {
             title: MenuTitle::default(),
             screen_name: String::new(),
             screen_id: None,
+            screen_id_eaw: None,
             screen_show: false,
             screen_row: 0,
             screen_col: 0,
@@ -290,7 +297,7 @@ impl Menu {
 }
 
 /// The parsed tables: one per config file, shared by every session and swapped whole on a
-/// reload, which is what `net_server.c:1035-1047` does with `unload_menu` and `load_menu`.
+/// reload, which is what `net_server.c:1051-1063` does with `unload_menu` and `load_menu`.
 #[derive(Debug, Clone, Default)]
 pub struct MenuSet {
     pub menus: Vec<Menu>,
@@ -322,11 +329,16 @@ impl MenuSet {
         self.items.get(id)
     }
 
-    pub fn screen_of(&self, menu: &Menu) -> Option<&MenuScreen> {
-        self.screens.get(menu.screen_id?)
+    pub fn screen_of(&self, menu: &Menu, fixed: bool) -> Option<&MenuScreen> {
+        let id = if fixed {
+            menu.screen_id
+        } else {
+            menu.screen_id_eaw.or(menu.screen_id)
+        };
+        self.screens.get(id?)
     }
 
-    /// The pool `bbs_net.c:105-127` builds with `calloc` instead of reading a config file: one
+    /// The pool `bbs_net.c:106-128` builds with `calloc` instead of reading a config file: one
     /// menu with no title and no `%SCREEN` body, and every item at its own row and column.
     /// C sizes the item pool to the maximum the screen can hold and counts up what it reads;
     /// here the items are exactly the ones the reader kept, which is the same list.
@@ -482,7 +494,7 @@ impl<'a> MenuNav<'a> {
 
         // The saved position keeps its place when the layout can still show it, which is what
         // lets a parent menu hold the item you entered a submenu from after you back out of it
-        // (`menu.c:1122-1128`). Only a position that has since been hidden moves, and the loop
+        // (`menu.c:1137-1143`). Only a position that has since been hidden moves, and the loop
         // below gives it the first visible item.
         let cursor = self.cursor();
         if cursor > 0 && cursor < count {
@@ -587,7 +599,7 @@ impl<'a> MenuNav<'a> {
         }
 
         if menu.screen_show {
-            if let Some(screen) = self.set.screen_of(menu) {
+            if let Some(screen) = self.set.screen_of(menu, term.fixed_width()) {
                 term.moveto_signed(menu.screen_row as i32, menu.screen_col as i32);
                 term.print_bytes(&screen.buf);
             }
@@ -666,7 +678,7 @@ impl<'a> MenuNav<'a> {
                     return MenuFlow::NoRedraw;
                 };
                 if !self.push(dest) {
-                    // `menu.c:1262-1267` (`99c5e32`): the path arrays keep one entry per level, so
+                    // `menu.c:1277-1282` (`99c5e32`): the path arrays keep one entry per level, so
                     // C refuses the level, names it in the error log, and leaves the screen as it
                     // was. Before that commit it wrote past the end of `menu_id_path`.
                     let name = self.current_menu().map_or("", |menu| menu.name.as_str());
@@ -685,7 +697,7 @@ impl<'a> MenuNav<'a> {
             KEY_HOME => self.jump(term, view, true),
             KEY_END => self.jump(term, view, false),
             _ => {
-                // `menu.c:1460-1462` (`99c5e32`) now tests `key >= 32 && key <= 126` before
+                // `menu.c:1475-1477` (`99c5e32`) now tests `key >= 32 && key <= 126` before
                 // `isalnum`, because the extended key codes are past the range the ctype tables
                 // cover. A Rust `u8` ASCII check is the same gate, and the arrow and function
                 // codes were already handled above.
@@ -753,7 +765,7 @@ impl<'a> MenuNav<'a> {
             }
             pos -= 1;
         }
-        // `menu.c:1318-1323` (`99c5e32`): with nothing both public and displayed the stored
+        // `menu.c:1333-1338` (`99c5e32`): with nothing both public and displayed the stored
         // position falls back to item 0, which keeps it a valid index into this menu's items.
         self.set_cursor(found.unwrap_or(0));
         self.draw_cursor(term, true);
@@ -776,7 +788,7 @@ impl<'a> MenuNav<'a> {
         }
         let page_id = self.page_at(self.cursor());
         let mut pos = self.cursor() as i32;
-        // `menu.c:1333-1335` and `1371-1373` (`99c5e32`) count the steps off `item_count`: one
+        // `menu.c:1348-1350` and `1371-1373` (`99c5e32`) count the steps off `item_count`: one
         // full turn of the items is enough, because a menu with nothing displayed would otherwise
         // wrap around for ever. The cursor lands on the last position scanned.
         for _ in 0..count {
@@ -1450,6 +1462,11 @@ impl Parser {
                 MenuError::Unresolved(format!("Undefined menu screen [{}]", menu.screen_name))
             })?;
             menu.screen_id = Some(id);
+            // A background whose glyphs are ambiguous-width gets an "_eaw" sibling padded so a
+            // variable-width client measures it like the base screen; without one the base
+            // screen covers both widths.
+            let variant = format!("{}{}", menu.screen_name, MENU_SCREEN_VARIANT_SUFFIX);
+            menu.screen_id_eaw = screen_dict.get(&variant).copied().or(Some(id));
             if menu.use_filter {
                 menu.filter = Some(Action::from_name(&menu.name).ok_or_else(|| {
                     MenuError::Unresolved(format!("Undefined menu filter handler [{}]", menu.name))

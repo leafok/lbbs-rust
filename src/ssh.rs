@@ -26,12 +26,12 @@
 //!   `ssh_handle_key_exchange()` for `SSH_OPTIONS_TIMEOUT` with no `SYS_server_exit` checkpoint to
 //!   return on; the reference fixes that by putting the session in nonblocking mode before its
 //!   first exchange call and carrying the exchange on in the same 0.1 s shards as the
-//!   authentication (`net_server.c:415-432`). russh awaits the exchange on the runtime instead, so
+//!   authentication (`net_server.c:420-437`). russh awaits the exchange on the runtime instead, so
 //!   no thread is held and the exchange simply ends when the connection does — which on a stopping
 //!   daemon is [`crate::net::Gateway::drain`] cancelling the task.
 //!
 //! A client that authenticates but never opens a channel is the one path C had to add a word
-//! about (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:451-457`), because its shard
+//! about (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:456-462`), because its shard
 //! loop also ends on the deadline and on the exit flag. russh has no such loop — [`serve`] only
 //! reaches `bbs_main` when a channel arrived — so the port logs the same fact in the same terms
 //! where it notices the absence.
@@ -90,7 +90,7 @@ impl std::fmt::Display for HostKeyError {
 
 impl std::error::Error for HostKeyError {}
 
-/// `net_server.c:628-661`: the three packaged key types, in the order libssh was offered them.
+/// `net_server.c:633-666`: the three packaged key types, in the order libssh was offered them.
 ///
 /// A key that is not there is logged and skipped, exactly as a failed
 /// `ssh_bind_options_set()` was; only an empty set is fatal, because a server that cannot sign
@@ -113,7 +113,7 @@ pub fn load_host_keys(root: &Path) -> Result<Vec<russh::keys::PrivateKey>, HostK
     Ok(keys)
 }
 
-/// The `sshbind` options of `net_server.c:628-671` plus the child's session options.
+/// The `sshbind` options of `net_server.c:633-676` plus the child's session options.
 ///
 /// The host key algorithms are the same list C appended with `+ssh-ed25519,ecdsa-sha2-nistp256,
 /// ssh-rsa`: `Config::preferred` takes `Cow`ed algorithm lists, and the default already offers
@@ -131,7 +131,7 @@ pub fn config(keys: Vec<russh::keys::PrivateKey>) -> Arc<server::Config> {
         inactivity_timeout: None,
         // A terminal session dies on buffered output, and C's child never buffered either:
         // the reference now sets `ssh_set_blocking(SSH_session, 0)` ahead of the key exchange
-        // (`net_server.c:420`) and leaves no option behind it.
+        // (`net_server.c:425`) and leaves no option behind it.
         nodelay: true,
         ..server::Config::default()
     })
@@ -416,7 +416,7 @@ impl server::Handler for SshHandler {
         Ok(())
     }
 
-    /// The channel's bytes. C registered no data callback — `channel_cb` (`net_server.c:342-348`)
+    /// The channel's bytes. C registered no data callback — `channel_cb` (`net_server.c:347-353`)
     /// covers the pty requests, the shell and the exec — and the child pulled the bytes itself with
     /// `ssh_channel_read_nonblocking(…, 0)` inside its key loop (`io.c:1224-1242`), into what
     /// `bbs_main()` then read as stdin. russh delivers them here, and they go to the input queue.
@@ -542,7 +542,7 @@ pub(crate) async fn serve(admitted: Admitted, stream: TcpStream, config: Arc<ser
         }
         Err(err) => {
             // russh folds C's two `ssh_event_dopoll()` shards into its own loop, and the reference
-            // made both of them troubleshooting lines rather than faults (`net_server.c:440`
+            // made both of them troubleshooting lines rather than faults (`net_server.c:445`
             // during authentication, `450-458` once the channel exists): a client that vanishes
             // mid-exchange leaves libssh having closed the socket itself.
             tracing::debug!("ssh_event_dopoll() error: {err}");
@@ -562,7 +562,7 @@ pub(crate) async fn serve(admitted: Admitted, stream: TcpStream, config: Arc<ser
             // The shard loops in C also end on their deadline and on `SYS_server_exit`, not only
             // when a channel arrives, and a session with no channel "has nothing for the BBS
             // process to talk over" — so the reference prints which of the two it gave up on
-            // (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:451-457`). No session
+            // (`SSH channel never opened (%d ms, exit=%d)`, `net_server.c:456-462`). No session
             // task means no channel ever opened here either.
             tracing::debug!(
                 "SSH channel never opened ({} ms, exit={})",
