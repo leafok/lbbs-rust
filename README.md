@@ -15,8 +15,8 @@ The sections build on each other, so reading top to bottom works.
 | Item | Value |
 | --- | --- |
 | Name | LBBS (Leaflet BBS Daemon) |
-| Version | 1.12.1 |
-| Language | C (57,824 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 34,631 of them the server, the rest its own test programs) |
+| Version | 1.12.2 |
+| Language | C (58,379 lines across `src/*.c`, `include/*.h` and `tests/*.c` — 34,847 of them the server, the rest its own test programs) |
 | License | GPL-3.0-or-later |
 | Author | Leaflet &lt;leaflet@leafok.com&gt; |
 | Reference copy, alongside this repo | `../lbbs` — the C checkout every `file.c:NNN` citation points into; when a round has to change it, the change is committed there |
@@ -170,7 +170,7 @@ differently from C, read the deviations section first — the reason is written 
 | [src/term/mod.rs](src/term/mod.rs) | 1355 | `src/io.c` | byte pipes, GBK transcoding, `prints`/`iflush`, `igetch`, the client's window size, the telnet input filter with the terminal type it records, `io_telnet_negotiate`, and the argument a bare `ESC` hands the next key | done |
 | [src/term/key.rs](src/term/key.rs) | 493 | `src/io.c` | turns ESC sequences into key codes, and drops a sequence whose payload never arrives | done |
 | [src/screen.rs](src/screen.rs) | 930 | `src/screen.c` | clearing, `clrregion`'s one-sequence blanking, the echo handoff `set_input_echo`, line input `str_input`, pager `display_data`, the minimum-size page | done |
-| [src/db.rs](src/db.rs) | 1444 | `src/database.c` etc. | MySQL queries through sqlx | done |
+| [src/db.rs](src/db.rs) | 1445 | `src/database.c` etc. | MySQL queries through sqlx | done |
 | [src/board.rs](src/board.rs) | 1171 | `src/section_list.c` | in-memory pools of sections, articles, users | done |
 | [src/browse.rs](src/browse.rs) | 2362 | `src/section_list_display.c`, `src/section_list_loader.c`, `src/menu_proc.c` (the two digest items) | the article list, its keys, reading a post, the saved reading position, and a board's digest tree | done |
 | [src/editor.rs](src/editor.rs) | 2808 | `src/editor.c` | the full-screen editor: rows, window, status row, key handling, the ESC colour assistant, the reload after a window change, the optional DECSTBM scroll region, and the three rate-limited cap reports | done |
@@ -187,7 +187,7 @@ differently from C, read the deviations section first — the reason is written 
 | [src/cache.rs](src/cache.rs) | 560 | `src/article_cache.c` | render and load `var/articles/<cols>/<CID>` at three widths, with its line index | done |
 | [src/data_file_mgr.rs](src/data_file_mgr.rs) | 210 | `src/data_file_mgr.c`, `src/bbs_cmd.c` (the `DATAMGR` entry) | the `@DATAMGR` list: pick one of the eight site texts by number, edit it (`ESC P` previews inside the editor), and write the result to both the packaged file and its `.user` copy | done |
 | [src/menu.rs](src/menu.rs) | 1498 | `src/menu.c` | `menu.conf` parsing and navigation | parsing/navigation done, feature bodies not |
-| [src/lml.rs](src/lml.rs) | 560 | `src/lml.c` | LML markup rendering | done |
+| [src/lml.rs](src/lml.rs) | 592 | `src/lml.c` | LML markup rendering | done |
 | [src/bwf.rs](src/bwf.rs) | 160 | `src/trie_dict.c` etc. | badword matching and masking | done |
 | [src/ipmask.rs](src/ipmask.rs) | 57 | `src/ip_mask.c` | address masking (`202.38.64.x`) | done |
 | [src/privilege.rs](src/privilege.rs) | 334 | `src/user_priv.c` | privilege words and levels | done |
@@ -208,10 +208,10 @@ differently from C, read the deviations section first — the reason is written 
 | [src/gen_ex_list.rs](src/gen_ex_list.rs) | 287 | `utils/bin/gen_ex_list.php` | one `var/gen_ex/<SID>` digest tree per board the daemon flagged | done |
 | [src/bin/gen_top.rs](src/bin/gen_top.rs), [gen_section_menu.rs](src/bin/gen_section_menu.rs), [gen_ex_list.rs](src/bin/gen_ex_list.rs) | 30 | the `php utils/bin/*.php` cron lines | three binaries that call the three generators and return the script's exit byte | done |
 
-29 857 lines of server code in `src/`, plus 21 373 lines of tests in `tests/test_<module>.rs` — one file per
-module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 51 230 in total. Each test
+29 890 lines of server code in `src/`, plus 21 393 lines of tests in `tests/test_<module>.rs` — one file per
+module that has tests, the way C keeps its test programs in `tests/test_<name>.c`; 51 283 in total. Each test
 file is pulled back into the module it tests by `#[cfg(test)] #[path = "../tests/test_<module>.rs"] mod tests;`,
-so it still sees that module's private items. There are 746 tests: 740 in the library and 6 in the binary. 726
+so it still sees that module's private items. There are 747 tests: 741 in the library and 6 in the binary. 727
 of them need nothing but the checked-out tree; the other 14 are ignored because they read the real database and
 files.
 
@@ -263,6 +263,8 @@ that does not run is described as if it did.
 9. **LML rendering** and **badword masking**. A tag output wider than a whole line on its own (a long URL)
    is emitted anyway instead of being dropped, a tag with a `%s` output and no parameter renders nothing
    rather than wrapping an empty value, and a closing tag spends the parameter it prints (`d0a35b2`).
+   `[nolml]` turns LML tag parsing off for the rest of the string but keeps ANSI colour escapes — the old
+   deprecated empty tag is gone — while `[plain]` makes everything literal, ANSI included (`1b3db23`).
 10. **The privilege model** (`user_priv.c`) and **IP masking** (`ip_mask.c`).
 11. **Login**: three attempts, `guest` and `new` special cases, re-acceptance of the user agreement, the
     brute-force throttles (per /24 and per account) and the rule that staff accounts must arrive over SSH. The
@@ -549,7 +551,7 @@ that does not run is described as if it did.
     `SYS_child_process_count < BBS_max_client` (`net_server.c:1174`) does on every accept; a connection refused
     for its address hands the total slot back rather than leaking one per rejection. And a reply's title buffer is
     the size C's array is ([`post::TITLE_REPLY_BUF_LEN`](src/post.rs)): `BBS_article_title_max_len + sizeof("Re: ")`
-    counts the terminator twice over (`article_post.c:763`), so 165 bytes, not the 161 of a new post (`:44`).
+    counts the terminator twice over (`article_post.c:664`), so 165 bytes, not the 161 of a new post (`:44`).
 35. **The client's window size, as state** — no screen is laid out for a fixed 80x24 any more. A telnet
     client's `NAWS` answer is read out of the byte stream (the `IAC`/`SB` envelope never reaches the GBK
     converter, and the session offers `DO NAWS` before the first screen, `net_server.c:510-548`, after turning

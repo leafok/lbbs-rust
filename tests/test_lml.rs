@@ -228,3 +228,23 @@ fn a_dangling_closing_tag_renders_nothing() {
         "the link is printed once: {nested:?}"
     );
 }
+
+/// `[nolml]` suppresses LML tag parsing but keeps ANSI colour escapes; `[plain]` turns
+/// everything literal, ANSI included (`1b3db23`, C's `test_nolml_mode`).
+#[test]
+fn nolml_keeps_ansi_colours_and_plain_strips_them_too() {
+    assert_eq!(
+        render0("[nolml][color red]Red[/color]\x1b[1;31mRed\x1b[m tail"),
+        "[color red]Red[/color]\x1b[1;31mRed\x1b[m tail"
+    );
+    // `[nolml]` is one-way: `[lml]` is literal text, not a re-enable marker.
+    assert_eq!(
+        render0("[nolml]A[lml][color red]B[/color]"),
+        "A[lml][color red]B[/color]"
+    );
+    // `[plain]` suppresses ANSI as well: the ESC introducer is dropped, the rest literal.
+    assert_eq!(
+        render0("[plain]\x1b[1;31mX\x1b[m [color red]B[/color]"),
+        "[1;31mX[m [color red]B[/color]"
+    );
+}

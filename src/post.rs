@@ -15,7 +15,7 @@
 //!
 //! * The arena fields `article_del` needs are copied into [`Deletable`] by the caller: a board
 //!   guard cannot be held across the `.await`s of the transaction.
-//! * `article_modify` sends its `UPDATE bbs SET CID = …` twice (`article_post.c:703` re-runs the
+//! * `article_modify` sends its `UPDATE bbs SET CID = …` twice (`article_post.c:605` re-runs the
 //!   same `sql` under an "Update content error" label). The port sends it once — the statement is
 //!   idempotent and the second copy is a leftover.
 //! * Titles and bodies are bound as SQL parameters instead of going through `db_escape_string`
@@ -25,12 +25,12 @@
 //! * `time(&now)` + `localtime_r` for the modification stamp uses the session's zone the same
 //!   way C uses the server's; both format through `strftime`, so the string is the host's.
 //! * The footers are measured with what `snprintf` *would* have written. `article_modify` still
-//!   appends its stamp into a fixed `LINE_BUFFER_LEN` (`article_post.c:619`) and adds the return value to
-//!   `len_content`, so a stamp cut short leaves the length past the body; `article_post` (`:276`)
-//!   and `article_reply` (`:1149`) size the write to the room that is left, and a2f6c10 clamps
+//!   appends its stamp into a fixed `LINE_BUFFER_LEN` (`article_post.c:521`) and adds the return value to
+//!   `len_content`, so a stamp cut short leaves the length past the body; `article_post` (`:272`)
+//!   and `article_reply` (`:1046-1052`) size the write to the room that is left, and a2f6c10 clamps
 //!   their counter back to the buffer. The port hands each footer the room that is actually left.
 //! * `get_data` returns `-1` when the reader goes away, and the title trimming that follows it
-//!   writes its terminator at `title_input[-1]` (`article_post.c:127`). The port returns from the flow.
+//!   writes its terminator at `title_input[-1]` (`article_post.c:123`). The port returns from the flow.
 //! * `article_post` and `article_modify` return C's `-1` (an allocation that did not happen, a
 //!   body that did not fit the buffer) as `Ok(false)`: the callers log the difference and the
 //!   screen is the same either way.
@@ -48,7 +48,7 @@ use crate::term::Terminal;
 use crate::term::key::{KEY_ESC, KEY_NULL, KEY_TIMEOUT};
 use crate::text;
 
-/// The four arena fields `article_del` reads (`:41`, `:157`, `:168-175`, `:193`, `:204`).
+/// The four arena fields `article_del` reads (`:42`, `:153`, `:164-171`, `:189`, `:200`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Deletable {
     pub aid: i32,
@@ -69,7 +69,7 @@ impl From<&Article> for Deletable {
 }
 
 /// The three figures a delete derives from "who deletes what": `m_del`, the experience delta,
-/// and the `bbs_article_op` letter (`:157`, `:168-175`, `:193`). An author pays 20 for a root
+/// and the `bbs_article_op` letter (`:153`, `:164-171`, `:189`). An author pays 20 for a root
 /// and 5 for a reply; a moderator takes 50 and 15 and leaves `m_del = 1` behind.
 pub fn delete_cost(target: &Deletable, uid: i32) -> (i32, i32, char) {
     let own = target.uid == uid;
@@ -264,10 +264,10 @@ pub async fn article_excerption_set(
         .await?;
     }
 
-    // C took the pool before committing and gave it back when a commit failed (`:210-276`), so
+    // C took the pool before committing and gave it back when a commit failed (`:206-272`), so
     // both the order and the revert are the original's. A pool that no longer holds the article
     // is C's `ret = -3`: no commit, and the dropped transaction undoes the SQL. The two `-3`s
-    // of `:223-226` and `:261-264` hand the write lock back on the way out, which is what
+    // of `:219-222` and `:257-260` hand the write lock back on the way out, which is what
     // `780e8ef` added; the guard here is a scope, so it has no path that could keep it.
     if let Err(err) = session
         .state
@@ -293,19 +293,19 @@ pub async fn article_excerption_set(
     Ok(true)
 }
 
-/// `TITLE_INPUT_MAX_LEN` (`article_post.c:31`): the display columns the title prompt holds.
+/// `TITLE_INPUT_MAX_LEN` (`article_post.c:32`): the display columns the title prompt holds.
 const TITLE_INPUT_MAX_LEN: usize = 72;
 
 /// `char title_input[BBS_article_title_max_len + 1]` (`article_post.c:44`).
 const TITLE_POST_BUF_LEN: usize = crate::paths::ARTICLE_TITLE_MAX_LEN + 1;
 
-/// `char title_input[BBS_article_title_max_len + sizeof("Re: ")]` (`article_post.c:763`). The
+/// `char title_input[BBS_article_title_max_len + sizeof("Re: ")]` (`article_post.c:664`). The
 /// array the reply title is typed into is sized with the *string literal*, whose `sizeof` counts
 /// its terminator, so a reply keeps the four prefix columns and the terminator byte a new post
 /// has: 165, not 164.
 const TITLE_REPLY_BUF_LEN: usize = crate::paths::ARTICLE_TITLE_MAX_LEN + "Re: ".len() + 1;
 
-/// `article_post` (`article_post.c:36-437`): a new root article, from the title menu through
+/// `article_post` (`article_post.c:37-339`): a new root article, from the title menu through
 /// [`editor::editor_display`] to one transaction. `Ok(true)` is C's `ret = 1`, which is what
 /// tells the board list to re-query the page; anything that left the database alone — the
 /// permission refusal, a cancel, a disconnect or a timeout — is `Ok(false)`.
@@ -488,7 +488,7 @@ pub async fn article_post(
     }
 
     if session.state.is_exiting() {
-        // "Do not save data on shutdown" (`:221`).
+        // "Do not save data on shutdown" (`:217`).
         return Ok(false);
     }
 
@@ -559,11 +559,11 @@ pub async fn article_post(
     Ok(true)
 }
 
-/// `article_modify` (`article_post.c:441-752`): an author's rewrite of their own article.
+/// `article_modify` (`article_post.c:343-654`): an author's rewrite of their own article.
 /// The body is read out of the database, stripped of its control sequences, edited, and stored
 /// as a new `bbs_content` row that the article is pointed at.
 ///
-/// `reply_note` starts from the article's own setting (`:529`) and the `(N)` key flips it as
+/// `reply_note` starts from the article's own setting (`:431`) and the `(N)` key flips it as
 /// often as the user likes before saving; the saved row gets whichever way it is left.
 pub async fn article_modify(
     term: &mut Terminal,
@@ -654,7 +654,7 @@ pub async fn article_modify(
 
     let mut tx = session.state.db.begin().await?;
 
-    // The modified body is a new row, pointed at the article that already exists (`:682`).
+    // The modified body is a new row, pointed at the article that already exists (`:584`).
     let new_cid = db::insert_content(&mut tx, aid, &content).await?;
     db::apply_edit(&mut tx, aid, new_cid, content_display_length, reply_note).await?;
     db::log_article_op(&mut tx, aid, session.privs.uid, 'M', &session.hostaddr).await?;
@@ -673,7 +673,7 @@ pub async fn article_modify(
     Ok(true)
 }
 
-/// `ARTICLE_QUOTE_DEFAULT_LINES` (`article_post.c:32`): how much of the original a concise
+/// `ARTICLE_QUOTE_DEFAULT_LINES` (`article_post.c:33`): how much of the original a concise
 /// quote carries.
 const ARTICLE_QUOTE_DEFAULT_LINES: usize = 20;
 
@@ -703,9 +703,9 @@ impl From<&Article> for Quoted {
     }
 }
 
-/// `article_reply` (`article_post.c:754-1373`): a reply to a listed article, with the original
+/// `article_reply` (`article_post.c:656-1116`): a reply to a listed article, with the original
 /// quoted into the editor. The thread root is the `tid` when there is one, and that is the
-/// article whose `lock` flag refuses the reply (`:814-852`).
+/// article whose `lock` flag refuses the reply (`:709-747`).
 pub async fn article_reply(
     term: &mut Terminal,
     session: &mut Session,
@@ -722,7 +722,7 @@ pub async fn article_reply(
     let fixed = term.fixed_width();
     let mut title: Vec<u8> = Vec::new();
     let mut title_input = format!("Re: {}", target.title).into_bytes();
-    // The prefilled title is cut to what the prompt can show before it is ever drawn (`:834`).
+    // The prefilled title is cut to what the prompt can show before it is ever drawn (`:729`).
     let split = text::split_line(&title_input, TITLE_INPUT_MAX_LEN, false, fixed);
     title_input.truncate(split.bytes.min(title_input.len()));
 
@@ -753,7 +753,7 @@ pub async fn article_reply(
 
     let mut data = editor::EditorData::load(b"", fixed, term.cols());
     let mut sign_id = 0i32;
-    // A reply starts with notification off, unlike a new post (`:800` versus `:52`).
+    // A reply starts with notification off, unlike a new post (`:695` versus `:48`).
     let mut reply_note = false;
     let mut full_quote = false;
     let mut ch: u32 = KEY_T;

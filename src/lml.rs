@@ -36,6 +36,9 @@ pub enum Filter {
     Color,
     /// `lml_tag_quote_filter` — `[quote]`/`[/quote]` nesting depth to SGR.
     Quote,
+    /// `lml_tag_no_lml_filter` (`1b3db23`): `[nolml]` turns LML tags off but leaves ANSI colour
+    /// escapes in effect.
+    NoLml,
 }
 
 /// `LML_TAG_DEF`. The `Option`s mirror the `NULL` entries of the C table: a `Some("")` tag
@@ -71,8 +74,8 @@ const fn tag(
 /// matches case-insensitively and nothing else does.
 pub const TAGS: [TagDef; 38] = [
     tag("plain", None, None, None, Some(Filter::Disable)),
-    tag("nolml", Some(""), None, Some(""), None), // deprecated
-    tag("lml", Some(""), None, Some(""), None),   // deprecated
+    tag("nolml", None, None, None, Some(Filter::NoLml)),
+    tag("lml", Some(""), None, Some(""), None), // deprecated
     tag("align", Some(""), Some(""), Some(""), None), // N/A
     tag("/align", Some(""), Some(""), Some(""), None), // N/A
     tag("size", Some(""), Some(""), Some(""), None), // N/A
@@ -167,6 +170,7 @@ fn expand_tag(
     param: &[u8],
     level: &mut i64,
     disabled: &mut bool,
+    ansi_disabled: &mut bool,
     quote_mode: bool,
 ) -> Vec<u8> {
     let fmt = if quote_mode {
@@ -179,9 +183,22 @@ fn expand_tag(
         (None, Some(Filter::Color)) => color_filter(param),
         (None, Some(Filter::Quote)) => quote_filter(def.name.as_bytes(), level),
         (None, Some(Filter::Disable)) => {
+            // `[plain]` turns everything literal (tags and ANSI), one-way for the rest of the
+            // string.
             *disabled = true;
+            *ansi_disabled = true;
             if quote_mode {
                 b"[plain]".to_vec()
+            } else {
+                Vec::new()
+            }
+        }
+        (None, Some(Filter::NoLml)) => {
+            // `[nolml]` disables LML tag parsing only, leaving ANSI colour escape sequences in
+            // effect; also one-way.
+            *disabled = true;
+            if quote_mode {
+                b"[nolml]".to_vec()
             } else {
                 Vec::new()
             }
@@ -220,7 +237,7 @@ fn expand(fmt: &str, param: &[u8]) -> Vec<u8> {
 ///
 /// `width <= 0` means "do not wrap" (`INT_MAX` in C). `buf_len` is the size of the C output
 /// buffer, and a render that would reach it stops where it is, as `CHECK_AND_APPEND_OUTPUT`
-/// does. C's only negative return is the `!lml_ready` test (`lml.c:267-271`) that de5fa0f and
+/// does. C's only negative return is the `!lml_ready` test (`lml.c:280-284`) that de5fa0f and
 /// a2f6c10 gave callers a branch for, which a `Vec` return cannot reproduce. `fixed` is the
 /// `(V)变宽/(F)定宽` choice (`UTF8_fixed_width`) used to measure the display width of what gets
 /// emitted.
@@ -231,6 +248,7 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
     let width = if width <= 0 { i64::MAX } else { width };
     let mut out: Vec<u8> = Vec::new();
     let mut disabled = false;
+    let mut ansi_disabled = false;
     let mut quote_level: i64 = 0;
     let mut line_width: i64 = 0;
     let mut new_line = true;
@@ -300,7 +318,7 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
             new_line = false;
         }
 
-        if !quote_mode && !disabled && byte(i) == b'\x1b' && byte(i + 1) == b'[' {
+        if !quote_mode && !ansi_disabled && byte(i) == b'\x1b' && byte(i + 1) == b'[' {
             // Escape sequence
             let mut k = i + 2;
             while matches!(byte(k), b'0'..=b'9' | b';' | b'?') {
@@ -437,10 +455,17 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
                         } else {
                             input[start as usize..end as usize].to_vec()
                         };
-                        expand_tag(def, &param_buf, &mut quote_level, &mut disabled, quote_mode)
+                        expand_tag(
+                            def,
+                            &param_buf,
+                            &mut quote_level,
+                            &mut disabled,
+                            &mut ansi_disabled,
+                            quote_mode,
+                        )
                     }
                     b']' => {
-                        // `lml.c:491`: a tag with both an output format and a default parameter
+                        // `lml.c:505`: a tag with both an output format and a default parameter
                         // gets that parameter; otherwise the shared buffer is reused.
                         if def.output.is_some() {
                             if let Some(default) = def.default_param {
@@ -454,7 +479,14 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
                         if def.default_param.is_none() && param_buf.is_empty() && wraps_param {
                             Vec::new()
                         } else {
-                            expand_tag(def, &param_buf, &mut quote_level, &mut disabled, quote_mode)
+                            expand_tag(
+                                def,
+                                &param_buf,
+                                &mut quote_level,
+                                &mut disabled,
+                                &mut ansi_disabled,
+                                quote_mode,
+                            )
                         }
                     }
                     // C logs "Bug: tag name not match" and expands nothing.

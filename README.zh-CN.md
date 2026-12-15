@@ -15,8 +15,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 名称 | LBBS (Leaflet BBS Daemon) |
-| 版本 | 1.12.1 |
-| 语言 | C（`src/*.c`、`include/*.h` 与 `tests/*.c` 共 57,824 行：服务器 34,631 行，其余是它自己的测试程序） |
+| 版本 | 1.12.2 |
+| 语言 | C（`src/*.c`、`include/*.h` 与 `tests/*.c` 共 58,379 行：服务器 34,847 行，其余是它自己的测试程序） |
 | 许可证 | GPL-3.0-or-later |
 | 原作者 | Leaflet &lt;leaflet@leafok.com&gt; |
 | 与本项目同级的参考副本 | `../lbbs` —— 所有 `file.c:NNN` 引用的落点；某一轮需要改动它时，改动会提交在那里 |
@@ -157,7 +157,7 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 | [src/term/mod.rs](src/term/mod.rs) | 1355 | `src/io.c` | 字节管道、GBK 转码、`prints`/`iflush`、`igetch`、客户端的窗口尺寸，以及裸 `ESC` 交给下一个键的那个参数 | 完成 |
 | [src/term/key.rs](src/term/key.rs) | 493 | `src/io.c` | 把 ESC 序列翻译成按键码，并丢掉负载始终没来的序列 | 完成 |
 | [src/screen.rs](src/screen.rs) | 930 | `src/screen.c` | 清屏、回显接管 `set_input_echo`、行输入 `str_input`、分页器 `display_data`、最小尺寸提示页 | 完成 |
-| [src/db.rs](src/db.rs) | 1444 | `src/database.c` 等 | 经 sqlx 访问 MySQL | 完成 |
+| [src/db.rs](src/db.rs) | 1445 | `src/database.c` 等 | 经 sqlx 访问 MySQL | 完成 |
 | [src/board.rs](src/board.rs) | 1171 | `src/section_list.c` | 版块/帖子/用户的内存池 | 完成 |
 | [src/browse.rs](src/browse.rs) | 2362 | `src/section_list_display.c`、`src/section_list_loader.c`、`src/menu_proc.c`（两个精华区入口） | 帖子列表、列表按键、阅读帖子、阅读位置文件，以及版块精华区树的浏览与树里读一篇帖子 | 完成 |
 | [src/editor.rs](src/editor.rs) | 2808 | `src/editor.c` | 全屏编辑器：行列、窗口、状态行、按键、ESC 配色助手、窗口变化后的重排 | 完成 |
@@ -173,7 +173,7 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 | [src/cache.rs](src/cache.rs) | 560 | `src/article_cache.c` | 以三种宽度渲染与读取 `var/articles/<cols>/<CID>` 及其行偏移表 | 完成 |
 | [src/data_file_mgr.rs](src/data_file_mgr.rs) | 210 | `src/data_file_mgr.c`、`src/bbs_cmd.c`（`DATAMGR` 那条） | `@DATAMGR` 列表：按编号选一份站点固定文字，编辑（编辑器内 `ESC P` 预览），再把结果同时写回安装的那份和它的 `.user` 副本 | 完成 |
 | [src/menu.rs](src/menu.rs) | 1498 | `src/menu.c` | `menu.conf` 解析与页面跳转 | 解析/跳转完成，功能本体未完成 |
-| [src/lml.rs](src/lml.rs) | 560 | `src/lml.c` | LML 标记渲染 | 完成 |
+| [src/lml.rs](src/lml.rs) | 592 | `src/lml.c` | LML 标记渲染 | 完成 |
 | [src/bwf.rs](src/bwf.rs) | 160 | `src/trie_dict.c` 等 | 违禁词匹配与遮蔽 | 完成 |
 | [src/ipmask.rs](src/ipmask.rs) | 57 | `src/ip_mask.c` | IP 地址掩码（`202.38.64.x`） | 完成 |
 | [src/privilege.rs](src/privilege.rs) | 334 | `src/user_priv.c` | 权限位与权限等级计算 | 完成 |
@@ -196,10 +196,10 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
 
 另有 [src/daemon.rs](src/daemon.rs)（513 行，命令行与后台化）、[src/systemd.rs](src/systemd.rs)（127 行，不依赖 libsystemd 的 `sd_notify`）、[src/log.rs](src/log.rs)（444 行，两个日志文件）、[src/state.rs](src/state.rs)（340 行，加载器发布、会话读取的共享状态）。
 
-`src/` 里的服务器代码 29,857 行，`tests/test_<模块>.rs` 里的测试 21,373 行（有测试的模块各一个文件，与 C 把测试放在
-`tests/test_<名字>.c` 的做法一致），合计 51,230 行。每个测试文件由它要测的模块用
-`#[cfg(test)] #[path = "../tests/test_<模块>.rs"] mod tests;` 拉回去，因此照样看得见该模块的私有项。共 746 个
-测试：库 740 个、可执行文件 6 个。其中 726 个只读代码仓库里的东西，另外 14 个默认跳过，因为它们要连真实数据库、
+`src/` 里的服务器代码 29,890 行，`tests/test_<模块>.rs` 里的测试 21,393 行（有测试的模块各一个文件，与 C 把测试放在
+`tests/test_<名字>.c` 的做法一致），合计 51,283 行。每个测试文件由它要测的模块用
+`#[cfg(test)] #[path = "../tests/test_<模块>.rs"] mod tests;` 拉回去，因此照样看得见该模块的私有项。共 747 个
+测试：库 741 个、可执行文件 6 个。其中 727 个只读代码仓库里的东西，另外 14 个默认跳过，因为它们要连真实数据库、
 读真实生成的文件。
 
 > 数字会随开发变化。以 `cargo test --lib` 的输出为准。
@@ -237,6 +237,8 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
    （`c5fcb61`）：它按变宽客户端的宽度补齐，两种宽度模式各画适合自己的一块，没配兄弟屏的菜单沿用唯一背景。
 9. **LML 渲染**与**违禁词遮蔽**。比一整行还宽的标签输出（超长 URL）照样输出而不是被丢掉；带 `%s` 输出却没有
    参数的标签什么都不渲染，而不是包一个空值；闭合标签渲染过参数后就把共享参数作废（`d0a35b2`）。
+   `[nolml]` 对余下的字符串关闭 LML 标签解析但保留 ANSI 颜色转义（旧的同名空标签不再存在），`[plain]` 则连 ANSI
+   也一并按字面处理（`1b3db23`）。
 10. **权限模型**（`user_priv.c`）与 **IP 掩码**（`ip_mask.c`）。
 11. **登录流程**：三次尝试、`guest` 与 `new` 的特殊处理、用户协议重新确认、防爆破限流（按 /24 网段与按账号），
     以及“版主和管理员必须走 SSH 登录”的规则。[`login`](src/login.rs) 里的离线测试钉住的是用户名与密码的取值形状、
@@ -459,7 +461,7 @@ C 原程序还在继续开发，所以一处代码引用只有说清修订才有
     `bbs_max_client` 比较（[`net::Gateway::reserve_total`](src/net.rs)），这正是 `net_server.c:1174` 每次 accept 都做一遍的
     `SYS_child_process_count < BBS_max_client`；因为地址被拒的那条连接会把总名额交回去，不会每拒一次漏一个。
     回复的标题缓冲也按 C 的数组来（[`post::TITLE_REPLY_BUF_LEN`](src/post.rs)）：
-    `BBS_article_title_max_len + sizeof("Re: ")` 把结尾那个 `'\0'` 多算了一遍（`article_post.c:763`），所以是 165 字节，
+    `BBS_article_title_max_len + sizeof("Re: ")` 把结尾那个 `'\0'` 多算了一遍（`article_post.c:664`），所以是 165 字节，
     不是新发帖的 161（`:44`）。
 35. **把客户端的窗口尺寸当成状态**——不再有哪一屏是按固定 80x24 排的。telnet 客户端的 `NAWS` 应答是从字节流里
     读出来的（`IAC`/`SB` 外壳根本到不了 GBK 转码器，会话在第一个画面之前就发出 `DO NAWS`，`net_server.c:510-548`，

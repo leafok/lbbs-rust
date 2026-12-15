@@ -45,7 +45,7 @@
 //!   whose threshold the point has reached, because `BBS_user_level_points[0]` is `INT_MIN`.
 //!   That is what the port computes, and it is why `get_user_level_name`'s unchecked array
 //!   index (`bbs.c:160`) is in range here without a test.
-//! * `lml_render` can fail with `!lml_ready` (`lml.c:267-271`); the port's render cannot, and
+//! * `lml_render` can fail with `!lml_ready` (`lml.c:280-284`); the port's render cannot, and
 //!   C's `intro_len > 0` test is `!intro.is_empty()`.
 //! * Timestamps follow the rest of the port: `localtime_r` is `chrono::Local`, so the
 //!   `user_info.user_tz` a user sets is recorded but not applied. A timestamp outside the

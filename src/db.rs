@@ -168,7 +168,7 @@ pub struct SectionRow {
     pub ex_menu_tm: Option<i64>,
 }
 
-/// One row of the article bulk load (`:223-229`), content included.
+/// One row of the article bulk load (`:219-225`), content included.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ArticleRow {
     #[sqlx(rename = "AID")]
@@ -216,7 +216,7 @@ pub struct OpRow {
     pub kind: String,
 }
 
-/// The new CID and content of a modified article (`:531`); the CID change is what
+/// The new CID and content of a modified article (`:433`); the CID change is what
 /// invalidates the rendered file.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ContentRow {
@@ -229,7 +229,7 @@ pub struct ContentRow {
 }
 
 /// One row of the section-master query: the board the master belongs to and the name, which is
-/// `NULL` only if `user_list` holds one (`:91-98`).
+/// `NULL` only if `user_list` holds one (`:87-94`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct SectionMasterRow {
     #[sqlx(rename = "SID")]
@@ -319,7 +319,7 @@ impl Db {
             .collect())
     }
 
-    /// Keyset pagination over `AID`, which is sparse (`:228`).
+    /// Keyset pagination over `AID`, which is sparse (`:224`).
     pub async fn articles_from(
         &self,
         from_aid: i32,
@@ -337,7 +337,7 @@ impl Db {
         .await
     }
 
-    /// The incremental watermark (`:421`).
+    /// The incremental watermark (`:325`).
     pub async fn last_op_id(&self) -> Result<Option<i32>, sqlx::Error> {
         sqlx::query("SELECT MID FROM bbs_article_op ORDER BY MID DESC LIMIT 1")
             .fetch_optional(&self.pool)
@@ -345,7 +345,7 @@ impl Db {
             .map(|row| row.and_then(|r| r.try_get("MID").ok()))
     }
 
-    /// Ops to replay (`:471-475`). `'A'` is excluded because new articles arrive through the
+    /// Ops to replay (`:373-377`). `'A'` is excluded because new articles arrive through the
     /// `AID` scan, and replaying it would insert them twice.
     pub async fn ops_after(&self, mid: i32, limit: i32) -> Result<Vec<OpRow>, sqlx::Error> {
         sqlx::query_as(
@@ -357,7 +357,7 @@ impl Db {
         .await
     }
 
-    /// Re-read for op `'M'` (`:531`).
+    /// Re-read for op `'M'` (`:433`).
     pub async fn article_content(&self, aid: i32) -> Result<Option<ContentRow>, sqlx::Error> {
         sqlx::query_as(
             "SELECT bbs.CID, sub_ip, bbs_content.content
@@ -368,7 +368,7 @@ impl Db {
         .await
     }
 
-    /// Re-read for op `'T'` (`:573`).
+    /// Re-read for op `'T'` (`:475`).
     pub async fn article_sid(&self, aid: i32) -> Result<Option<i16>, sqlx::Error> {
         sqlx::query("SELECT SID FROM bbs WHERE AID = ?")
             .bind(aid)
@@ -415,7 +415,7 @@ pub struct UserRow {
     pub introduction: Option<String>,
 }
 
-/// A row of `user_online` (`:283-285`).
+/// A row of `user_online` (`:279-281`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OnlineRow {
     #[sqlx(rename = "SID")]
@@ -558,7 +558,7 @@ impl Db {
 // Login: `login.c:129-380`
 // ---------------------------------------------------------------------------
 
-/// The row `check_user` looks for (`:252`). The password is hashed by the server, so the
+/// The row `check_user` looks for (`:248`). The password is hashed by the server, so the
 /// clear-text value is what travels to MySQL over the wire.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AccountRow {
@@ -570,7 +570,7 @@ pub struct AccountRow {
     pub p_login: bool,
 }
 
-/// Failures from any address in the same /24 within the throttle window (`:184`).
+/// Failures from any address in the same /24 within the throttle window (`:180`).
 ///
 /// `pattern` is the client address with its last octet already replaced by `%`, which is
 /// how the C code builds it; `login.c` adds no trailing wildcard.
@@ -590,7 +590,7 @@ pub async fn count_errors_by_ip(
     .and_then(|row| row.try_get("err_count").map_err(Into::into))
 }
 
-/// Failures against one account since its last successful login (`:215`).
+/// Failures against one account since its last successful login (`:211`).
 pub async fn count_errors_by_user(
     tx: &mut Transaction<'_, MySql>,
     username: &str,
@@ -672,7 +672,7 @@ impl Db {
 // Privileges: `user_priv.c:141-335`
 // ---------------------------------------------------------------------------
 
-/// The `verified` gate on posting and mailing (`:165`). No row means the account is not
+/// The `verified` gate on posting and mailing (`:161`). No row means the account is not
 /// verified, which is what clears the bits.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct UserFlagsRow {
@@ -682,7 +682,7 @@ pub struct UserFlagsRow {
     pub p_msg: bool,
 }
 
-/// A section the user moderates (`:208`).
+/// A section the user moderates (`:204`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct MasterRow {
     #[sqlx(rename = "SID")]
@@ -691,7 +691,7 @@ pub struct MasterRow {
     pub major: bool,
 }
 
-/// The per-section level gates, fetched once at startup (`:240`).
+/// The per-section level gates, fetched once at startup (`:236`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SectionLevelRow {
     #[sqlx(rename = "SID")]
@@ -713,7 +713,7 @@ impl Db {
     }
 
     /// `major` of the first `admin_config` row: truthy means the major administrator,
-    /// falsy a normal one (`:186`).
+    /// falsy a normal one (`:182`).
     pub async fn admin_major(&self, uid: i32) -> Result<Option<bool>, sqlx::Error> {
         sqlx::query(
             "SELECT major FROM admin_config WHERE UID = ? AND enable AND (NOW() BETWEEN begin_dt AND end_dt)",
@@ -746,7 +746,7 @@ impl Db {
         .await
     }
 
-    /// Sections the user is currently banned from posting in (`:287`).
+    /// Sections the user is currently banned from posting in (`:283`).
     pub async fn banned_sids(&self, uid: i32) -> Result<Vec<i16>, sqlx::Error> {
         sqlx::query(
             "SELECT SID FROM ban_user_list WHERE UID = ? AND enable AND (NOW() BETWEEN ban_dt AND unban_dt)",
@@ -863,7 +863,7 @@ impl Db {
         Ok((inserted, deleted))
     }
 
-    /// `sign_1` … `sign_3` of `user_pubinfo` (`:237`), the three signature slots the C code
+    /// `sign_1` … `sign_3` of `user_pubinfo` (`:233`), the three signature slots the C code
     /// addresses as `sign_%d`. A column name cannot be a bind parameter, so the statements
     /// are spelled out per slot rather than interpolated.
     pub async fn signature(&self, uid: i32, slot: SignSlot) -> Result<Option<String>, sqlx::Error> {
@@ -935,8 +935,8 @@ pub async fn update_game_money(
 }
 
 /// The `atoi(row[0])` of the three money readers. The `Option` is C's `mysql_fetch_row` test:
-/// no row leaves `BBS_user_money` at its previous value (`:76-79`, `:166-169`, `:232-235`),
-/// which is the case `:71-75`, `:161-165` and `:227-231` label `Get user money failed` when the
+/// no row leaves `BBS_user_money` at its previous value (`:72-75`, `:162-165`, `:228-231`),
+/// which is the case `:67-71`, `:157-161` and `:223-227` label `Get user money failed` when the
 /// result set itself is missing. A NULL column is the one thing C would crash on at `atoi`.
 async fn one_game_money(
     sql: &'static str,
@@ -948,8 +948,8 @@ async fn one_game_money(
 }
 
 /// The one-column `SELECT` behind the two profile editors: the outer `Option` is C's
-/// `mysql_fetch_row` test, which treats no row at all as the error of `:81-85` and `:256-259`;
-/// the inner one is the NULL column that `row[0] ? row[0] : ""` (`:78`, `:252`) opens the
+/// `mysql_fetch_row` test, which treats no row at all as the error of `:77-81` and `:252-255`;
+/// the inner one is the NULL column that `row[0] ? row[0] : ""` (`:74`, `:248`) opens the
 /// editor on. `sqlx` reads a `mediumtext` as `Option<String>` either way.
 async fn one_text(
     sql: &'static str,
@@ -996,7 +996,7 @@ impl SignSlot {
         }
     }
 
-    /// `sign_id` of `user_sign_edit` (`:217-222`): the number the screen asks for is one past
+    /// `sign_id` of `user_sign_edit` (`:213-218`): the number the screen asks for is one past
     /// the slot, and anything else is C's `ret = -1`.
     pub fn from_index(index: i64) -> Option<SignSlot> {
         match index {
@@ -1197,7 +1197,8 @@ pub async fn log_article_op(
 }
 
 /// `INSERT INTO bbs_content(AID, content) values(%d, '%s')` and the `mysql_insert_id` that
-/// follows it (`article_post.c:334-348`, `:670-684`). A new post inserts with `AID = 0` and
+/// follows it (`article_store.c:116-127`, the write transaction shared since `75c95cf`). A new
+/// post inserts with `AID = 0` and
 /// links the row afterwards, because the article id does not exist yet; a modification
 /// inserts the new body with the article id it already has.
 pub async fn insert_content(
@@ -1217,7 +1218,7 @@ pub async fn insert_content(
         .map(|r| r.last_insert_id() as i32)
 }
 
-/// `UPDATE bbs_content SET AID = %d WHERE CID = %d` (`article_post.c:372-374`, `:1259-1261`).
+/// `UPDATE bbs_content SET AID = %d WHERE CID = %d` (`article_store.c:159-163`).
 pub async fn link_content(
     tx: &mut Transaction<'_, MySql>,
     aid: i32,
@@ -1231,7 +1232,7 @@ pub async fn link_content(
         .map(|_| ())
 }
 
-/// The fifteen columns of `INSERT INTO bbs(…)` (`article_post.c:354-360`, `:1225-1232`).
+/// The fifteen columns of `INSERT INTO bbs(…)` (`article_store.c:128-141`).
 /// `sub_dt`, `last_reply_dt` and the `NOW()` defaults are left to the server; `icon` is the
 /// literal `1` both paths write.
 #[derive(Debug, Clone)]
@@ -1278,7 +1279,7 @@ pub async fn insert_article(
 }
 
 /// `UPDATE bbs SET CID = %d, length = %d, reply_note = %d, excerption = 0 WHERE AID = %d`
-/// (`article_modify` at `:706-708`). The explicit `excerption = 0` is C's belt-and-braces
+/// (`article_modify` at `:608-610`). The explicit `excerption = 0` is C's belt-and-braces
 /// against "a rare condition" in which an excerpted post reaches the editor at all.
 pub async fn apply_edit(
     tx: &mut Transaction<'_, MySql>,
@@ -1297,7 +1298,7 @@ pub async fn apply_edit(
         .map(|_| ())
 }
 
-/// `SELECT `lock` FROM bbs WHERE AID = %d` (`article_reply` at `:850-852`), asked of the
+/// `SELECT `lock` FROM bbs WHERE AID = %d` (`article_reply` at `:745-747`), asked of the
 /// topic root. No row reads as unlocked, which is C's `if ((row = mysql_fetch_row(rs)))`.
 pub async fn topic_lock(db: &Db, aid: i32) -> Result<bool, sqlx::Error> {
     sqlx::query("SELECT `lock` FROM bbs WHERE AID = ?")
@@ -1311,8 +1312,8 @@ pub async fn topic_lock(db: &Db, aid: i32) -> Result<bool, sqlx::Error> {
         })
 }
 
-/// The joined content row both `article_modify` (`:521-525`) and `article_reply`
-/// (`:890-893`) ask for; `reply_note` is the third column only of the former.
+/// The joined content row both `article_modify` (`:423-427`) and `article_reply`
+/// (`:785-788`) ask for; `reply_note` is the third column only of the former.
 #[derive(Debug, Clone)]
 pub struct EditableContent {
     pub cid: i32,

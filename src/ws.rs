@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-/// `WS_REQUEST_MAX` (`ws.c:33`).
+/// `WS_REQUEST_MAX` (`ws.c:34`).
 const WS_REQUEST_MAX: usize = 8192;
 /// `WS_HEADER_WAIT_ROUNDS * WS_HEADER_WAIT_MS`: ten seconds to finish the HTTP request.
 const WS_HEADER_WAIT: Duration = Duration::from_secs(10);
@@ -350,7 +350,7 @@ fn frame_header(hdr: &mut [u8; 10], opcode: u8, len: usize) -> usize {
     }
 }
 
-/// `ws_parse_resize` (`ws.c:820-869`): `resize:<cols>x<rows>`, both numbers capped at 10000 and
+/// `ws_parse_resize` (`ws.c:785-834`): `resize:<cols>x<rows>`, both numbers capped at 10000 and
 /// the whole message consumed.
 fn parse_resize(s: &[u8]) -> Option<(u16, u16)> {
     let rest = s.strip_prefix(b"resize:".as_slice())?;
@@ -382,7 +382,7 @@ fn number(digits: &[u8]) -> Option<u16> {
 
 // ---- handshake ----
 
-/// `ws_handshake` (`ws.c:425-567`): perform the HTTP upgrade on a connected socket. Returns the
+/// `ws_handshake` (`ws.c:390-532`): perform the HTTP upgrade on a connected socket. Returns the
 /// framing that follows (with the bytes that arrived behind the request preloaded) and the
 /// visitor address the loopback proxy forwarded, if it did.
 pub async fn handshake(stream: &mut TcpStream, client_ip: &mut String) -> io::Result<Codec> {
@@ -478,7 +478,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// `ws_header_value` (`ws.c:244-298`): case-insensitive name, value from behind the colon to the
+/// `ws_header_value` (`ws.c:209-263`): case-insensitive name, value from behind the colon to the
 /// end of its line. Only the first match counts.
 fn header_value(req: &str, name: &str) -> Option<String> {
     for line in req.split("\r\n").skip(1) {
@@ -494,7 +494,7 @@ fn header_value(req: &str, name: &str) -> Option<String> {
     None
 }
 
-/// `ws_accept_key` (`ws.c:216-228`): base64(SHA-1(key + GUID)).
+/// `ws_accept_key` (`ws.c:181-193`): base64(SHA-1(key + GUID)).
 fn accept_key(key: &str) -> String {
     const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     let mut input = key.as_bytes().to_vec();
@@ -502,7 +502,7 @@ fn accept_key(key: &str) -> String {
     base64(&sha1(&input))
 }
 
-/// `ws_base64` (`ws.c:181-214`), padding included.
+/// `base64_encode` (`base64.c:43-80`, extracted from `ws.c` by `a7da6ec`), padding included.
 fn base64(input: &[u8]) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -530,7 +530,7 @@ fn base64(input: &[u8]) -> String {
     out
 }
 
-/// `ws_sha1_*` (`ws.c:50-174`): SHA-1, exactly the block function the handshake needs.
+/// `ws_sha1_*` (`ws.c:51-175`): SHA-1, exactly the block function the handshake needs.
 fn sha1(input: &[u8]) -> [u8; 20] {
     let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
     let mut msg = input.to_vec();
