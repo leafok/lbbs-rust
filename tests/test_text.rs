@@ -482,7 +482,7 @@ fn the_reference_str_filter_table() {
     str_filter(&mut buf, true);
     assert_eq!(buf, once, "str_filter: idempotent");
 }
-/// `str_sgr_scan` (`str_process.c:352`): the attributes a prefix of the row established, folded
+/// `str_sgr_scan` (`str_process.c:442`): the attributes a prefix of the row established, folded
 /// into one state. The cases and their expectations are C's #7.
 #[test]
 fn sgr_scan_folds_the_prefix_of_a_coloured_row() {
@@ -589,7 +589,7 @@ fn sgr_scan_folds_the_prefix_of_a_coloured_row() {
     );
 }
 
-/// `str_sgr_prefix` (`str_process.c:526`): one sequence, bold then background then foreground, and
+/// `str_sgr_prefix` (`str_process.c:616`): one sequence, bold then background then foreground, and
 /// nothing at all when the state is the default. C's #8.
 #[test]
 fn sgr_prefix_writes_one_sequence_for_the_state() {
@@ -639,4 +639,25 @@ fn sgr_prefix_writes_one_sequence_for_the_state() {
         Vec::new(),
         "turning bold off is the default state"
     );
+}
+
+#[test]
+fn utf8_prefix_counts_code_points() {
+    assert_eq!(utf8_prefix(b"abcdef", 3), 3);
+    assert_eq!(utf8_prefix(b"abcdef", 0), 0);
+    assert_eq!(utf8_prefix("中中中".as_bytes(), 2), 6);
+    assert_eq!(utf8_prefix("a中z".as_bytes(), 2), 4);
+    assert_eq!(utf8_prefix("😀😀".as_bytes(), 1), 4);
+    assert_eq!(utf8_prefix(b"abc", 10), 3);
+}
+
+#[test]
+fn tz_colon_inserts_the_offset_colon() {
+    assert_eq!(tz_colon("+0800"), "+08:00");
+    assert_eq!(tz_colon("-0530"), "-05:30");
+    assert_eq!(tz_colon("+0000"), "+00:00");
+    assert_eq!(tz_colon("CST"), "CST");
+    assert_eq!(tz_colon("+08:00"), "+08:00");
+    assert_eq!(tz_colon(""), "");
+    assert_eq!(tz_colon("x12345"), "x12345");
 }

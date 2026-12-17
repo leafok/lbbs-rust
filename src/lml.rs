@@ -21,7 +21,7 @@ pub const TAG_PARAM_BUF_LEN: usize = 256;
 pub const TAG_OUTPUT_BUF_LEN: usize = 1024;
 /// `LML_TAG_QUOTE_MAX_LEVEL` — deeper nesting stops incrementing the colour index.
 pub const TAG_QUOTE_MAX_LEVEL: i64 = 10;
-/// `ARTICLE_CONTENT_MAX_LEN` (`common.h:23`), the body buffer the cache writer renders into.
+/// `ARTICLE_CONTENT_MAX_LEN` (`common.h:30`), the body buffer the cache writer renders into.
 pub const ARTICLE_CONTENT_MAX_LEN: usize = 1024 * 1024 * 4;
 
 const QUOTE_COLORS: [&[u8]; 3] = [b"\x1b[33m", b"\x1b[32m", b"\x1b[35m"];
@@ -342,7 +342,10 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
         if byte(i) == b'\n' {
             if !disabled && tag_start_pos != -1 {
                 // tag is not closed
-                if line_width + 1 > width {
+                // A wrap that cannot make progress (a width below the next character's width)
+                // must not redo the same character forever: wrap once per position.
+                if line_width > 0 && line_width + 1 > width && i > last_i {
+                    last_i = i;
                     emit!(b"\n");
                     new_line = true;
                     line_width = 0;
@@ -359,6 +362,11 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
 
             if !disabled && fb_quote_level > 0 {
                 quote_level -= fb_quote_level;
+                if quote_level < 0 {
+                    // A closing [/quote] inside the line can consume the level its leading
+                    // ": " prefixes added; never let the shared counter go negative.
+                    quote_level = 0;
+                }
                 emit!(if quote_mode { b"" } else { ANSI_RESET });
                 fb_quote_level = 0;
             }
@@ -392,7 +400,10 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
         if !disabled && byte(i) == b'[' {
             if tag_start_pos != -1 {
                 // tag is not closed
-                if line_width + 1 > width {
+                // A wrap that cannot make progress (a width below the next character's width)
+                // must not redo the same character forever: wrap once per position.
+                if line_width > 0 && line_width + 1 > width && i > last_i {
+                    last_i = i;
                     emit!(b"\n");
                     new_line = true;
                     line_width = 0;
@@ -465,7 +476,7 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
                         )
                     }
                     b']' => {
-                        // `lml.c:505`: a tag with both an output format and a default parameter
+                        // `lml.c:513`: a tag with both an output format and a default parameter
                         // gets that parameter; otherwise the shared buffer is reused.
                         if def.output.is_some() {
                             if let Some(default) = def.default_param {
@@ -521,7 +532,10 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
                 }
             } else {
                 // tag_name not found
-                if line_width + 1 > width {
+                // A wrap that cannot make progress (a width below the next character's width)
+                // must not redo the same character forever: wrap once per position.
+                if line_width > 0 && line_width + 1 > width && i > last_i {
+                    last_i = i;
                     emit!(b"\n");
                     new_line = true;
                     line_width = 0;
@@ -541,7 +555,11 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
         } else if disabled || tag_name_pos == -1 {
             // not in LML tag
             let lead = byte(i);
-            if line_width + if lead & 0x80 != 0 { 2 } else { 1 } > width {
+            if line_width > 0
+                && line_width + if lead & 0x80 != 0 { 2 } else { 1 } > width
+                && i > last_i
+            {
+                last_i = i;
                 emit!(b"\n");
                 new_line = true;
                 line_width = 0;

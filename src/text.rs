@@ -16,7 +16,7 @@ pub struct Split {
 }
 
 /// Length of the UTF-8 sequence implied by a lead byte, reproducing the bit-shift loop
-/// in `str_process.c:78-92`. Bytes >= 0x80 always start a sequence, so a stray
+/// in `str_process.c:127-141`. Bytes >= 0x80 always start a sequence, so a stray
 /// continuation byte yields 1, matching the C behaviour on malformed input.
 pub fn seq_len(lead: u8) -> usize {
     let mut c = lead & 0xf0;
@@ -28,7 +28,7 @@ pub fn seq_len(lead: u8) -> usize {
     n
 }
 
-/// `STR_WIDTH_MODE_WIDEST` (`str_process.h:26`): the mode every layout that is stored and shown
+/// `STR_WIDTH_MODE_WIDEST` (`str_process.h:27`): the mode every layout that is stored and shown
 /// later is measured in. A fixed-width measure counts each non-ASCII character as two columns,
 /// which is the largest value `wcwidth()` can return, so any reader's own measure of the same text
 /// is equal or narrower and a stored line can never run past that reader's screen. C passes this
@@ -57,8 +57,8 @@ pub fn multibyte_width(buf: &[u8], n: usize, fixed: bool) -> usize {
     }
 }
 
-/// `str_length_mode` (`str_process.c:37`), the body behind the `str_length` wrapper the rest of
-/// C calls (`:323`).
+/// `str_length_mode` (`str_process.c:86`), the body behind the `str_length` wrapper the rest of
+/// C calls (`:413`).
 pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     let mut total = 0usize;
     let mut i = 0usize;
@@ -98,7 +98,7 @@ pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     total
 }
 
-/// `split_line_mode` (`str_process.c:117`), behind the `split_line` wrapper (`:328`). Returns the
+/// `split_line_mode` (`str_process.c:166`), behind the `split_line` wrapper (`:418`). Returns the
 /// largest prefix whose display
 /// width fits `max_display_len`, plus one extra byte when the prefix ends in `\n`.
 pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed: bool) -> Split {
@@ -119,7 +119,7 @@ pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed
         }
 
         if skip_ctrl_seq && c == 0x1b && buf.get(i + 1) == Some(&b'[') {
-            // `:146-175`: parameters are digits, `;` and `?`, and only a run closed by `m`
+            // `:195-224`: parameters are digits, `;` and `?`, and only a run closed by `m`
             // or another letter counts as a sequence. A byte that is neither closes the skipped
             // prefix alone, so it is still measured as text; the end of the string inside the
             // sequence is not part of the line at all (`1aed96c`), so the split stops before
@@ -197,7 +197,7 @@ impl Wrapped {
     }
 }
 
-/// `split_data_lines_mode` (`str_process.c:241`), behind the `split_data_lines` wrapper (`:333`),
+/// `split_data_lines_mode` (`str_process.c:290`), behind the `split_data_lines` wrapper (`:423`),
 /// capped at `max_lines` display lines.
 pub fn split_data_lines(
     buf: &[u8],
@@ -245,7 +245,7 @@ pub fn split_data_lines(
     Wrapped { offsets, widths }
 }
 
-/// `str_filter` from `str_process.c:275`, in place over a byte buffer.
+/// `str_filter` from `str_process.c:324`, in place over a byte buffer.
 pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
     let src = std::mem::take(buf);
     buf.reserve(src.len());
@@ -307,7 +307,7 @@ impl Default for Sgr {
     }
 }
 
-/// `str_sgr_scan` (`str_process.c:352`): walk `text` in display atoms up to `byte_pos` and fold the
+/// `str_sgr_scan` (`str_process.c:442`): walk `text` in display atoms up to `byte_pos` and fold the
 /// SGR sequences strictly before the atom that holds it. `None` is C's 0 — the text uses something
 /// outside the modelled subset (reset, bold and its off form, the eight foreground and background
 /// colours) or holds a truncated character — and the caller then writes the whole row.
@@ -425,7 +425,7 @@ pub fn sgr_scan(text: &[u8], byte_pos: usize, fixed: bool) -> Option<Sgr> {
     Some(sgr)
 }
 
-/// `str_sgr_prefix` (`str_process.c:526`): the one sequence that leaves the terminal in `sgr`, empty
+/// `str_sgr_prefix` (`str_process.c:616`): the one sequence that leaves the terminal in `sgr`, empty
 /// when it asks for nothing the default state already gives. C's `-1` for a buffer too small has no
 /// counterpart here — the returned vector is grown — so the caller's check for it is gone.
 pub fn sgr_prefix(sgr: &Sgr) -> Vec<u8> {
@@ -469,3 +469,50 @@ pub fn fit_display(text: &[u8], cells: usize, fixed: bool) -> Vec<u8> {
 #[cfg(test)]
 #[path = "../tests/test_text.rs"]
 mod tests;
+
+/// `str_tz_colon` (`str_process.c:25-72`, `3c13005`): `strftime("%z")` writes an offset as
+/// `+HHMM` while the web side prints `+HH:MM`; insert the colon when the value is an offset and
+/// copy anything else (a zone name, an offset that has one) as is.
+pub fn tz_colon(tz: &str) -> String {
+    let b = tz.as_bytes();
+    let offset =
+        b.len() == 5 && (b[0] == b'+' || b[0] == b'-') && b[1..].iter().all(|c| c.is_ascii_digit());
+    if offset {
+        format!(
+            "{}{}{}:{}{}",
+            b[0] as char, b[1] as char, b[2] as char, b[3] as char, b[4] as char
+        )
+    } else {
+        tz.to_string()
+    }
+}
+
+/// `str_utf8_prefix` (`str_process.c:372-411`, `f4d9cf9`): the byte length of the longest
+/// prefix with at most `max_chars` UTF-8 code points. A malformed sequence counts as one byte.
+pub fn utf8_prefix(s: &[u8], max_chars: usize) -> usize {
+    let mut p = 0usize;
+    let mut chars = 0usize;
+    while p < s.len() && chars < max_chars {
+        let b = s[p];
+        let mut seq = 1usize;
+        if b & 0xE0 == 0xC0 {
+            seq = 2;
+        } else if b & 0xF0 == 0xE0 {
+            seq = 3;
+        } else if b & 0xF8 == 0xF0 {
+            seq = 4;
+        }
+        if seq > 1 {
+            let mut k = 1usize;
+            while k < seq && p + k < s.len() && (s[p + k] & 0xC0) == 0x80 {
+                k += 1;
+            }
+            if k != seq {
+                seq = 1;
+            }
+        }
+        p += seq;
+        chars += 1;
+    }
+    p
+}

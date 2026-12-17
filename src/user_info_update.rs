@@ -13,7 +13,7 @@
 //! the word in the message a too-long text gets, and the closing line.
 //!
 //! Both save what the badword filter left behind: `check_badwords` masks the buffer in place
-//! (`bwf.c:131-195`) before anything is measured or stored, so a reader cannot put a censored
+//! (`bwf.c:131-206`) before anything is measured or stored, so a reader cannot put a censored
 //! word into their own introduction through this screen. The mask is `memset` over the matched
 //! byte range, one `*` per byte rather than per character.
 //!
@@ -36,7 +36,7 @@
 //!   with `BBS_user_*_max_line + 2` slots — one more display line than it is willing to count —
 //!   and then looks only at whether the count it gets back is above ten. [`edit_round`] asks for
 //!   the same two numbers for the same reason, including what that count is made of: the
-//!   do/while of `str_process.c:229` yields a line after a closing newline, so ten
+//!   do/while of `str_process.c:278` yields a line after a closing newline, so ten
 //!   newline-terminated lines are eleven and the limit admits nine.
 //! * Both functions now have `data_file_mgr.c:176-179`'s guard (`user_info_update.c:154-157`, `:329-332`): a loop the
 //!   shutdown ended reaches `cleanup` with `ret` still `0` and no `UPDATE` at all. The text that
@@ -309,7 +309,7 @@ async fn edit_round(
 }
 
 /// `clearscr(); moveto(1, 1); prints(message); press_any_key();` — the notice of `:131-134`, the
-/// two of `:141-144` and `:342-345`, and the closing line of `:187-190` and `:398-401`.
+/// two of `:141-144` and `:342-345`, and the closing line of `:198-201` and `:398-401`.
 async fn notice(term: &mut Terminal, message: &str) {
     screen::clearscr(term);
     term.moveto(1, 1);

@@ -276,8 +276,13 @@ const SPAN_PLACEHOLDER: u64 = 1;
 /// `log_begin(LOG_FILE_INFO, LOG_FILE_ERROR)`, resolved against the server root that `main` has
 /// already moved into.
 pub fn begin(root: &Path) -> Result<LogSink, LogError> {
-    let common = Stream::open(&root.join(LOG_FILE_INFO)).map_err(LogError::Common)?;
-    let error = Stream::open(&root.join(LOG_FILE_ERROR)).map_err(LogError::Error)?;
+    begin_named(root, LOG_FILE_INFO, LOG_FILE_ERROR)
+}
+
+/// `log_begin(common, error)` for a binary with its own pair of log files, as innbbsd has.
+pub fn begin_named(root: &Path, common: &str, error: &str) -> Result<LogSink, LogError> {
+    let common = Stream::open(&root.join(common)).map_err(LogError::Common)?;
+    let error = Stream::open(&root.join(error)).map_err(LogError::Error)?;
     Ok(LogSink {
         common: Arc::new(common),
         error: Arc::new(error),

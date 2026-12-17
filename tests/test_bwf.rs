@@ -80,3 +80,28 @@ fn empty_config_never_loops() {
     assert_eq!(bwf.mask(&mut buf, b'*'), 0);
     assert_eq!(buf, b"hello");
 }
+
+#[test]
+fn an_empty_matchable_pattern_masks_only_the_real_matches() {
+    let path = write_tmp("xstar", b"x*\n");
+    let bwf = Badwords::load(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    let mut buf = b"axb".to_vec();
+    assert_eq!(bwf.mask(&mut buf, b'*'), 1);
+    assert_eq!(buf, b"a*b");
+}
+
+#[test]
+fn load_error_paths_stay_distinct() {
+    let missing =
+        std::env::temp_dir().join(format!("lbbs_bwf_missing_{}_never", std::process::id()));
+    assert!(matches!(
+        Badwords::load(&missing),
+        Err(BwfError::Unreadable(_))
+    ));
+
+    let path = write_tmp("badre", b"(\n");
+    assert!(matches!(Badwords::load(&path), Err(BwfError::Compile(_))));
+    std::fs::remove_file(&path).unwrap();
+}

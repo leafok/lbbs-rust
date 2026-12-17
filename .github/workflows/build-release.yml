@@ -173,7 +173,7 @@ jobs:
         # the directories the daemon makes inside it, so both ship empty
         mkdir -p "${PKG_ROOT}/bin" "${PKG_ROOT}/conf" "${PKG_ROOT}/data" \
         	"${PKG_ROOT}/log" "${PKG_ROOT}/var/articles"
-        for bin in bbsd gen_top gen_section_menu gen_ex_list; do
+        for bin in bbsd gen_top gen_section_menu gen_ex_list innbbsd; do
         	cp "target/${{ matrix.target }}/release/${bin}${exe}" "${PKG_ROOT}/bin/"
         done
         # named one by one, like the reference's dist_ lists: a glob would take a file a developer

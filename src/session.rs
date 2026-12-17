@@ -41,7 +41,7 @@ use crate::term::Terminal;
 use crate::term::key::KEY_NULL;
 use crate::viewlog::ViewLog;
 
-/// `BBS_current_action_refresh_interval` (`bbs.c:61`): how long an unchanged action may go
+/// `BBS_current_action_refresh_interval` (`bbs.c:72`): how long an unchanged action may go
 /// without another `UPDATE user_online`.
 pub const CURRENT_ACTION_REFRESH_INTERVAL: i64 = 60;
 
@@ -493,6 +493,15 @@ pub(crate) fn offline_session() -> Session {
         ssh_port: 2222,
         ws_port: 0,
         editor_scroll_region: false,
+        news_server: String::new(),
+        news_port: 119,
+        innd_port: 7777,
+        innd_uid: 2333,
+        innd_interval: 60,
+        innd_out_mode: 0,
+        innd_timeout: 8,
+        innd_peer_idle: 60,
+        innd_max_article: 65536,
         max_client: 1,
         max_client_per_ip: 1,
         start_dt: String::new(),

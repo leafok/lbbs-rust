@@ -104,7 +104,7 @@ fn an_enter_breaks_the_line_at_the_cursor() {
 }
 
 /// An Enter on a row that is filled to the last cell. The break writes its line feed into the
-/// row the cursor stands on (`:566-568`) and re-splits only the data line behind it (`:603`),
+/// row the cursor stands on (`:572-574`) and re-splits only the data line behind it (`:609`),
 /// so the full row stays one row — the cursor lands at the head of the second one, not the
 /// third. Measured against C's `editor_data_insert` for the same bytes.
 #[test]
@@ -142,7 +142,7 @@ fn enter_on_a_row_filled_to_the_last_cell_lands_on_the_next_row() {
     assert_eq!(reloaded.total(), 3);
 }
 
-/// The same break one row down, where the data line already spans two rows: `:568-570` glues
+/// The same break one row down, where the data line already spans two rows: `:574-576` glues
 /// the line feed to the row under the cursor, which is the head's last one.
 #[test]
 fn enter_at_the_end_of_the_second_row_of_a_long_line_joins_that_row() {
@@ -163,7 +163,7 @@ fn enter_at_the_end_of_the_second_row_of_a_long_line_joins_that_row() {
 }
 
 /// A line feed that arrives as text instead of as an Enter goes through the insert that keeps
-/// the line whole (`:588-603`), and that one re-splits — nothing is glued, and the cursor
+/// the line whole (`:594-609`), and that one re-splits — nothing is glued, and the cursor
 /// still ends up inside the row the line feed was put on.
 #[test]
 fn a_line_feed_inserted_as_text_keeps_its_own_row_on_a_full_line() {
@@ -180,7 +180,7 @@ fn a_line_feed_inserted_as_text_keeps_its_own_row_on_a_full_line() {
 
 #[test]
 fn typing_past_the_end_of_a_row_carries_the_cursor_onto_the_next() {
-    // `:690-697`: an insert that fills a display line leaves the cursor one cell into the
+    // `:696-703`: an insert that fills a display line leaves the cursor one cell into the
     // row after it.
     let mut data = doc(&"x".repeat(SCREEN_COLS));
     assert_eq!(data.total(), 1);
@@ -680,7 +680,7 @@ fn loading_stops_counting_display_lines_at_the_limit() {
     );
 }
 
-/// `:607-628`, `:700-711`: an edit into a document that already fills the display array
+/// `:613-634`, `:706-717`: an edit into a document that already fills the display array
 /// never adds a row — the text that needs the row the array does not have is dropped, and
 /// what C measured byte for byte on the reference article is what these tests pin.
 #[test]
@@ -714,7 +714,7 @@ fn a_full_document_loses_its_overflow_when_a_row_grows() {
     );
 }
 
-/// `:700-711`: the same cut runs on an edit that is nowhere near the end of the document:
+/// `:706-717`: the same cut runs on an edit that is nowhere near the end of the document:
 /// a full array trims its last row to [`SCREEN_COLS`] - 1 cells whatever happened above it.
 #[test]
 fn a_full_document_loses_the_tail_of_its_last_row() {
@@ -749,7 +749,7 @@ fn a_full_document_loses_the_tail_of_its_last_row() {
     );
 }
 
-/// `:700-711` (`4358c9b`), C's `test_editor.c` #14 (a): the reserve cut walks by whole
+/// `:706-717` (`4358c9b`), C's `test_editor.c` #14 (a): the reserve cut walks by whole
 /// codepoints, so a two-column character at the screen edge comes off entire and the document
 /// loses it for good — the shape of the reference article that started this round.
 #[test]
@@ -927,7 +927,7 @@ fn pasting_into_a_full_document_keeps_it_at_the_limit() {
 /// A document that ends on a line feed is loaded with an empty data line behind its last one,
 /// which is what lets `Ctrl-Y` clear "c\n" down to a zero-width row. An unterminated document
 /// has no such row: its last line takes the plain character delete, and once that has emptied
-/// it the next keystroke is refused at `:799` — the document never loses its last data line.
+/// it the next keystroke is refused at `:805` — the document never loses its last data line.
 #[test]
 fn the_last_data_line_of_an_unterminated_document_outlives_a_line_delete() {
     let mut data = doc("a\nb\nc\n");
@@ -990,7 +990,7 @@ fn the_last_data_line_of_an_unterminated_document_outlives_a_line_delete() {
 
 /// A line feed typed into the end of the last line (`Ctrl-J` reaches [`EditorData::insert`] as
 /// text, not as the `'\r'` that breaks the line) leaves that line terminated with no empty row
-/// behind it. That is the one shape where the `:840-843` refusal bites, and the one where a
+/// behind it. That is the one shape where the `:846-849` refusal bites, and the one where a
 /// whole-line delete would leave the document with no data line at all.
 #[test]
 fn a_terminated_last_line_without_its_own_row_survives_a_line_delete() {
@@ -1003,7 +1003,7 @@ fn a_terminated_last_line_without_its_own_row_survives_a_line_delete() {
     assert_eq!(
         data.total(),
         1,
-        "the re-split stops at the terminator, as C's does (`:681-684`)"
+        "the re-split stops at the terminator, as C's does (`:687-690`)"
     );
 
     let (mut line, mut offset) = (0i64, 0i64);
@@ -1017,7 +1017,7 @@ fn a_terminated_last_line_without_its_own_row_survives_a_line_delete() {
     assert_eq!(data.total(), 1);
 }
 
-/// `:882`: a deletion re-splits with the rows its line already had, so the document gets
+/// `:888`: a deletion re-splits with the rows its line already had, so the document gets
 /// no longer than the array C could show.
 #[test]
 fn a_deletion_at_the_limit_cuts_the_document_back() {
@@ -1052,7 +1052,7 @@ fn a_deletion_at_the_limit_cuts_the_document_back() {
 }
 
 /// Testing #10 of the reference (`5da3fc6`): a line feed is worth a column of the row it ends
-/// to the guard at `:699-711` but not to the loader, so a document whose last row exactly
+/// to the guard at `:705-717` but not to the loader, so a document whose last row exactly
 /// fills the screen keeps all 80 columns until an edit asks for a row the array does not
 /// have. Then the reserve comes off the end of the document, wherever the keystroke was.
 #[test]
@@ -1117,7 +1117,7 @@ fn the_last_row_of_a_full_document_keeps_a_column_of_reserve() {
         "the keystroke at the screen edge costs the document its last character"
     );
 
-    // `:623-626`: the reserve column is not text either. The keystroke that asks for it is
+    // `:629-632`: the reserve column is not text either. The keystroke that asks for it is
     // paid for by the character it replaces, so the row never grows past 79 columns.
     let (mut line, mut offset, mut last_updated) = (LAST, SCREEN_COLS as i64 - 1, 0i64);
     data.insert(&mut line, &mut offset, b"z", &mut last_updated)
@@ -1964,7 +1964,7 @@ async fn the_exit_key_waits_for_the_row_just_typed() {
 
 /// Regression for the Enter or Delete that takes two presses: a sequence split across two
 /// reads used to answer an escape key and throw the rest of the buffer away, which ate both the
-/// key and the Enter typed behind it. `igetch` (`io.c:1349-1903`) consumes the buffer the same
+/// key and the Enter typed behind it. `igetch` (`io.c:1355-1909`) consumes the buffer the same
 /// way; the port waits briefly for the rest instead.
 #[tokio::test]
 async fn a_key_split_across_two_reads_still_edits() {
@@ -1987,7 +1987,7 @@ async fn a_key_split_across_two_reads_still_edits() {
 }
 
 /// `ESC[H` and `ESC[F`, the xterm-style Home and End, are editing keys: C's tables
-/// (`io.c:1138-1244`) leave them unmapped, so they fall through as text and the editor paints a
+/// (`io.c:1144-1250`) leave them unmapped, so they fall through as text and the editor paints a
 /// star. The port reads them as the keys every terminal client sends.
 #[tokio::test]
 async fn home_and_end_move_the_cursor_rather_than_insert_text() {
@@ -2202,7 +2202,7 @@ async fn edit_script(content: &str, script: &[&[u8]]) -> (Vec<String>, Vec<u8>, 
 }
 
 /// A resize is reported at the start of a read, the way `igetch` takes the size the transport
-/// recorded (`io.c:1120-1123`), so a test cannot simply change the window while the editor is
+/// recorded (`io.c:1126-1129`), so a test cannot simply change the window while the editor is
 /// parked on its next key: one key has to arrive to release the wait. `Ctrl-@` is that key — the
 /// inner loop's `0` arm takes no action, keeps the loop going, and the read behind it reports the
 /// window change. C's `test_editor.c` pushes the resize key itself for the same reason.
@@ -2751,7 +2751,7 @@ async fn a_wide_line_of_escape_bytes_reaches_the_terminal_whole() {
 
 /// C's Testing #18 (`tests/test_editor.c`): characters that cost no display column — a zero
 /// width space, a BEL — used to grow a data line past the editor's line block, because the split
-/// bounded cells only. `str_process.c:131` bounds it in bytes as well now, so such a run loads as
+/// bounded cells only. `str_process.c:180` bounds it in bytes as well now, so such a run loads as
 /// several rows and still keeps every byte of it.
 #[test]
 fn a_line_of_zero_width_characters_loads_and_saves_whole() {

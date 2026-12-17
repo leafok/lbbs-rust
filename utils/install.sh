@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Install the built server as a runnable server root, the way the C tree's `make install` does:
-# the four binaries go to <prefix>/bin, the configuration templates and data to <prefix>/conf and
+# the five binaries go to <prefix>/bin, the configuration templates and data to <prefix>/conf and
 # <prefix>/data, the directories the daemon and the generators expect are created empty, and the
-# two service files are rendered from conf/*.in for the chosen prefix and account.
+# two service units and the logrotate drop-in are rendered from conf/*.in for the chosen prefix
+# and account.
 #
 # What git does not hold belongs to the machine and is never copied: conf/bbsd.conf,
 # conf/bbsnet.conf, conf/badwords.conf, conf/ca_cert.pem and the ssh_host_* keys stay where they
@@ -17,15 +18,15 @@ usage() {
 usage: $prog [options]
 
 Install the server into PREFIX as a server root (bin/, conf/, data/, log/, var/) and render
-conf/lbbs.service and conf/lbbs.logrotate from the templates in conf/.
+conf/lbbs.service, conf/lbbs-innbbsd.service and conf/lbbs.logrotate from the templates in conf/.
 
 options:
   --prefix DIR         server root to install into (default /usr/local/lbbs)
   --destdir DIR        stage every path under DIR (packaging; the unit still names PREFIX)
-  --bin-dir DIR        where the four binaries are (default <tree>/target/release)
+  --bin-dir DIR        where the five binaries are (default <tree>/target/release)
   --user USER          account the unit runs as, and the owner logrotate creates (default bbs)
   --group GROUP        group of the same (default bbs)
-  --systemd-dir DIR    where lbbs.service is installed (default /etc/systemd/system on Linux)
+  --systemd-dir DIR    where the units are installed (default /etc/systemd/system on Linux)
   --logrotate-dir DIR  where the logrotate drop-in is installed (default /etc/logrotate.d on Linux)
   --no-systemd         do not install the unit
   --no-logrotate       do not install the logrotate drop-in
@@ -108,7 +109,7 @@ case $prefix$user$group in
 esac
 
 pkg_root=$destdir$prefix
-bins="bbsd gen_top gen_section_menu gen_ex_list"
+bins="bbsd gen_top gen_section_menu gen_ex_list innbbsd"
 # Named one by one, like the reference's dist_ lists: a glob would also take a file a
 # developer left in conf/ or data/, and the installed tree is meant to be reproducible.
 conf_files=(conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/menu.conf)
@@ -123,9 +124,9 @@ if [ "$action" = uninstall ]; then
 	for file in "${conf_files[@]}" "${data_files[@]}"; do
 		rm -f "$pkg_root/$file"
 	done
-	rm -f "$pkg_root/conf/lbbs.service" "$pkg_root/conf/lbbs.logrotate"
+	rm -f "$pkg_root/conf/lbbs.service" "$pkg_root/conf/lbbs-innbbsd.service" "$pkg_root/conf/lbbs.logrotate"
 	if [ -n "$systemd_dir" ]; then
-		rm -f "$destdir$systemd_dir/lbbs.service"
+		rm -f "$destdir$systemd_dir/lbbs.service" "$destdir$systemd_dir/lbbs-innbbsd.service"
 	fi
 	if [ -n "$logrotate_dir" ]; then
 		rm -f "$destdir$logrotate_dir/lbbs"
@@ -171,12 +172,14 @@ render() {
 	sed -e "s|@prefix@|$prefix|g" -e "s|@user@|$user|g" -e "s|@group@|$group|g" "$1"
 }
 render "$source_root/conf/lbbs.service.in" >"$pkg_root/conf/lbbs.service"
+render "$source_root/conf/lbbs-innbbsd.service.in" >"$pkg_root/conf/lbbs-innbbsd.service"
 render "$source_root/conf/lbbs.logrotate.in" >"$pkg_root/conf/lbbs.logrotate"
-chmod 0644 "$pkg_root/conf/lbbs.service" "$pkg_root/conf/lbbs.logrotate"
+chmod 0644 "$pkg_root/conf/lbbs.service" "$pkg_root/conf/lbbs-innbbsd.service" "$pkg_root/conf/lbbs.logrotate"
 
 if [ -n "$systemd_dir" ]; then
 	install -d -m 0755 "$destdir$systemd_dir"
 	install -m 0644 "$pkg_root/conf/lbbs.service" "$destdir$systemd_dir/lbbs.service"
+	install -m 0644 "$pkg_root/conf/lbbs-innbbsd.service" "$destdir$systemd_dir/lbbs-innbbsd.service"
 fi
 if [ -n "$logrotate_dir" ]; then
 	install -d -m 0755 "$destdir$logrotate_dir"
@@ -185,10 +188,10 @@ fi
 
 echo "Installed $prefix${destdir:+ (staged under $destdir)}:"
 echo "  bin/    $bins"
-echo "  conf/   ${conf_files[*]#conf/}, and the rendered lbbs.service / lbbs.logrotate"
+echo "  conf/   ${conf_files[*]#conf/}, and the rendered lbbs.service / lbbs-innbbsd.service / lbbs.logrotate"
 echo "  data/   ${#data_files[@]} texts"
 echo "  log/, var/{articles,chicken,gen_ex}"
-[ -z "$systemd_dir" ] || echo "  unit    $destdir$systemd_dir/lbbs.service"
+[ -z "$systemd_dir" ] || echo "  unit    $destdir$systemd_dir/lbbs.service $destdir$systemd_dir/lbbs-innbbsd.service"
 [ -z "$logrotate_dir" ] || echo "  rotate  $destdir$logrotate_dir/lbbs"
 cat <<EOF
 
@@ -199,4 +202,5 @@ Before the first start:
 
 With the unit installed:
   systemctl daemon-reload && systemctl enable --now lbbs
+  systemctl enable --now lbbs-innbbsd    # the NNTP bridge, once news_server/innd_port are set
 EOF

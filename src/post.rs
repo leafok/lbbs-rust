@@ -15,7 +15,7 @@
 //!
 //! * The arena fields `article_del` needs are copied into [`Deletable`] by the caller: a board
 //!   guard cannot be held across the `.await`s of the transaction.
-//! * `article_modify` sends its `UPDATE bbs SET CID = …` twice (`article_post.c:605` re-runs the
+//! * `article_modify` sends its `UPDATE bbs SET CID = …` twice (`article_post.c:620` re-runs the
 //!   same `sql` under an "Update content error" label). The port sends it once — the statement is
 //!   idempotent and the second copy is a leftover.
 //! * Titles and bodies are bound as SQL parameters instead of going through `db_escape_string`
@@ -25,9 +25,9 @@
 //! * `time(&now)` + `localtime_r` for the modification stamp uses the session's zone the same
 //!   way C uses the server's; both format through `strftime`, so the string is the host's.
 //! * The footers are measured with what `snprintf` *would* have written. `article_modify` still
-//!   appends its stamp into a fixed `LINE_BUFFER_LEN` (`article_post.c:521`) and adds the return value to
+//!   appends its stamp into a fixed `LINE_BUFFER_LEN` (`article_post.c:536`) and adds the return value to
 //!   `len_content`, so a stamp cut short leaves the length past the body; `article_post` (`:272`)
-//!   and `article_reply` (`:1046-1052`) size the write to the room that is left, and a2f6c10 clamps
+//!   and `article_reply` (`:1064-1070`) size the write to the room that is left, and a2f6c10 clamps
 //!   their counter back to the buffer. The port hands each footer the room that is actually left.
 //! * `get_data` returns `-1` when the reader goes away, and the title trimming that follows it
 //!   writes its terminator at `title_input[-1]` (`article_post.c:123`). The port returns from the flow.
@@ -299,13 +299,13 @@ const TITLE_INPUT_MAX_LEN: usize = 72;
 /// `char title_input[BBS_article_title_max_len + 1]` (`article_post.c:44`).
 const TITLE_POST_BUF_LEN: usize = crate::paths::ARTICLE_TITLE_MAX_LEN + 1;
 
-/// `char title_input[BBS_article_title_max_len + sizeof("Re: ")]` (`article_post.c:664`). The
+/// `char title_input[BBS_article_title_max_len + sizeof("Re: ")]` (`article_post.c:679`). The
 /// array the reply title is typed into is sized with the *string literal*, whose `sizeof` counts
 /// its terminator, so a reply keeps the four prefix columns and the terminator byte a new post
 /// has: 165, not 164.
 const TITLE_REPLY_BUF_LEN: usize = crate::paths::ARTICLE_TITLE_MAX_LEN + "Re: ".len() + 1;
 
-/// `article_post` (`article_post.c:37-339`): a new root article, from the title menu through
+/// `article_post` (`article_post.c:37-341`): a new root article, from the title menu through
 /// [`editor::editor_display`] to one transaction. `Ok(true)` is C's `ret = 1`, which is what
 /// tells the board list to re-query the page; anything that left the database alone — the
 /// permission refusal, a cancel, a disconnect or a timeout — is `Ok(false)`.
@@ -559,11 +559,11 @@ pub async fn article_post(
     Ok(true)
 }
 
-/// `article_modify` (`article_post.c:343-654`): an author's rewrite of their own article.
+/// `article_modify` (`article_post.c:343-669`): an author's rewrite of their own article.
 /// The body is read out of the database, stripped of its control sequences, edited, and stored
 /// as a new `bbs_content` row that the article is pointed at.
 ///
-/// `reply_note` starts from the article's own setting (`:431`) and the `(N)` key flips it as
+/// `reply_note` starts from the article's own setting (`:433`) and the `(N)` key flips it as
 /// often as the user likes before saving; the saved row gets whichever way it is left.
 pub async fn article_modify(
     term: &mut Terminal,
@@ -641,9 +641,14 @@ pub async fn article_modify(
 
     session.state.badwords().mask(&mut content, b'*');
 
-    let stamp = chrono::Local::now()
-        .format("%Y-%m-%d %H:%M:%S (UTC %z)")
-        .to_string();
+    // `3c13005`: the marker reads the same as the web version's format P, which puts a colon
+    // in the UTC offset (`+08:00`, not `+0800`).
+    let now = chrono::Local::now();
+    let stamp = format!(
+        "{} (UTC {})",
+        now.format("%Y-%m-%d %H:%M:%S"),
+        text::tz_colon(&now.format("%z").to_string())
+    );
     let tail = format!("\n--\n※ 作者已于 {stamp} 修改本文※\n");
     // C appends through `snprintf(…, LINE_BUFFER_LEN, …)` and then adds the value it *would*
     // have written, so a footer that did not fit leaves the length past the buffer. The port
@@ -654,7 +659,7 @@ pub async fn article_modify(
 
     let mut tx = session.state.db.begin().await?;
 
-    // The modified body is a new row, pointed at the article that already exists (`:584`).
+    // The modified body is a new row, pointed at the article that already exists (`:599`).
     let new_cid = db::insert_content(&mut tx, aid, &content).await?;
     db::apply_edit(&mut tx, aid, new_cid, content_display_length, reply_note).await?;
     db::log_article_op(&mut tx, aid, session.privs.uid, 'M', &session.hostaddr).await?;
@@ -703,9 +708,9 @@ impl From<&Article> for Quoted {
     }
 }
 
-/// `article_reply` (`article_post.c:656-1116`): a reply to a listed article, with the original
+/// `article_reply` (`article_post.c:671-1134`): a reply to a listed article, with the original
 /// quoted into the editor. The thread root is the `tid` when there is one, and that is the
-/// article whose `lock` flag refuses the reply (`:709-747`).
+/// article whose `lock` flag refuses the reply (`:724-762`).
 pub async fn article_reply(
     term: &mut Terminal,
     session: &mut Session,
@@ -722,7 +727,7 @@ pub async fn article_reply(
     let fixed = term.fixed_width();
     let mut title: Vec<u8> = Vec::new();
     let mut title_input = format!("Re: {}", target.title).into_bytes();
-    // The prefilled title is cut to what the prompt can show before it is ever drawn (`:729`).
+    // The prefilled title is cut to what the prompt can show before it is ever drawn (`:744`).
     let split = text::split_line(&title_input, TITLE_INPUT_MAX_LEN, false, fixed);
     title_input.truncate(split.bytes.min(title_input.len()));
 
@@ -751,9 +756,11 @@ pub async fn article_reply(
     );
     text::str_filter(&mut quoted, false);
 
-    let mut data = editor::EditorData::load(b"", fixed, term.cols());
+    // The editor data is built on the first accepted prompt and kept across a title change
+    // (`c45218f`): rebuilding it there would throw away what the user already typed.
+    let mut data: Option<editor::EditorData> = None;
     let mut sign_id = 0i32;
-    // A reply starts with notification off, unlike a new post (`:695` versus `:48`).
+    // A reply starts with notification off, unlike a new post (`:710` versus `:48`).
     let mut reply_note = false;
     let mut full_quote = false;
     let mut ch: u32 = KEY_T;
@@ -784,15 +791,27 @@ pub async fn article_reply(
         if upper(ch) != KEY_T {
             term.print("    按\x1b[1;32m0\x1b[m~\x1b[1;32m3\x1b[m选签名档(0表示不使用)");
             term.moveto_signed(rows, 1);
-            term.print(&format!(
-                "\x1b[1;32mT\x1b[m改标题, \x1b[1;32mC\x1b[m取消, \x1b[1;32mN\x1b[m{}, \x1b[1;32mQ\x1b[m{}, \x1b[1;32mEnter\x1b[m继续: ",
-                if reply_note {
-                    "关闭回复通知"
-                } else {
-                    "开启回复通知"
-                },
-                if full_quote { "精简引用" } else { "完整引用" }
-            ));
+            if data.is_none() {
+                term.print(&format!(
+                    "\x1b[1;32mT\x1b[m改标题, \x1b[1;32mC\x1b[m取消, \x1b[1;32mN\x1b[m{}, \x1b[1;32mQ\x1b[m{}, \x1b[1;32mEnter\x1b[m继续: ",
+                    if reply_note {
+                        "关闭回复通知"
+                    } else {
+                        "开启回复通知"
+                    },
+                    if full_quote { "精简引用" } else { "完整引用" }
+                ));
+            } else {
+                // Quote mode cannot change after editing started, or the edited text would be lost.
+                term.print(&format!(
+                    "\x1b[1;32mT\x1b[m改标题, \x1b[1;32mC\x1b[m取消, \x1b[1;32mN\x1b[m{}, \x1b[1;32mEnter\x1b[m继续: ",
+                    if reply_note {
+                        "关闭回复通知"
+                    } else {
+                        "开启回复通知"
+                    }
+                ));
+            }
             if let Err(err) = term.flush().await {
                 tracing::error!("io_flush() error: {err}");
             }
@@ -852,7 +871,13 @@ pub async fn article_reply(
                     return Ok(false);
                 }
                 KEY_NO => reply_note = !reply_note,
-                KEY_Q => full_quote = !full_quote,
+                KEY_Q => {
+                    if data.is_some() {
+                        ch = term.read_key_wait(MAX_USER_IDLE_TIME as u64).await;
+                        continue;
+                    }
+                    full_quote = !full_quote;
+                }
                 KEY_0..=KEY_3 => sign_id = (ch - KEY_0) as i32,
                 _ => {
                     ch = term.read_key_wait(MAX_USER_IDLE_TIME as u64).await;
@@ -867,40 +892,43 @@ pub async fn article_reply(
             continue;
         }
 
-        // The banner and the quoted lines, every one of them prefixed with `: ` (`982-1016`).
-        let mut content = format!(
-            "\n\n【 在 {} ({}) 的大作中提到: 】\n",
-            target.username, target.nickname
-        )
-        .into_bytes();
-        let max_lines = if full_quote {
-            editor::MAX_EDITOR_DATA_LINES
-        } else {
-            ARTICLE_QUOTE_DEFAULT_LINES
-        };
-        let wrapped = text::split_data_lines(
-            &quoted,
-            editor::MAX_EDITOR_DATA_LINE_LENGTH - 2,
-            false,
-            fixed,
-            max_lines,
-        );
-        for index in 0..wrapped.count() {
-            content.extend_from_slice(b": ");
-            content.extend_from_slice(wrapped.line(&quoted, index));
+        if data.is_none() {
+            // The banner and the quoted lines, every one of them prefixed with `: ` (`982-1016`).
+            let mut content = format!(
+                "\n\n【 在 {} ({}) 的大作中提到: 】\n",
+                target.username, target.nickname
+            )
+            .into_bytes();
+            let max_lines = if full_quote {
+                editor::MAX_EDITOR_DATA_LINES
+            } else {
+                ARTICLE_QUOTE_DEFAULT_LINES
+            };
+            let wrapped = text::split_data_lines(
+                &quoted,
+                editor::MAX_EDITOR_DATA_LINE_LENGTH - 2,
+                false,
+                fixed,
+                max_lines,
+            );
+            for index in 0..wrapped.count() {
+                content.extend_from_slice(b": ");
+                content.extend_from_slice(wrapped.line(&quoted, index));
+                if content.last() != Some(&b'\n') {
+                    content.push(b'\n');
+                }
+            }
             if content.last() != Some(&b'\n') {
                 content.push(b'\n');
             }
-        }
-        if content.last() != Some(&b'\n') {
-            content.push(b'\n');
-        }
 
-        data = editor::EditorData::load(&content, fixed, term.cols());
+            data = Some(editor::EditorData::load(&content, fixed, term.cols()));
+        }
 
         ch = KEY_E;
         while !session.state.is_exiting() && upper(ch) == KEY_E {
-            editor::editor_display(term, session, &mut data).await;
+            let data = data.as_mut().expect("created on the first pass");
+            editor::editor_display(term, session, data).await;
 
             screen::clearscr(term);
             term.moveto(1, 1);
@@ -937,6 +965,9 @@ pub async fn article_reply(
         return Ok(false);
     }
 
+    let Some(data) = data.as_ref() else {
+        return Ok(false);
+    };
     let Some(mut content) = data.save(lml::ARTICLE_CONTENT_MAX_LEN) else {
         tracing::error!("editor_data_save() error");
         return Ok(false);

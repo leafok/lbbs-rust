@@ -70,7 +70,7 @@ async fn shutdown_asks_before_it_orders_the_exit() {
 /// The answer is `char buf[2]` shown one cell wide and the cell already holds the `N`, so
 /// `get_data`'s printable arm (`screen.c:662-666`) rings the bell instead of taking the key:
 /// typing over the default is not a way to close the system. Erasing it first is, and
-/// `io.c:1961-1965` folds Ctrl-H and DEL onto the one erase key C then tests for.
+/// `io.c:1967-1971` folds Ctrl-H and DEL onto the one erase key C then tests for.
 #[tokio::test]
 async fn shutdown_takes_the_y_only_after_the_default_is_deleted() {
     for answer in [b"y\r".as_slice(), b"Y\r".as_slice()] {
@@ -582,7 +582,7 @@ async fn a_variable_width_client_reads_the_eaw_sibling() {
 /// `.eaw` sibling for a variable-width client from the preloaded table.
 #[tokio::test]
 async fn the_active_board_picks_its_eaw_sibling() {
-    let mut session = crate::session::offline_session();
+    let session = crate::session::offline_session();
     let mut files = std::collections::HashMap::new();
     files.insert("data/active_board.txt".to_string(), b"base\n".to_vec());
     files.insert(

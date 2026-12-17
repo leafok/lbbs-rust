@@ -248,3 +248,69 @@ fn nolml_keeps_ansi_colours_and_plain_strips_them_too() {
         "[1;31mX[m [color red]B[/color]"
     );
 }
+
+#[test]
+fn a_width_below_the_next_character_wraps_once_then_emits_it() {
+    let out = render("中".as_bytes(), 256, 1, false, true);
+    assert_eq!(out, "中".as_bytes());
+
+    for input in [": 中", "[b]中[/b]", "[url http://example.com]中[/url]"] {
+        let out = render(input.as_bytes(), 256, 2.max(1), false, true);
+        assert!(!out.is_empty() && out.len() < 256);
+        assert!(
+            String::from_utf8_lossy(&out).contains('中'),
+            "input {input:?} rendered {:?}",
+            String::from_utf8_lossy(&out)
+        );
+    }
+    // The C case also pins width 2 for a multiline quote.
+    let out = render(": 中".as_bytes(), 256, 2, false, true);
+    assert!(String::from_utf8_lossy(&out).contains('中'));
+}
+
+#[test]
+fn quote_level_stays_non_negative_after_nested_prefixes_and_closes() {
+    let input = ": : [/quote]\n: : [/quote]\n[quote]";
+    for quote_mode in [false, true] {
+        let out = render(input.as_bytes(), 8192, 80, quote_mode, true);
+        assert!(!out.is_empty());
+    }
+}
+
+#[test]
+fn branch_paths_on_width_tabs_and_unclosed_constructs() {
+    // Width 0 and negative widths mean unlimited.
+    assert_eq!(render(b"abc", 4096, 0, false, true), b"abc");
+    assert_eq!(render(b"abc", 4096, -3, true, true), b"abc");
+
+    // Tabs expand to the next 4-column stop; a tab at the line edge wraps.
+    assert_eq!(render0("ab\tc"), "ab  c");
+    let out = render(b"abc\tx", 4096, 3, false, true);
+    assert_eq!(out, b"abc\nx");
+
+    // An incomplete UTF-8 tail copies its bytes without reading past the terminator.
+    let out = render(b"\xe4\xb8", 4096, 80, false, true);
+    assert_eq!(out, b"\xe4\xb8");
+
+    // An unclosed tag at the end of the input is copied literally.
+    assert_eq!(render0("abc[b"), "abc[b");
+
+    // An unknown tag that would overflow the line wraps first, then stays literal.
+    let out = render(b"abcde[unknown]", 4096, 5, false, true);
+    let out = String::from_utf8_lossy(&out);
+    assert!(
+        out.contains("[unknown]") && out.contains("abcde\n"),
+        "{out:?}"
+    );
+
+    // A tag output that does not fit the rest of the line moves to the next line.
+    let out = render(b"abcde[url http://x]y[/url]", 4096, 8, false, true);
+    let out = String::from_utf8_lossy(&out);
+    assert!(
+        out.contains("abcde") && out.contains("（链接: http://x）") && out.contains('y'),
+        "{out:?}"
+    );
+
+    // A tag with a default parameter renders without an explicit parameter.
+    assert!(render0("[image]").contains("图片"));
+}

@@ -22,6 +22,7 @@ pub mod favorlog;
 pub mod gen_ex_list;
 pub mod gen_section_menu;
 pub mod gen_top;
+pub mod innbbsd;
 pub mod ipmask;
 pub mod lml;
 pub mod loader;

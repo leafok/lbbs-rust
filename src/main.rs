@@ -16,8 +16,8 @@
 //!   because the forked child inherited the op-log cursor it had just read, and a periodic pass
 //!   without that cursor appends new articles but never replays a change. A loader task that dies
 //!   with the daemon still serving is relaunched under [`crate::loader::supervise`], which is
-//!   the reap-and-relaunch branch of `net_server.c:835-874`.
-//! * The `SYS_conf_reload` branch of `net_server.c:1013-1088` — `log_restart`, `load_conf`,
+//!   the reap-and-relaunch branch of `net_server.c:836-875`.
+//! * The `SYS_conf_reload` branch of `net_server.c:1014-1089` — `log_restart`, `load_conf`,
 //!   `bwf_load`, the EULA `stat`, both menu trees, `load_file`, `load_section_config_from_db`,
 //!   then `kill(0, SIGUSR1)` so the children picked up the same — is [`reload_configuration`],
 //!   run by `SIGHUP`. The last step has no equivalent: there are no children to tell, and the
@@ -331,7 +331,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     spawn_signal_handlers(std::sync::Arc::clone(&state), sink.clone());
 
     // net_server.c:623-698: bind both sockets, or the daemon does not start. The two addresses
-    // are kept because the startup `READY=1` of `net_server.c:791-808` reports them.
+    // are kept because the startup `READY=1` of `net_server.c:792-809` reports them.
     let ports = state.config();
     let telnet_addr = listener_addr(&ports, ports.telnet_port);
     let ssh_addr = listener_addr(&ports, ports.ssh_port);
@@ -342,7 +342,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     let ssh_listener = net::bind(&ssh_addr).await.map_err(|err| StartupError {
         message: err.to_string(),
     })?;
-    // The WebSocket port defaults to 0, which keeps that listener closed (`net_server.c:739-747`).
+    // The WebSocket port defaults to 0, which keeps that listener closed (`net_server.c:740-748`).
     let ws_listener = if ports.ws_port != 0 {
         Some(net::bind(&ws_addr).await.map_err(|err| StartupError {
             message: err.to_string(),
@@ -382,7 +382,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
 
     // net_server.c:733-739, the line `Type=notify` makes `systemctl start` wait for. Both
     // listeners are bound and both accept loops are running, so nothing after it is startup.
-    // `net_server.c:790-806` (`97b5108`): a configured WebSocket listener is named in the
+    // `net_server.c:791-807` (`97b5108`): a configured WebSocket listener is named in the
     // startup status too.
     if let Some(ws) = ws_addr_bound {
         systemd::ready(&format!(
@@ -426,9 +426,9 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     // anyway, and by here every one of them is drained.
     daemon::instance_unlock();
 
-    // `net_server.c:1265`: what the parent's tail is told — `0` for a run that ended on a
+    // `net_server.c:1266`: what the parent's tail is told — `0` for a run that ended on a
     // shutdown request and `-2` for one that gave up on its loader — beside whether the escalation
-    // abandoned a process (`net_server.c:1009`, `main.c:561`).
+    // abandoned a process (`net_server.c:1010`, `main.c:561`).
     Ok((state.server_status(), state.is_shutdown_incomplete()))
 }
 
@@ -492,7 +492,7 @@ fn read_menu_file(root: &Path, path: &str, name: &str) -> Result<MenuSet, Startu
     })
 }
 
-/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:721`):
+/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:722`):
 /// an empty `bbs_ip`/`bbs_address` means every v4 address, not the local host.
 fn listener_addr(config: &Config, port: u16) -> String {
     if config.bbs_address.is_empty() {

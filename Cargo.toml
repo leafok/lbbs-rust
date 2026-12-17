@@ -27,6 +27,10 @@ path = "src/bin/gen_section_menu.rs"
 name = "gen_ex_list"
 path = "src/bin/gen_ex_list.rs"
 
+[[bin]]
+name = "innbbsd"
+path = "src/bin/innbbsd.rs"
+
 [dependencies]
 chrono = "0.4.45"
 encoding_rs = "0.8.44"

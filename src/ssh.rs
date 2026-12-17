@@ -90,7 +90,7 @@ impl std::fmt::Display for HostKeyError {
 
 impl std::error::Error for HostKeyError {}
 
-/// `net_server.c:633-666`: the three packaged key types, in the order libssh was offered them.
+/// `net_server.c:634-667`: the three packaged key types, in the order libssh was offered them.
 ///
 /// A key that is not there is logged and skipped, exactly as a failed
 /// `ssh_bind_options_set()` was; only an empty set is fatal, because a server that cannot sign
@@ -113,7 +113,7 @@ pub fn load_host_keys(root: &Path) -> Result<Vec<russh::keys::PrivateKey>, HostK
     Ok(keys)
 }
 
-/// The `sshbind` options of `net_server.c:633-676` plus the child's session options.
+/// The `sshbind` options of `net_server.c:634-677` plus the child's session options.
 ///
 /// The host key algorithms are the same list C appended with `+ssh-ed25519,ecdsa-sha2-nistp256,
 /// ssh-rsa`: `Config::preferred` takes `Cow`ed algorithm lists, and the default already offers
@@ -418,7 +418,7 @@ impl server::Handler for SshHandler {
 
     /// The channel's bytes. C registered no data callback — `channel_cb` (`net_server.c:347-353`)
     /// covers the pty requests, the shell and the exec — and the child pulled the bytes itself with
-    /// `ssh_channel_read_nonblocking(…, 0)` inside its key loop (`io.c:1224-1242`), into what
+    /// `ssh_channel_read_nonblocking(…, 0)` inside its key loop (`io.c:1230-1248`), into what
     /// `bbs_main()` then read as stdin. russh delivers them here, and they go to the input queue.
     async fn data(
         &mut self,

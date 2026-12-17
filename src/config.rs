@@ -1,4 +1,4 @@
-//! `conf/bbsd.conf` loader, ported from `load_conf()` in `src/init.c:64-224`.
+//! `conf/bbsd.conf` loader, ported from `load_conf()` in `src/init.c:64-336`.
 //!
 //! The C parser tokenises on `" \t\r\n"`, so the live file's CRLF line endings are tolerated;
 //! keys are matched case-insensitively; and a third token is only accepted as a comment.
@@ -10,7 +10,7 @@ use std::fmt;
 const DELIM: [u8; 4] = [b' ', b'\t', b'\r', b'\n'];
 
 /// `sizeof(char DB_*[max_len + 1]) - 1`: the buffers of `database.c:25-29`, filled by the
-/// `strncpy` calls of `init.c:192-213`.
+/// `strncpy` calls of `init.c:304-325`.
 const DB_HOST_MAX_LEN: usize = 256;
 const DB_FIELD_MAX_LEN: usize = 50;
 
@@ -92,6 +92,18 @@ pub struct Config {
     /// `BBS_editor_scroll_region` (`bbs.c:34`): keep the editor's status row out of the DECSTBM
     /// scroll region, off until a client is known to honour one.
     pub editor_scroll_region: bool,
+    /// NNTP bridge (innbbsd), `bbs.c:52-62`. `news_server` empty plus `innd_port` 0 keep it fully
+    /// disabled.
+    pub news_server: String,
+    pub news_port: u16,
+    pub innd_port: u16,
+    pub innd_uid: i32,
+    pub innd_interval: i32,
+    /// `innd_out_mode`: 0 = post, 1 = ihave (`INND_out_mode_*`).
+    pub innd_out_mode: i32,
+    pub innd_timeout: i32,
+    pub innd_peer_idle: i32,
+    pub innd_max_article: i32,
     pub max_client: usize,
     pub max_client_per_ip: usize,
     pub start_dt: String,
@@ -180,6 +192,15 @@ impl Default for Config {
             ssh_port: 22,
             ws_port: 0,
             editor_scroll_region: false,
+            news_server: String::new(),
+            news_port: 119,
+            innd_port: 7777,
+            innd_uid: 2333,
+            innd_interval: 60,
+            innd_out_mode: 0,
+            innd_timeout: 8,
+            innd_peer_idle: 60,
+            innd_max_article: 65536,
             max_client: MAX_CLIENT_LIMIT,
             max_client_per_ip: MAX_CLIENT_PER_IP_LIMIT,
             start_dt: "2000年 1月 1日".to_string(),
@@ -269,6 +290,90 @@ pub fn parse(text: &str) -> (Config, ConfigWarnings) {
                     cfg.editor_scroll_region = false;
                 }
             }
+            "news_server" => cfg.news_server = c_trunc(value, 255),
+            "news_port" => {
+                let v = c_atoi(value);
+                if !(1..=65535).contains(&v) {
+                    warnings.push(format!("Ignore config news_port with incorrect value {v}"));
+                    cfg.news_port = 119;
+                } else {
+                    cfg.news_port = v as u16;
+                }
+            }
+            "innd_port" => {
+                let v = c_atoi(value);
+                if !(0..=65535).contains(&v) {
+                    warnings.push(format!("Ignore config innd_port with incorrect value {v}"));
+                    cfg.innd_port = 7777;
+                } else {
+                    cfg.innd_port = v as u16;
+                }
+            }
+            "innd_uid" => {
+                let v = c_atoi(value);
+                if v <= 0 {
+                    warnings.push(format!("Ignore config innd_uid with incorrect value {v}"));
+                    cfg.innd_uid = 2333;
+                } else {
+                    cfg.innd_uid = v as i32;
+                }
+            }
+            "innd_interval" => {
+                let v = c_atoi(value);
+                if !(5..=3600).contains(&v) {
+                    warnings.push(format!(
+                        "Ignore config innd_interval with incorrect value {v}"
+                    ));
+                    cfg.innd_interval = 60;
+                } else {
+                    cfg.innd_interval = v as i32;
+                }
+            }
+            "innd_out_mode" => {
+                if value.eq_ignore_ascii_case("post") {
+                    cfg.innd_out_mode = 0;
+                } else if value.eq_ignore_ascii_case("ihave") {
+                    cfg.innd_out_mode = 1;
+                } else {
+                    warnings.push(format!(
+                        "Ignore config innd_out_mode with incorrect value {value}"
+                    ));
+                    cfg.innd_out_mode = 0;
+                }
+            }
+            "innd_timeout" => {
+                let v = c_atoi(value);
+                if !(1..=120).contains(&v) {
+                    warnings.push(format!(
+                        "Ignore config innd_timeout with incorrect value {v}"
+                    ));
+                    cfg.innd_timeout = 8;
+                } else {
+                    cfg.innd_timeout = v as i32;
+                }
+            }
+            "innd_peer_idle" => {
+                let v = c_atoi(value);
+                if !(5..=3600).contains(&v) {
+                    warnings.push(format!(
+                        "Ignore config innd_peer_idle with incorrect value {v}"
+                    ));
+                    cfg.innd_peer_idle = 60;
+                } else {
+                    cfg.innd_peer_idle = v as i32;
+                }
+            }
+            "innd_max_article" => {
+                let v = c_atoi(value);
+                if !(1024..=4 * 1024 * 1024).contains(&v) {
+                    warnings.push(format!(
+                        "Ignore config innd_max_article with incorrect value {v}"
+                    ));
+                    cfg.innd_max_article = 65536;
+                } else {
+                    cfg.innd_max_article = v as i32;
+                }
+            }
             "bbs_max_client" => {
                 let v = c_atoi(value);
                 if v <= 0 || v > MAX_CLIENT_LIMIT as i64 {
@@ -313,7 +418,7 @@ pub fn parse(text: &str) -> (Config, ConfigWarnings) {
                 cfg.sys_id = v as i32;
             }
             // `strncpy(DB_*, q, sizeof(DB_*) - 1)` over `char DB_*[<name>_max_len + 1]`
-            // (`database.h:20-24`).
+            // (`database.h:27-31`).
             "db_host" => cfg.db.host = c_trunc(value, DB_HOST_MAX_LEN),
             "db_username" => cfg.db.username = c_trunc(value, DB_FIELD_MAX_LEN),
             "db_password" => cfg.db.password = c_trunc(value, DB_FIELD_MAX_LEN),

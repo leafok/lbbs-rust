@@ -17,7 +17,7 @@
 //!   has no read or write timeout and no separate connect one, only the pool's `acquire_timeout`.
 //!   The port spends the [`DB_IO_TIMEOUT`] figure on that wait, which is the one it can bound, and
 //!   leaves the socket itself uncapped: a task parked in a read is the session the shutdown drain
-//!   has to escalate over (`net_server.c:971-1010`, mirrored by `Gateway::drain` in net.rs).
+//!   has to escalate over (`net_server.c:972-1011`, mirrored by `Gateway::drain` in net.rs).
 //! * Column aliases were added where the original selected a bare `UNIX_TIMESTAMP(...)`;
 //!   the expressions themselves are unchanged.
 //!
@@ -43,9 +43,10 @@ const POOL_SIZE: u32 = 8;
 /// refused in microseconds by one resolver and retried through a whole search list by another.
 const DETACHED_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// `DB_io_timeout_second` (`database.h:26`), the value C installs as both `DB_read_timeout` and
-/// `DB_write_timeout` (`database.c:31-32`) beside the three-second `DB_connect_timeout`
-/// (`database.h:25`, `database.c:30`) it hands to the client before the first packet moves.
+/// `DB_io_timeout_second` (`database.h:33`), the value C installs as both `DB_read_timeout`
+/// (`database.h:53`) and `DB_write_timeout` (`database.h:54`) (`database.c:31-32`) beside the
+/// three-second `DB_connect_timeout` (`database.h:32`, `database.c:30`) it hands to the client
+/// before the first packet moves.
 const DB_IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `mysql_set_character_set(db, "utf8")`: utf8mb3, which decides the collation used by the
@@ -558,7 +559,7 @@ impl Db {
 // Login: `login.c:129-380`
 // ---------------------------------------------------------------------------
 
-/// The row `check_user` looks for (`:248`). The password is hashed by the server, so the
+/// The row `check_user` looks for (`:381`). The password is hashed by the server, so the
 /// clear-text value is what travels to MySQL over the wire.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AccountRow {
@@ -590,7 +591,7 @@ pub async fn count_errors_by_ip(
     .and_then(|row| row.try_get("err_count").map_err(Into::into))
 }
 
-/// Failures against one account since its last successful login (`:211`).
+/// Failures against one account since its last successful login (`:334`).
 pub async fn count_errors_by_user(
     tx: &mut Transaction<'_, MySql>,
     username: &str,
@@ -935,7 +936,7 @@ pub async fn update_game_money(
 }
 
 /// The `atoi(row[0])` of the three money readers. The `Option` is C's `mysql_fetch_row` test:
-/// no row leaves `BBS_user_money` at its previous value (`:72-75`, `:162-165`, `:228-231`),
+/// no row leaves `BBS_user_money` at its previous value (`:72-75`, `:162-165`, `:355-358`),
 /// which is the case `:67-71`, `:157-161` and `:223-227` label `Get user money failed` when the
 /// result set itself is missing. A NULL column is the one thing C would crash on at `atoi`.
 async fn one_game_money(
@@ -948,8 +949,8 @@ async fn one_game_money(
 }
 
 /// The one-column `SELECT` behind the two profile editors: the outer `Option` is C's
-/// `mysql_fetch_row` test, which treats no row at all as the error of `:77-81` and `:252-255`;
-/// the inner one is the NULL column that `row[0] ? row[0] : ""` (`:74`, `:248`) opens the
+/// `mysql_fetch_row` test, which treats no row at all as the error of `:77-81` and `:385-388`;
+/// the inner one is the NULL column that `row[0] ? row[0] : ""` (`:116`, `:381`) opens the
 /// editor on. `sqlx` reads a `mediumtext` as `Option<String>` either way.
 async fn one_text(
     sql: &'static str,
@@ -996,7 +997,7 @@ impl SignSlot {
         }
     }
 
-    /// `sign_id` of `user_sign_edit` (`:213-218`): the number the screen asks for is one past
+    /// `sign_id` of `user_sign_edit` (`:336-339`): the number the screen asks for is one past
     /// the slot, and anything else is C's `ret = -1`.
     pub fn from_index(index: i64) -> Option<SignSlot> {
         match index {
@@ -1197,7 +1198,7 @@ pub async fn log_article_op(
 }
 
 /// `INSERT INTO bbs_content(AID, content) values(%d, '%s')` and the `mysql_insert_id` that
-/// follows it (`article_store.c:116-127`, the write transaction shared since `75c95cf`). A new
+/// follows it (`article_store.c:130-144`, the write transaction shared since `75c95cf`). A new
 /// post inserts with `AID = 0` and
 /// links the row afterwards, because the article id does not exist yet; a modification
 /// inserts the new body with the article id it already has.
@@ -1218,7 +1219,7 @@ pub async fn insert_content(
         .map(|r| r.last_insert_id() as i32)
 }
 
-/// `UPDATE bbs_content SET AID = %d WHERE CID = %d` (`article_store.c:159-163`).
+/// `UPDATE bbs_content SET AID = %d WHERE CID = %d` (`article_store.c:228-242`).
 pub async fn link_content(
     tx: &mut Transaction<'_, MySql>,
     aid: i32,
@@ -1232,7 +1233,7 @@ pub async fn link_content(
         .map(|_| ())
 }
 
-/// The fifteen columns of `INSERT INTO bbs(…)` (`article_store.c:128-141`).
+/// The fifteen columns of `INSERT INTO bbs(…)` (`article_store.c:40-47`).
 /// `sub_dt`, `last_reply_dt` and the `NOW()` defaults are left to the server; `icon` is the
 /// literal `1` both paths write.
 #[derive(Debug, Clone)]
@@ -1256,6 +1257,15 @@ pub async fn insert_article(
     tx: &mut Transaction<'_, MySql>,
     row: &NewArticleRow,
 ) -> Result<i32, sqlx::Error> {
+    // `article_store.c:112-115` (`3c13005`): username, nickname and title are cut to their
+    // column's width in UTF-8 code points (20/20/80), and the source address to 45 bytes, before
+    // they are bound — the same fields `str_utf8_prefix` (`str_process.c:372-411`) cuts in C.
+    let username =
+        &row.username.as_bytes()[..crate::text::utf8_prefix(row.username.as_bytes(), 20)];
+    let nickname =
+        &row.nickname.as_bytes()[..crate::text::utf8_prefix(row.nickname.as_bytes(), 20)];
+    let title = &row.title.as_bytes()[..crate::text::utf8_prefix(row.title.as_bytes(), 80)];
+    let ip = &row.ip.as_bytes()[..row.ip.len().min(45)];
     sqlx::query(
         "INSERT INTO bbs(SID, TID, UID, username, nickname, title, CID, transship, \
          sub_dt, sub_ip, reply_note, exp, last_reply_dt, icon, length) \
@@ -1264,12 +1274,12 @@ pub async fn insert_article(
     .bind(row.sid)
     .bind(row.tid)
     .bind(row.uid)
-    .bind(&row.username)
-    .bind(&row.nickname)
-    .bind(&row.title)
+    .bind(username)
+    .bind(nickname)
+    .bind(title)
     .bind(row.cid)
     .bind(row.transship as i8)
-    .bind(&row.ip)
+    .bind(ip)
     .bind(row.reply_note as i8)
     .bind(row.exp)
     .bind(row.length)
@@ -1298,7 +1308,7 @@ pub async fn apply_edit(
         .map(|_| ())
 }
 
-/// `SELECT `lock` FROM bbs WHERE AID = %d` (`article_reply` at `:745-747`), asked of the
+/// `SELECT `lock` FROM bbs WHERE AID = %d` (`article_reply` at `article_post.c:727-728`), asked of the
 /// topic root. No row reads as unlocked, which is C's `if ((row = mysql_fetch_row(rs)))`.
 pub async fn topic_lock(db: &Db, aid: i32) -> Result<bool, sqlx::Error> {
     sqlx::query("SELECT `lock` FROM bbs WHERE AID = ?")
@@ -1312,8 +1322,8 @@ pub async fn topic_lock(db: &Db, aid: i32) -> Result<bool, sqlx::Error> {
         })
 }
 
-/// The joined content row both `article_modify` (`:423-427`) and `article_reply`
-/// (`:785-788`) ask for; `reply_note` is the third column only of the former.
+/// The joined content row both `article_modify` (`article_post.c:388-391`) and `article_reply`
+/// (`:767-770`) ask for; `reply_note` is the third column only of the former.
 #[derive(Debug, Clone)]
 pub struct EditableContent {
     pub cid: i32,

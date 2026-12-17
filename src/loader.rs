@@ -54,12 +54,12 @@ pub const LOAD_BATCH: usize = 1000;
 /// same op-log row may hold the queue back before the loader says so. It is an alarm threshold and
 /// not instance state, so a relaunched loader gets one more grace window before it complains.
 pub const OP_LOG_BLOCKED_ALARM_TICKS: i32 = 60;
-/// `BBS_section_list_load_interval` (`bbs.c:40`), the figure the post and delete screens
+/// `BBS_section_list_load_interval` (`bbs.c:51`), the figure the post and delete screens
 /// quote as "a new article is visible in N seconds".
 pub const SECTION_LIST_INTERVAL: Duration = Duration::from_secs(1);
-/// `BBS_user_list_load_interval` (`bbs.c:43`), which `user_info_update` also quotes.
+/// `BBS_user_list_load_interval` (`bbs.c:54`), which `user_info_update` also quotes.
 pub const USER_LIST_INTERVAL: Duration = Duration::from_secs(60);
-/// `BBS_user_online_list_load_interval` (`bbs.c:44`).
+/// `BBS_user_online_list_load_interval` (`bbs.c:55`).
 pub const USER_ONLINE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// `LOADER_PROCESS_RESTART_INTERVAL` (`net_server.c:78`): how long a relaunched loader has to
@@ -80,20 +80,20 @@ pub enum Stop {
     /// op belongs to has not been appended yet, so the batch ends and the cursor stays on this
     /// op until the article arrives through the AID scan.
     NotLoaded,
-    /// `ERR_UNKNOWN_SECTION` (`:305-311`, `:533-539`, `:673-682`): an op names a board that the last
+    /// `ERR_UNKNOWN_SECTION` (`:313-319`, `:542-548`, `:685-691`): an op names a board that the last
     /// config load did not include, which the C original answers by setting `SYS_conf_reload`.
     /// All three sites log the board they could not resolve.
     UnknownSection,
     /// `section_list_move_topic` refused the move. The original logs "retry in the next loop"
-    /// and leaves the cursor on the op (`:690-693`), so a topic whose head is not loaded yet
+    /// and leaves the cursor on the op (`:699-703`), so a topic whose head is not loaded yet
     /// moves as soon as it is.
     MoveLater,
-    /// A row the op re-reads is gone: the `bbs`/`bbs_content` join of a modify (`:618-630`, which
-    /// also zeroes the article's CID) or the `bbs` row that holds a move's destination
-    /// (`:657-667`). Either way the batch ends on that op, so the cursor never passes it and every
+    /// A row the op re-reads is gone: the `bbs`/`bbs_content` join of a modify (`:596-599`, which
+    /// also zeroes the article's CID at `:637`) or the `bbs` row that holds a move's destination
+    /// (`:646-648`, `:666-672`). Either way the batch ends on that op, so the cursor never passes it and every
     /// op behind it waits.
     ContentMissing,
-    /// The daemon is going down (`SYS_server_exit`, `:259-262` and `:487-494`): the pass ends where
+    /// The daemon is going down (`SYS_server_exit`, `:267-270` and `:500-503`): the pass ends where
     /// it is and the cursor stays on the last op it applied, which is what lets the next one — or
     /// the next loader, since the cursor is in the pool — carry on from there.
     ServerExit,
@@ -146,12 +146,12 @@ pub enum LoaderError {
     /// reloading the section config (`Stop::UnknownSection`).
     UnknownSection,
     /// `section_list_create` refused a board because the pool holds
-    /// [`crate::paths::MAX_SECTION`] of them (`:134`). A repeated `sname` is not a refusal: C
+    /// [`crate::paths::MAX_SECTION`] of them (`:145`). A repeated `sname` is not a refusal: C
     /// repoints the name at the newer board.
     SectionPoolFull,
     /// `section_list_append_article` refused a row — the board is at
     /// [`crate::paths::ARTICLE_LIMIT_PER_SECTION`], the arena is out of blocks, or the `AID` is no
-    /// newer than the arena's last (`section_list.c:935-971`). The drain turns any of those into
+    /// newer than the arena's last (`section_list.c:935-979`). The drain turns any of those into
     /// `ret = -3` (`section_list_loader.c:346-351`), so the pass is a failure: the rows already in
     /// the pool stay, and the boot refuses to start on it (`main.c:469-481`).
     AppendRefused(BoardError),
@@ -226,8 +226,8 @@ pub fn article_from_row(row: &ArticleRow, board: &Board) -> Article {
     article
 }
 
-/// `load_section_config_from_db` (`:50`) over rows already read, with the master names the
-/// per-board query (`:96`) produced for each of them.
+/// `load_section_config_from_db` (`:61`) over rows already read, with the master names the
+/// per-board query (`:107`) produced for each of them.
 ///
 /// A board missing from the pool is created with its counters at zero; a board that is
 /// already there keeps its articles, because `section_list_update` (`section_list.c:817`)
@@ -272,7 +272,7 @@ pub fn load_section_config_into(
 /// The `update_gen_ex` half of `load_section_config_from_db` (`:175-192`): the digest menu of
 /// every enabled board whose `section_config.ex_menu_tm` moved past the one the pool holds.
 ///
-/// C runs it only from `main.c:449` and the reload `net_server.c:1075`, never from the article
+/// C runs it only from `main.c:449` and the reload `net_server.c:1076`, never from the article
 /// loop's `section_list_loader.c:851`, which in the port is [`Loader::load_section_config`] — the
 /// only caller, for all three of those passes go through it.
 ///
@@ -286,7 +286,7 @@ pub fn load_gen_ex_menus_into(board: &mut Board, rows: &[SectionRow], dir: &Path
         };
 
         // `db_row_time(row[7]) > p_section->ex_menu_tm` (`section_list_loader.c:176`), after the
-        // `enable` test — `db_row_time` (`database.h:35-43`) is the 2038-safe read `0359f49`..v1.10.3
+        // `enable` test — `db_row_time` (`database.h:42-50`) is the 2038-safe read `0359f49`..v1.10.3
         // spread across the timestamp columns.
         let tm = row.ex_menu_tm.unwrap_or(0);
         if !row.enable || tm <= section.ex_menu_tm {
@@ -479,7 +479,7 @@ pub fn generate_caches_from_modifies(
 }
 
 /// The one call shape both renders share: mask the source address the way the loader does
-/// (`:345`, `:649`), hand the six arguments to [`cache::generate_all`], and report whether a
+/// (`:345`, `:650`), hand the six arguments to [`cache::generate_all`], and report whether a
 /// file came out of it.
 fn render_cache(
     cache_dir: &str,
@@ -520,9 +520,9 @@ fn render_cache(
 /// has to see the row as it was when its own turn came.
 #[derive(Debug, Clone, Default)]
 pub struct OpExtra {
-    /// `SELECT bbs.CID, sub_ip, bbs_content.content … WHERE AID = ?` for `'M'` (`:626`).
+    /// `SELECT bbs.CID, sub_ip, bbs_content.content … WHERE AID = ?` for `'M'` (`:627`).
     pub content: Option<ContentRow>,
-    /// `SELECT SID FROM bbs WHERE AID = ?`, the destination of a `'T'` (`:689`).
+    /// `SELECT SID FROM bbs WHERE AID = ?`, the destination of a `'T'` (`:690`).
     pub dest_sid: Option<i16>,
 }
 
@@ -552,7 +552,7 @@ pub async fn fetch_op_extras(db: &Db, ops: &[OpRow]) -> Result<Vec<OpExtra>, sql
 /// row: `article_block_find_by_aid` searches the arena globally (`:570`), so the ops around a
 /// move land on the topic's new board.
 ///
-/// The cursor moves here, once per op that was applied (`:817`), because the cursor belongs to the
+/// The cursor moves here, once per op that was applied (`:818`), because the cursor belongs to the
 /// board data and not to the caller that happens to be replaying it.
 pub fn apply_ops(board: &mut Board, ops: &[OpRow], extras: &[OpExtra], exiting: bool) -> Replay {
     for (index, op) in ops.iter().enumerate() {
@@ -582,7 +582,7 @@ pub fn apply_ops(board: &mut Board, ops: &[OpRow], extras: &[OpExtra], exiting: 
             b'D' | b'X' | b'S' => {
                 let visible = letter == b'S';
                 // Both failures are logged by the original, which then carries on with the
-                // batch (`:597-616`).
+                // batch (`:597-617`).
                 let _ = board.set_article_visible(sid, op.aid, visible);
                 let _ = board.calculate_page(sid, op.aid);
             }
@@ -590,11 +590,11 @@ pub fn apply_ops(board: &mut Board, ops: &[OpRow], extras: &[OpExtra], exiting: 
             b'M' => match &extra.content {
                 Some(row) => {
                     board.articles[art].cid = row.cid;
-                    // "Set excerption = 0 implicitly in case of rare condition" (`:673`).
+                    // "Set excerption = 0 implicitly in case of rare condition" (`:674`).
                     board.articles[art].excerption = false;
                 }
                 None => {
-                    // `:657-669`: the web side writes the row and inserts the op in one transaction,
+                    // `:658-670`: the web side writes the row and inserts the op in one transaction,
                     // so an empty join here is not a snapshot explaining the row away — the row is
                     // gone. The pass stops on this op, which is why the line says so.
                     let letter = op.kind.as_bytes().first().copied().unwrap_or(b'?') as char;
@@ -608,10 +608,10 @@ pub fn apply_ops(board: &mut Board, ops: &[OpRow], extras: &[OpExtra], exiting: 
                 }
             },
             b'T' => {
-                // `sid_dest > 0 && sid_dest != p_article->sid` (`:729`): a destination that is the
+                // `sid_dest > 0 && sid_dest != p_article->sid` (`:730`): a destination that is the
                 // board the article already sits on means the topic is already where the log says.
                 match extra.dest_sid {
-                    // `:715-723`: same reasoning as the empty `'M'` result. The article is in the
+                    // `:716-724`: same reasoning as the empty `'M'` result. The article is in the
                     // arena, so its row was there when it loaded, and a `bbs` row that has since
                     // gone leaves the destination unreadable. Stalls on this op.
                     None => {
@@ -649,17 +649,17 @@ pub fn apply_ops(board: &mut Board, ops: &[OpRow], extras: &[OpExtra], exiting: 
             }
             b'F' | b'V' => {
                 // The flag goes onto the arena first, which is how `update_article_ontop`
-                // learns whether to add the article or evict it (`:765-768`).
+                // learns whether to add the article or evict it (`:766-769`).
                 board.articles[art].ontop = letter == b'F';
                 let _ = board.update_article_ontop(sid, art);
             }
             b'Z' => board.articles[art].transship = true,
-            // An unknown letter is skipped and the op still counts as processed (`:790-792`, `:821`).
+            // An unknown letter is skipped and the op still counts as processed (`:791-793`, `:822`).
             // `'A'` lands here too; the query already filters it out.
             _ => {}
         }
 
-        // `section_list_set_last_article_op_log_mid(atoi(row[0]))` (`:817`), reached only by an op
+        // `section_list_set_last_article_op_log_mid(atoi(row[0]))` (`:818`), reached only by an op
         // this pass finished applying: every early `return` above leaves the cursor behind it.
         board.set_last_op_mid(op.mid);
     }
@@ -772,7 +772,7 @@ impl Loader {
     /// the wait at the bottom is the loop's floor, and a pass that skipped it retried the same
     /// unresolvable board as fast as it could read. Asking for the config reload still means the
     /// *next* pass reads the config first; it no longer means the rows behind it go unread.
-    /// The two exit tests between the stages (`874-877`, `:996-999`) mean the articles a pass got
+    /// The two exit tests between the stages (`874-877`, `:997-1000`) mean the articles a pass got
     /// through are still counted while the user tables are left for a pass that runs to the end.
     pub async fn tick(&mut self) {
         if self.reload_config {
@@ -780,7 +780,7 @@ impl Loader {
             Self::report_config_pass(self.load_section_config().await);
         }
 
-        // `:962-965` and `:946-960`: the figure in the line is what reached the arena, so a batch
+        // `:963-966` and `:947-961`: the figure in the line is what reached the arena, so a batch
         // that failed part way still reports the rows that landed before it.
         let before = self.state.board().article_count();
         if let Err(e) = self.append_new_articles().await {
@@ -876,7 +876,7 @@ impl Loader {
 
     /// `user_list_pool_reload(1)`, whose query filters on `BBS_user_off_line` (`:296`). The pass
     /// is both queries and one publish: C loads the list, then `user_login_count_load` (`:429`),
-    /// and reaches its index swap (`:758-764`) only if neither failed — so the online roster a
+    /// and reaches its index swap (`:759-765`) only if neither failed — so the online roster a
     /// user sees and the 累计访问人次 beside it always come from the same pass.
     pub async fn reload_online(&self) -> Result<(), LoaderError> {
         let rows = self.state.db.online(USER_OFF_LINE_SECS).await?;
@@ -908,7 +908,7 @@ impl Loader {
     }
 
     /// `load_section_config_from_db(1)` (`section_list_loader.c:47`): the config rows and the digest menus together, as
-    /// `main.c:449` and `net_server.c:1075` ask for it. The loader child's own refresh (`section_list_loader.c:851`)
+    /// `main.c:449` and `net_server.c:1076` ask for it. The loader child's own refresh (`section_list_loader.c:851`)
     /// passes `0`, and the port has no second process to keep the halves apart, so one pass does
     /// what C's two did. The master names are read before the board lock: they came back once per
     /// board, inside that board's lock, whose `break` did not release the lock until d7f2f5d, and a
@@ -938,7 +938,7 @@ impl Loader {
         }
     }
 
-    /// `:946-947`: C prints one line for a batch that came back negative, from the loop that still
+    /// `:947-948`: C prints one line for a batch that came back negative, from the loop that still
     /// holds the start AID it asked for. The `(%d)` there is the loader's own return code; the port
     /// has no numeric channel, so the reason it stopped is what goes into the parentheses.
     fn note_article_pass_failure(&self, start_aid: i32, reason: &dyn fmt::Display) {
@@ -948,7 +948,7 @@ impl Loader {
     }
 
     /// `append_articles_from_db(last_aid + 1, 0, LOAD_ARTICLE_COUNT_LIMIT)`, run until a batch
-    /// comes back short (`:940-954`). Returns the articles loaded.
+    /// comes back short (`:941-955`). Returns the articles loaded.
     pub async fn append_new_articles(&self) -> Result<usize, LoaderError> {
         let mut total = 0;
 
@@ -995,7 +995,7 @@ impl Loader {
 
             // Only a batch that both filled the query and landed in full is followed up: a
             // board at the per-section limit would otherwise restart from the same AID
-            // forever. `!exiting` is the second half of C's `while` at `:954`.
+            // forever. `!exiting` is the second half of C's `while` at `:955`.
             if appended == fetched && fetched == LOAD_BATCH && !exiting {
                 continue;
             }
@@ -1071,7 +1071,7 @@ impl Loader {
         }
     }
 
-    /// `:979-981`: the line C prints for every op pass that came back negative, naming the cursor
+    /// `:980-982`: the line C prints for every op pass that came back negative, naming the cursor
     /// the next pass starts from. C's `(%d)` is its return code (`-2` for a row whose article is
     /// not in the arena, `-3` for a query, `-101` for a board the pool does not have); the port has
     /// no numeric channel, so the reason it stopped is what goes into the parentheses.
@@ -1117,13 +1117,13 @@ impl Loader {
                 let mut board = self.state.board_mut();
                 apply_ops(&mut board, &ops, &extras, exiting)
             };
-            // `:645-651`, after the pool step: an op the replay did not reach has not changed the
+            // `:646-652`, after the pool step: an op the replay did not reach has not changed the
             // article, so it needs no file yet.
             self.render_modify_caches(&ops, &extras, replay.applied);
             total += replay.applied;
 
             if replay.applied > 0 {
-                // `:818-819`: whatever was blocking, an op that got through ends the streak.
+                // `:819-820`: whatever was blocking, an op that got through ends the streak.
                 self.blocked_mid = 0;
                 self.blocked_ticks = 0;
             }
@@ -1154,7 +1154,7 @@ impl Loader {
 }
 
 /// What the daemon does with a loader that stopped on its own
-/// (`net_server.c:835-874`, the branch that reaps the loader pid).
+/// (`net_server.c:836-875`, the branch that reaps the loader pid).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoaderStop {
     /// The daemon is exiting, so the loader was asked to stop and nothing is missing.
@@ -1168,7 +1168,7 @@ pub enum LoaderStop {
 
 /// The rule beside C's `section_list_loader process (%d) exited, status=%d` lines. `since_restart`
 /// is how long the loader that just died had been running since it was last relaunched; `None` is
-/// the state `net_server.c:644` seeds `tm_loader_restart` with, which makes every comparison
+/// the state `net_server.c:645` seeds `tm_loader_restart` with, which makes every comparison
 /// against [`LOADER_RESTART_INTERVAL`] pass — the first death of the daemon's life is always old
 /// enough to repair, because the process had its whole uptime to prove itself.
 pub fn loader_stop_action(exiting: bool, since_restart: Option<Duration>) -> LoaderStop {
@@ -1181,7 +1181,7 @@ pub fn loader_stop_action(exiting: bool, since_restart: Option<Duration>) -> Loa
     }
 }
 
-/// [`Loader::run`] under the reap-and-relaunch rule of `net_server.c:835-874` and the exit wait of
+/// [`Loader::run`] under the reap-and-relaunch rule of `net_server.c:836-875` and the exit wait of
 /// `main.c:538-595`, as one supervising task.
 ///
 /// A loader task that ends on its own has seen the daemon's exit flag, which is C's
@@ -1235,7 +1235,7 @@ pub async fn supervise(loader: Loader, root: PathBuf) {
         match loader_stop_action(state.is_exiting(), last_restart.map(|at| at.elapsed())) {
             LoaderStop::Asked => return,
             LoaderStop::Fatal => {
-                // `net_server.c:857-861`: the code is what tells the parent's tail that a server
+                // `net_server.c:858-862`: the code is what tells the parent's tail that a server
                 // which ran gave up, as opposed to one that never started. C's second `-2` site is
                 // a relaunch that cannot be forked (`818`), which a spawned task has no
                 // equivalent of, and the loader's pool-not-attached line at

@@ -2,8 +2,8 @@
 //!
 //! Port of `src/section_list_display.c` plus the six list queries of
 //! `src/section_list_loader.c` (`query_section_articles` `981`, `locate_article_in_section`
-//! `:1084`, `last_article_in_section` `:1198`, `scan_unread_article_in_section` `:1240`,
-//! `scan_article_in_section_by_{uid,username,title}` `:1285`, `:1345`, `:1405`). The screen is
+//! `:1085`, `last_article_in_section` `:1199`, `scan_unread_article_in_section` `:1241`,
+//! `scan_article_in_section_by_{uid,username,title}` `:1286`, `:1346`, `:1406`). The screen is
 //! the list of `screen_list_rows()` rows under two header lines, the cursor a `>` in column 1;
 //! every key either moves that cursor, replaces the rows, or opens the article — which is the
 //! only place browsing marks a post read and the only place a thread gets starred. The page
@@ -79,7 +79,7 @@ pub const ROWS: usize = ARTICLE_LIMIT_PER_PAGE as usize;
 /// The first list row, `moveto(4 + i, 1)`.
 pub const FIRST_ROW: usize = 4;
 
-/// `BBS_section_list_load_interval` (`bbs.c:40`): how long a keyless listing may go before the
+/// `BBS_section_list_load_interval` (`bbs.c:51`): how long a keyless listing may go before the
 /// screen re-queries itself.
 pub const SECTION_LIST_LOAD_INTERVAL: i64 = 1;
 
@@ -142,7 +142,7 @@ pub enum BrowseError {
     SectionNotFound,
     /// `log_error("Forbid access to unauthorized section, sid=%d, uid=%d", …)` (`:729`).
     Forbidden { sid: i16, uid: i32 },
-    /// `log_debug("Invalid page_id=%d, not in range [0, %d)")` (`section_list_loader.c:1024`).
+    /// `log_debug("Invalid page_id=%d, not in range [0, %d)")` (`section_list_loader.c:1025`).
     OutOfRange { sid: i16, page_id: i32 },
     /// `log_error("article_cache_load(aid=%d, cid=%d, cols=%d) error", …)` (`src/section_list_display.c:946`).
     CacheLoad { aid: i32, cid: i32 },
@@ -215,7 +215,7 @@ impl Page {
     }
 }
 
-/// `query_section_articles` (`section_list_loader.c:981`): the page layout is `page_size`
+/// `query_section_articles` (`section_list_loader.c:982`): the page layout is `page_size`
 /// articles of the index followed by the sticky copies — the rows a window of
 /// `screen_list_rows()` can show.
 ///
@@ -307,7 +307,7 @@ pub fn view_position(page20: i32, offset20: i32, page_size: i32) -> (i32, i32) {
     (pos / page_size, pos % page_size)
 }
 
-/// The out-parameters of `locate_article_in_section` (`section_list_loader.c:1084`), still on
+/// The out-parameters of `locate_article_in_section` (`section_list_loader.c:1085`), still on
 /// the 20-per-page index the loader builds; [`view_position`] reads them back on the screen's
 /// grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -427,7 +427,7 @@ pub fn locate_article(
     })
 }
 
-/// `last_article_in_section` (`section_list_loader.c:1198`): the newest post still on show, walked back from the
+/// `last_article_in_section` (`section_list_loader.c:1199`): the newest post still on show, walked back from the
 /// tail of the section list. `None` is C's `0`, a board whose every article is hidden.
 pub fn last_article(board: &Board, section: &Section) -> Option<Artp> {
     let articles = board.articles();
@@ -438,7 +438,7 @@ pub fn last_article(board: &Board, section: &Section) -> Option<Artp> {
     articles.get(art).filter(|a| a.visible).map(|_| art)
 }
 
-/// `scan_unread_article_in_section` (`section_list_loader.c:1240`): forward from `cur`, over the end of the list,
+/// `scan_unread_article_in_section` (`section_list_loader.c:1241`): forward from `cur`, over the end of the list,
 /// for the first post someone else wrote that this reader has not seen.
 pub fn scan_unread(board: &Board, cur: Artp, uid: i32, view_log: &ViewLog) -> Option<Artp> {
     let articles = board.articles();
@@ -453,13 +453,13 @@ pub fn scan_unread(board: &Board, cur: Artp, uid: i32, view_log: &ViewLog) -> Op
     None
 }
 
-/// `scan_article_in_section_by_uid` (`section_list_loader.c:1285`). `direction >= 0` walks the newer posts,
+/// `scan_article_in_section_by_uid` (`section_list_loader.c:1286-1344`). `direction >= 0` walks the newer posts,
 /// `< 0` the older.
 pub fn scan_by_uid(board: &Board, cur: Artp, direction: i32, uid: i32) -> Option<Artp> {
     scan(board, cur, direction, |article| article.uid == uid)
 }
 
-/// `scan_article_in_section_by_username` (`section_list_loader.c:1345`), for an author that is not in the user list
+/// `scan_article_in_section_by_username` (`section_list_loader.c:1346`), for an author that is not in the user list
 /// any more: C's `strcasecmp`, which for the ASCII-only username buffer is a lower-case
 /// compare.
 pub fn scan_by_username(board: &Board, cur: Artp, direction: i32, username: &str) -> Option<Artp> {
@@ -469,7 +469,7 @@ pub fn scan_by_username(board: &Board, cur: Artp, direction: i32, username: &str
     })
 }
 
-/// `scan_article_in_section_by_title` (`section_list_loader.c:1405`): C's `strcasestr`, a case-insensitive
+/// `scan_article_in_section_by_title` (`section_list_loader.c:1406-1464`): C's `strcasestr`, a case-insensitive
 /// substring of the title.
 pub fn scan_by_title(board: &Board, cur: Artp, direction: i32, title: &str) -> Option<Artp> {
     let needle = title.to_lowercase();
@@ -1780,7 +1780,7 @@ impl Listing {
         }
     }
 
-    /// The `VIEW_ARTICLE` arm (`:944-1188`): the reader, the keys its pager hands back, and the
+    /// The `VIEW_ARTICLE` arm (`:944-1189`): the reader, the keys its pager hands back, and the
     /// row the cursor ends on. `loop` is C's `do … while (loop)`, which keeps the reader open
     /// after a move that landed on another post.
     async fn read_article(

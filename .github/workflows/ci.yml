@@ -144,9 +144,13 @@ jobs:
         test "$(stat -c %a "${stage}/usr/local/lbbs/var")" = 750
         test -d "${stage}/usr/local/lbbs/var/gen_ex"
         test -f "${stage}/usr/local/lbbs/conf/lbbs.service"
+        test -f "${stage}/usr/local/lbbs/conf/lbbs-innbbsd.service"
         test -f "${stage}/etc/systemd/system/lbbs.service"
+        test -f "${stage}/etc/systemd/system/lbbs-innbbsd.service"
+        test -x "${stage}/usr/local/lbbs/bin/innbbsd"
         test -f "${stage}/etc/logrotate.d/lbbs"
         grep -qx 'ExecStart=/usr/local/lbbs/bin/bbsd -f' "${stage}/etc/systemd/system/lbbs.service"
+        grep -qx 'ExecStart=/usr/local/lbbs/bin/innbbsd -f' "${stage}/etc/systemd/system/lbbs-innbbsd.service"
         # the EULA clock is data/eula.txt's mtime, so a second install must leave an unchanged
         # file exactly where the operator or a previous install left it, and must carry the
         # source stamp when it does copy
@@ -161,4 +165,6 @@ jobs:
         utils/install.sh --uninstall --prefix /usr/local/lbbs --destdir "${stage}" \
         	--systemd-dir /etc/systemd/system --logrotate-dir /etc/logrotate.d
         test ! -e "${stage}/usr/local/lbbs/bin/bbsd"
+        test ! -e "${stage}/usr/local/lbbs/bin/innbbsd"
         test ! -e "${stage}/etc/systemd/system/lbbs.service"
+        test ! -e "${stage}/etc/systemd/system/lbbs-innbbsd.service"
