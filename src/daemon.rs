@@ -159,7 +159,13 @@ pub const COPYRIGHT_INFO: &str = concat!(
 /// `arg_compile_info()`. The C answers come from configure; the Rust equivalents are what the
 /// crate actually depends on, so the six original keys are answered in place.
 pub fn compile_config() -> String {
-    let mut out = format!("{}\n", app_info());
+    format!("{}\n{}", app_info(), compile_flags())
+}
+
+/// The six configure answers shared by `bbsd` and `innbbsd` (`main.c:130-173`,
+/// `innbbsd_main.c:135-178`).
+pub fn compile_flags() -> String {
+    let mut out = String::new();
     for (key, value) in [
         // No shared objects: the crate links statically.
         ("--enable-shared", "no"),
@@ -174,7 +180,7 @@ pub fn compile_config() -> String {
             },
         ),
         (
-            "--with-debug",
+            "--enable-debug",
             if cfg!(debug_assertions) { "yes" } else { "no" },
         ),
         // tokio's IO driver is epoll(7) on Linux.

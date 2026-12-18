@@ -82,7 +82,7 @@ fn the_compile_config_answers_the_six_configure_keys() {
     for key in [
         "--enable-shared",
         "--enable-systemd",
-        "--with-debug",
+        "--enable-debug",
         "--with-epoll",
         "--with-mariadb",
         "--with-sysv",

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-//! innbbsd — the standalone NNTP bridge (`utils/innbbsd/`, C `INNBBSD_VERSION` 2.0.0, `v1.13.0`).
+//! innbbsd — the standalone NNTP bridge (`utils/innbbsd/`, C `INNBBSD_VERSION` 2.0.0, `v1.13.1`).
 //!
 //! A separate daemon from `bbsd`: it speaks NNTP on two sides (a passive listener on `innd_port`
 //! for peers that push articles, and an active round that POSTs/IHAVEs the BBS's own articles and

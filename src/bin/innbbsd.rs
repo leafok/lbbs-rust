@@ -67,7 +67,7 @@ fn parse_args(args: &[String]) -> Result<Result<Opts, ExitCode>, ()> {
             "--display-error-log" => o.error_log_redir = true,
             "-C" | "--compile-config" => {
                 eprintln!("{}", app_info());
-                eprint!("{USAGE}");
+                eprint!("{}", daemon::compile_flags());
                 return Ok(Err(ExitCode::SUCCESS));
             }
             _ => return Err(()),
