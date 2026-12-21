@@ -169,7 +169,7 @@ pub struct Section {
     pub ontop: Vec<Artp>,
     /// `MENU_SET ex_menu_set` (`section_list.h:79`): the board's digest menu, the parsed
     /// `var/gen_ex/<sid>` that `section_list_loader.c:322-339` swaps in. C re-attached its shared
-    /// memory per reader (`section_list_display.c:1757-1766`); the port shares the parsed tree
+    /// memory per reader (`section_list_display.c:2112-2121`); the port shares the parsed tree
     /// behind an `Arc`. `None` with a non-zero [`Section::ex_menu_tm`] is a failed `load_menu`.
     pub ex_menu_set: Option<std::sync::Arc<crate::menu::MenuSet>>,
     pub ex_menu_tm: i64,

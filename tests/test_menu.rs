@@ -263,6 +263,16 @@ fn the_text_field_keeps_spaces_and_the_name_does_not() {
         "(G) leave  the  BBS"
     );
 
+    // `tests/test_menu.c` v1.14.1: an item text holding a space is valid when its name is a
+    // space-free date, which is how the digest generator stores directory rows.
+    let dated = "%S_ONE\n%\n%menu M\nscreen 0, 0, S_ONE\n!.. 0, 0, 0, 0, \"2003.10.09\", \"Web Service\"\n%\n";
+    let set = MenuSet::parse(dated.as_bytes()).unwrap();
+    assert_eq!(
+        (set.items[0].name.as_str(), set.items[0].text.as_str()),
+        ("2003.10.09", "Web Service")
+    );
+    assert!(set.items[0].submenu);
+
     // The text search starts at the first quote after the name, so junk in between is
     // swallowed — and junk after the text is the fatal extra content.
     let between =

@@ -1,4 +1,5 @@
 use super::*;
+use crate::menu::MenuReturn;
 use crate::roster::Roster;
 use crate::term::Pipe;
 
@@ -175,7 +176,7 @@ fn a_sticky_list_can_span_the_page_break() {
     assert_eq!(page.page_count, 2);
 }
 
-/// `section_list_locate` (`section_list_display.c:126`): a position counted twenty to the
+/// `section_list_locate` (`section_list_display.c:128`): a position counted twenty to the
 /// page becomes the window's page and row, which is what `KEY_RESIZE` re-derives.
 #[test]
 fn a_twenty_row_index_position_maps_onto_the_window_grid() {
@@ -186,7 +187,7 @@ fn a_twenty_row_index_position_maps_onto_the_window_grid() {
     assert_eq!(view_position(3, 0, 10), (6, 0));
 }
 
-/// `section_list_display.c:960-993`: the first key read applies the transport's new size,
+/// `section_list_display.c:1018-1051`: the first key read applies the transport's new size,
 /// answers `KEY_RESIZE`, and the list repaints at the new grid — the page is rebuilt around
 /// the selected row, so a 30-row window shows 26 rows of the same page.
 #[tokio::test]
@@ -231,7 +232,7 @@ fn shown_aids(board: &Board, listing: &Listing) -> Vec<i32> {
         .collect()
 }
 
-/// `section_list_display.c:960-993` with the helper answering `0` (`:106-109`): a window whose
+/// `section_list_display.c:1018-1051` with the helper answering `0` (`108-111`): a window whose
 /// row count is the one the page was built for repaints its frame and leaves the rows alone —
 /// the re-read the old arm ran unconditionally is what C dropped.
 #[tokio::test]
@@ -284,8 +285,8 @@ async fn a_wider_window_of_the_same_height_keeps_the_page_on_screen() {
     );
 }
 
-/// `section_list_display.c:1615-1627`: the prompt took a window resize, and since
-/// `section_list_locate` maps the match onto the window's grid (`:132`), a search that lands on
+/// `section_list_display.c:1633-1645`: the prompt took a window resize, and since
+/// `section_list_locate` maps the match onto the window's grid (`134`), a search that lands on
 /// the page number the cursor already holds still re-reads its rows — the page itself moved.
 #[tokio::test]
 async fn a_search_answered_in_a_taller_window_requeries_on_the_new_grid() {
@@ -337,7 +338,7 @@ async fn a_search_answered_in_a_taller_window_requeries_on_the_new_grid() {
     assert_eq!(shown.len(), 26);
 }
 
-/// `section_list_display.c:1641-1647`: the repaint follows the read, not the match, so a search
+/// `section_list_display.c:1659-1665`: the repaint follows the read, not the match, so a search
 /// cancelled at the prompt still puts the heading back over the notice the resize left there.
 #[tokio::test]
 async fn a_cancelled_search_repaints_the_heading_the_prompt_overwrote() {
@@ -1348,7 +1349,7 @@ fn type_later(client: Pipe, delay: u64, keys: &[u8]) -> tokio::task::JoinHandle<
     })
 }
 
-/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1391`
+/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1409`
 /// with `query_user_info_by_uid` answering 0).
 #[tokio::test]
 async fn the_author_key_of_a_row_no_roster_holds_says_so() {
@@ -1378,7 +1379,7 @@ async fn the_author_key_of_a_row_no_roster_holds_says_so() {
     assert!(drawn.contains("按任意键继续"), "{drawn}");
 }
 
-/// `u` (`section_list_display.c:1692-1699`): the search screen prompts, and a prefix nothing
+/// `u` (`section_list_display.c:1710-1717`): the search screen prompts, and a prefix nothing
 /// starts with is answered where it was typed.
 #[tokio::test]
 async fn the_search_key_prompts_and_answers_a_prefix_nothing_matches() {
@@ -1414,25 +1415,106 @@ async fn the_search_key_prompts_and_answers_a_prefix_nothing_matches() {
     assert!(!drawn.contains("存在多个匹配的用户"), "{drawn}");
 }
 
-/// The digest tree `gen_ex_list` writes for board 1: the screen every block points at, the
-/// board's root directory, and the one post it holds. An article item's name is its `AID`,
-/// which is what `VIEW_EX_ARTICLE` is handed as its parameter.
+/// The digest tree `gen_ex_list` writes for board 1 since v1.14.1: the empty `S_EX_DIR` screen
+/// the daemon renders itself, the board's root directory, and the one post it holds. An article
+/// item's name is its `AID`; the row title comes from the article block.
 fn ex_menu_set() -> crate::menu::MenuSet {
     crate::menu::MenuSet::parse(
-            concat!(
-                "%S_EX_DIR\n",
-                "  返回[\x1b[1;32m←\x1b[0;37m] 进入[\x1b[1;32m→\x1b[0;37m]\n",
-                "%\n",
-                "%menu M_EX_1_0\n",
-                "title       0, 0, \"精华区 > 测试板\"\n",
-                "screen      2, 0, S_EX_DIR\n",
-                "page        4, 1, 20\n",
-                "@VIEW_EX_ARTICLE   4, 4, 1, 0, \"100\", \"    100  title 100                          2023.11.14\"\n",
-                "%\n",
-            )
-            .as_bytes(),
+        concat!(
+            "%S_EX_DIR\n",
+            "%\n",
+            "%menu M_EX_1_0\n",
+            "title       0, 0, \"精华区 > 测试板\"\n",
+            "screen      0, 0, S_EX_DIR\n",
+            "page        0, 0, 0\n",
+            "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"100\", \"\"\n",
+            "%\n",
         )
-        .expect("the fixture must parse")
+        .as_bytes(),
+    )
+    .expect("the fixture must parse")
+}
+
+/// The v1.14.1 digest tree with two sub-directories and three posts.
+fn ex_nested_menu_set() -> crate::menu::MenuSet {
+    crate::menu::MenuSet::parse(
+        concat!(
+            "%S_EX_DIR\n",
+            "%\n",
+            "%menu M_EX_1_0\n",
+            "title       0, 0, \"精华区 > Root\"\n",
+            "screen      0, 0, S_EX_DIR\n",
+            "page        0, 0, 0\n",
+            "!M_EX_1_1   0, 0, 0, 0, \"2003.10.09\", \"“华山之家”\"\n",
+            "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"101\", \"\"\n",
+            "!M_EX_1_2   0, 0, 0, 0, \"2003.10.16\", \"普通目录\"\n",
+            "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"102\", \"\"\n",
+            "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"103\", \"\"\n",
+            "%\n",
+            "%menu M_EX_1_1\n",
+            "title       0, 0, \"精华区 > “华山之家”\"\n",
+            "screen      0, 0, S_EX_DIR\n",
+            "page        0, 0, 0\n",
+            "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"103\", \"\"\n",
+            "%\n",
+            "%menu M_EX_1_2\n",
+            "title       0, 0, \"精华区 > 普通目录\"\n",
+            "screen      0, 0, S_EX_DIR\n",
+            "page        0, 0, 0\n",
+            "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"101\", \"\"\n",
+            "%\n",
+        )
+        .as_bytes(),
+    )
+    .expect("the nested fixture must parse")
+}
+
+/// A board with the three digest posts, each with its cache file, in a temp root.
+fn ex_nested_session(name: &str) -> (Session, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("lbbs-ex-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR)).unwrap();
+
+    let articles: Vec<Article> = (101..=103)
+        .map(|aid| {
+            let mut article = Article {
+                aid,
+                cid: 9000 + aid - 100,
+                title: format!("Ex {aid}"),
+                sub_dt: 1_065_657_600,
+                visible: true,
+                ..post(aid)
+            };
+            if aid == 102 {
+                article.attachment_count = 1;
+            }
+            article
+        })
+        .collect();
+    let mut board = board_with(&articles);
+    {
+        let section = board.section_mut(1).expect("section");
+        section.ex_menu_tm = NOW;
+        section.ex_menu_set = Some(std::sync::Arc::new(ex_nested_menu_set()));
+    }
+
+    let mut session = crate::session::offline_session();
+    session.root = root.clone();
+    let dir = root.join(VAR_ARTICLE_CACHE_DIR);
+    for article in &articles {
+        cache::generate(
+            &dir.to_string_lossy(),
+            "MyBBS",
+            "www.bbs.test",
+            article,
+            board.section(1).expect("section"),
+            format!("cache {}\n", article.aid).as_bytes(),
+            "203.0.113.7",
+        )
+        .expect("the cache file must be written");
+    }
+    *session.state.board_mut() = board;
+    (session, root)
 }
 
 /// A board whose digest tree is loaded and whose post has a cache file, in a temp server root
@@ -1457,8 +1539,8 @@ fn digest_session(name: &str) -> (Session, std::path::PathBuf) {
 
     let mut session = crate::session::offline_session();
     session.root = root.clone();
-    // The generated digest items ask for the `P_USER` bit — the `1` of their `…, 4, 1, 0`
-    // fields — which a guest does not hold, and a menu of hidden items is C's 没有可选项.
+    // The generated fixture asks no privilege; the bit is kept so a test adding a filtered
+    // item still sees it.
     session.privs.g_priv |= crate::privilege::P_USER;
     let dir = root.join(VAR_ARTICLE_CACHE_DIR);
     cache::generate(
@@ -1476,7 +1558,7 @@ fn digest_session(name: &str) -> (Session, std::path::PathBuf) {
     (session, root)
 }
 
-/// `section_list_display.c:1748-1755`: a board the generator never stamped is not an empty
+/// `section_list_display.c:2103-2110`: a board the generator never stamped is not an empty
 /// digest tree — it is one line and a key press, and the menu never opens.
 #[tokio::test]
 async fn a_board_that_was_never_stamped_says_its_digest_is_closed() {
@@ -1502,9 +1584,8 @@ async fn a_board_that_was_never_stamped_says_its_digest_is_closed() {
     assert!(!drawn.contains("精华区 > 测试板"), "{drawn}");
 }
 
-/// The whole `LIST_EX_SECTION` visit: the tree draws, `Enter` runs the item's
-/// `VIEW_EX_ARTICLE` through the same dispatch table the main menu uses, and the two Escapes
-/// that follow leave the reader and then the tree.
+/// The whole `LIST_EX_SECTION` visit: the native digest directory draws, `Enter` opens the
+/// article under the cursor, and the two Escapes that follow leave the reader and the tree.
 #[tokio::test]
 async fn a_digest_item_reads_its_post_and_hands_the_tree_back() {
     use crate::term::{ByteIo, Pipe, Terminal};
@@ -1540,6 +1621,290 @@ async fn a_digest_item_reads_its_post_and_hands_the_tree_back() {
     assert!(!drawn.contains("回复[\x1b[32mr\x1b[33m]"), "{drawn}");
 
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The row text a `moveto(row, 1)` wrote, up to the next escape sequence.
+fn drawn_row(wire: &str, row: usize) -> String {
+    let marker = format!("\x1b[{row};1H");
+    let Some(pos) = wire.rfind(&marker) else {
+        return String::new();
+    };
+    let rest = &wire[pos + marker.len()..];
+    let end = rest.find('\x1b').unwrap_or(rest.len());
+    rest[..end].to_string()
+}
+
+/// `section_list_display.c:645-664`: the digest article reader's own bar and article-at-a-time
+/// navigation, mirrored from `tests/test_section_list_display.c`.
+#[test]
+fn the_digest_directory_article_reader_has_its_own_bar_and_keys() {
+    let mut ctx = DisplayCtx::default();
+    let mut key = 0;
+    assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 0);
+    assert_eq!(key, 0);
+    assert_eq!(
+        ctx.msg,
+        "| 返回[\x1b[32m←\x1b[33m,\x1b[32mESC\x1b[33m] 切换[\x1b[32m↑\x1b[33m/\x1b[32m↓\x1b[33m] 移动[\x1b[32mPgUp\x1b[33m/\x1b[32mPgDn\x1b[33m] 帮助[\x1b[32mh\x1b[33m] |"
+    );
+
+    let mut ctx = DisplayCtx::default();
+    ctx.reach_end = true;
+    let mut key = KEY_DOWN;
+    assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 1);
+    assert_eq!(key, KEY_DOWN);
+
+    let mut ctx = DisplayCtx::default();
+    ctx.reach_begin = true;
+    let mut key = KEY_PGUP;
+    assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 1);
+    assert_eq!(
+        key, KEY_UP,
+        "ex page up at the head steps to the previous article"
+    );
+
+    let mut ctx = DisplayCtx::default();
+    let mut key = KEY_UP;
+    assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 0);
+    assert_eq!(key, KEY_UP);
+
+    let mut ctx = DisplayCtx::default();
+    let mut key = KEY_LOWER_J;
+    assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 1);
+    assert_eq!(key, KEY_DOWN);
+    let mut key = KEY_LOWER_K;
+    assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 1);
+    assert_eq!(key, KEY_UP);
+
+    let mut key = KEY_CTRL_A;
+    assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 1);
+    let mut key = KEY_R;
+    assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 0);
+}
+
+/// `section_list_display.c:1902-2047`: the digest directory draws its own 80-column rows,
+/// taking directory dates from the item name, names from the item text, and article titles and
+/// attachment markers from the article block.
+#[tokio::test]
+async fn the_digest_directory_renders_its_rows_natively() {
+    use crate::term::{ByteIo, Pipe, Terminal};
+
+    let (mut session, root) = ex_nested_session("native");
+    let (mut client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    client.push(b"\x1b");
+
+    let opened = tokio::time::timeout(
+        Duration::from_secs(5),
+        list_ex_dir(&mut term, &mut session, 1),
+    )
+    .await
+    .expect("the digest exits on Escape");
+    assert!(opened);
+    let fixed = term.fixed_width();
+    let drawn = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    assert!(drawn.contains("精华区 > Root"), "{drawn}");
+    assert!(drawn.contains(">  [目录]  “华山之家”"), "{drawn}");
+    assert!(drawn.contains("普通目录"), "{drawn}");
+    assert!(drawn.contains("Ex 101"), "{drawn}");
+    assert!(drawn.contains("102 @"), "{drawn}");
+    assert!(drawn.contains("2003.10.09"), "{drawn}");
+    assert!(drawn.contains("2003.10.16"), "{drawn}");
+    assert!(
+        drawn.contains("[第\x1b[36m1\x1b[33m/\x1b[36m1\x1b[33m页]"),
+        "{drawn}"
+    );
+
+    for row in [4usize, 5, 6, 7] {
+        let text = drawn_row(&drawn, row);
+        assert!(
+            crate::text::display_width(text.as_bytes(), true, fixed) == 80,
+            "row {row} is 80 columns: {text:?}"
+        );
+        assert!(
+            text.ends_with("2003.10.09") || text.ends_with("2003.10.16"),
+            "row {row}: {text:?}"
+        );
+    }
+    assert_eq!(
+        drawn_row(&drawn, 4).trim_end().ends_with("2003.10.09"),
+        true
+    );
+    assert!(
+        drawn_row(&drawn, 7).contains("102 @"),
+        "{:?}",
+        drawn_row(&drawn, 7)
+    );
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `section_list_ex_dir_display`: a directory item opens its submenu, `Left` returns to the
+/// parent cursor, and the parent title comes back.
+#[tokio::test]
+async fn a_digest_directory_opens_a_submenu_and_returns_to_its_parent() {
+    use crate::term::{ByteIo, Pipe, Terminal};
+
+    let (mut session, root) = ex_nested_session("submenu");
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let typed = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b"\r");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b"\x1b[D");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b"\x1b");
+        client
+    });
+
+    let opened = tokio::time::timeout(
+        Duration::from_secs(5),
+        list_ex_dir(&mut term, &mut session, 1),
+    )
+    .await
+    .expect("the digest exits on Escape");
+    assert!(opened);
+    let mut client = typed.await.unwrap();
+    let drawn = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    assert!(drawn.contains("精华区 > “华山之家”"), "{drawn}");
+    assert!(drawn.contains("Ex 103"), "{drawn}");
+    assert!(drawn.contains(">  [目录]  “华山之家”"), "{drawn}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `section_list_ex_article_display`: Down at the end of an article moves to the next digest
+/// article, Left returns to the directory with that article selected, and Ctrl-A stays on the
+/// same article.
+#[tokio::test]
+async fn a_digest_article_steps_to_the_next_and_returns_to_the_directory() {
+    use crate::term::{ByteIo, Pipe, Terminal};
+
+    let (mut session, root) = ex_nested_session("step");
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let typed = tokio::spawn(async move {
+        for key in [
+            b"\x1b[B".as_slice(),
+            b"\r".as_slice(),
+            b"\x1b[B".as_slice(),
+            b"\x1b[D".as_slice(),
+            b"\x1b".as_slice(),
+        ] {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            client.push(key);
+        }
+        client
+    });
+
+    let opened = tokio::time::timeout(
+        Duration::from_secs(8),
+        list_ex_dir(&mut term, &mut session, 1),
+    )
+    .await
+    .expect("the digest exits on Escape");
+    assert!(opened);
+    let mut client = typed.await.unwrap();
+    let drawn = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    assert!(drawn.contains("cache 101"), "{drawn}");
+    assert!(drawn.contains("cache 102"), "{drawn}");
+    assert!(
+        drawn.contains("\x1b[7;1H>"),
+        "the cursor follows the next article: {drawn}"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// An empty digest directory pauses on `没有可选项` and then leaves.
+#[tokio::test]
+async fn an_empty_digest_directory_says_so_and_leaves() {
+    use crate::term::{ByteIo, Pipe, Terminal};
+
+    let root = std::env::temp_dir().join(format!("lbbs-ex-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR)).unwrap();
+    let mut board = board_with(&[]);
+    let set = crate::menu::MenuSet::parse(
+        b"%S_EX_DIR\n%\n%menu M_EX_1_0\ntitle 0, 0, \"Empty\"\nscreen 0, 0, S_EX_DIR\npage 0, 0, 0\n%\n",
+    )
+    .expect("fixture parses");
+    {
+        let section = board.section_mut(1).expect("section");
+        section.ex_menu_tm = NOW;
+        section.ex_menu_set = Some(std::sync::Arc::new(set));
+    }
+    let mut session = crate::session::offline_session();
+    session.root = root.clone();
+    *session.state.board_mut() = board;
+
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let typed = type_later(client, 250, b" ");
+
+    let opened = tokio::time::timeout(
+        Duration::from_secs(5),
+        list_ex_dir(&mut term, &mut session, 1),
+    )
+    .await
+    .expect("the notice ends on its key");
+    assert!(opened);
+    let mut client = typed.await.unwrap();
+    let drawn = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert!(drawn.contains("没有可选项"), "{drawn}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Moving past the rows on page one repaints the digest directory at page two, with the page
+/// counter in the footer.
+#[tokio::test]
+async fn a_long_digest_directory_pages_and_keeps_the_counter() {
+    use crate::term::{ByteIo, Pipe, Terminal};
+
+    let (mut session, root) = ex_nested_session("paging");
+    let rows = term_rows(&mut session).await;
+    let items: String = (0..rows + 2)
+        .map(|_| "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"101\", \"\"\n")
+        .collect();
+    let set = crate::menu::MenuSet::parse(
+        format!(
+            "%S_EX_DIR\n%\n%menu M_EX_1_0\ntitle 0, 0, \"Long\"\nscreen 0, 0, S_EX_DIR\npage 0, 0, 0\n{items}%\n"
+        )
+        .as_bytes(),
+    )
+    .expect("fixture parses");
+    session
+        .state
+        .board_mut()
+        .section_mut(1)
+        .expect("section")
+        .ex_menu_set = Some(std::sync::Arc::new(set));
+
+    let (mut client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    for _ in 0..rows {
+        client.push(b"\x1b[B");
+    }
+    client.push(b"\x1b");
+
+    let opened = tokio::time::timeout(
+        Duration::from_secs(5),
+        list_ex_dir(&mut term, &mut session, 1),
+    )
+    .await
+    .expect("the digest exits on Escape");
+    assert!(opened);
+    let drawn = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert!(
+        drawn.contains("[第\x1b[36m2\x1b[33m/\x1b[36m2\x1b[33m页]"),
+        "{drawn}"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+async fn term_rows(_session: &mut Session) -> usize {
+    crate::term::Terminal::new(crate::term::ByteIo::Pipe(crate::term::Pipe::new().1)).list_rows()
 }
 
 /// `menu_proc.c:306-311`: the parameter is a board name, and a name the pool does not have is
@@ -1621,7 +1986,7 @@ async fn a_digest_post_that_is_not_there_leaves_the_screen_alone() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// `section_list_display.c:812-819` (`b3d1d27`): a saved position whose post has left the pool is
+/// `section_list_display.c:870-877` (`b3d1d27`): a saved position whose post has left the pool is
 /// forgotten and the board opens at its head. It used to be C's `-3`, which closed the list the
 /// reader had just asked to see.
 #[tokio::test]

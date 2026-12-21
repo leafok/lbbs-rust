@@ -9,80 +9,53 @@ fn a_directory_block_names_itself_by_sid_and_fid() {
     assert_eq!(
         menu_header(18, 0, "水区"),
         "#---------------------------------------------------------------------\n\
-             %menu M_EX_18_0\n\
-             title       0, 0, \"精华区 > 水区\"\n\
-             screen      2, 0, S_EX_DIR\n\
-             page        4, 1, 20\n"
+         %menu M_EX_18_0\n\
+         title       0, 0, \"精华区 > 水区\"\n\
+         screen      0, 0, S_EX_DIR\n\
+         page        0, 0, 0\n"
     );
 }
 
 #[test]
-fn a_directory_line_keeps_the_raw_path_and_pads_the_name() {
-    // `gen_ex_list.php:37-44`: six cells of `老站务` leave forty-nine of padding.
+fn a_directory_line_stores_the_date_in_name_and_the_display_name_in_text() {
+    // `gen_ex_list.php:38-45`: spaces stay in the text field, so only the date and the
+    // escaped name are written.
     assert_eq!(
-        dir_item(
-            18,
-            23,
-            "精华区/老站务/",
-            "老站务",
-            &dt("2026-01-02 03:04:05"),
-            4
-        )
-        .unwrap(),
-        format!(
-            "!M_EX_18_23   4, 4, 1, 0, \"精华区/老站务/\", \" [目录]  老站务{} 2026.01.02\"\n",
-            " ".repeat(49)
-        )
+        dir_item(18, 23, "老 站务", &dt("2026-01-02 03:04:05")),
+        "!M_EX_18_23   0, 0, 0, 0, \"2026.01.02\", \"老 站务\"\n"
     );
-}
-
-#[test]
-fn an_article_line_right_aligns_the_number_over_seven_cells() {
-    // `gen_ex_list.php:66-74`: six digits take one space, four cells of title take fifty-one.
     assert_eq!(
-        article_item(472407, "标题", &dt("2026-11-20 08:09:10"), 0).unwrap(),
-        format!(
-            "@VIEW_EX_ARTICLE   0, 4, 1, 0, \"472407\", \" 472407  标题{} 2026.11.20\"\n",
-            " ".repeat(51)
-        )
+        dir_item(18, 24, "say \"hi\"", &dt("2026-01-02 03:04:05")),
+        "!M_EX_18_24   0, 0, 0, 0, \"2026.01.02\", \"say \\\"hi\\\"\"\n"
     );
-}
-
-#[test]
-fn a_small_aid_is_padded_more_than_a_large_one() {
-    // Six spaces in front of a one-digit number, none in front of a seven-digit one.
-    assert!(
-        article_item(1, "t", &None, 0)
-            .unwrap()
-            .starts_with("@VIEW_EX_ARTICLE   0, 4, 1, 0, \"1\", \"      1  t")
-    );
-    assert!(
-        article_item(1234567, "t", &None, 0)
-            .unwrap()
-            .starts_with("@VIEW_EX_ARTICLE   0, 4, 1, 0, \"1234567\", \"1234567  t")
-    );
-}
-
-#[test]
-fn escaping_a_quote_does_not_recount_the_field() {
-    // PHP measures the fifty-five cells before the backslash appears, so the field grows.
     assert_eq!(
-        article_item(9, "\"x", &dt("2026-11-20 08:09:10"), 0).unwrap(),
-        format!(
-            "@VIEW_EX_ARTICLE   0, 4, 1, 0, \"9\", \"      9  \\\"x{} 2026.11.20\"\n",
-            " ".repeat(53)
-        )
+        menu_header(18, 0, "a \"q\""),
+        "#---------------------------------------------------------------------\n\
+         %menu M_EX_18_0\n\
+         title       0, 0, \"精华区 > a \\\"q\\\"\"\n\
+         screen      0, 0, S_EX_DIR\n\
+         page        0, 0, 0\n"
+    );
+}
+
+#[test]
+fn an_article_line_is_just_the_view_action_and_its_aid() {
+    assert_eq!(
+        article_item(472407),
+        "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"472407\", \"\"\n"
+    );
+    assert_eq!(
+        article_item(1),
+        "@VIEW_EX_ARTICLE   0, 0, 0, 0, \"1\", \"\"\n"
     );
 }
 
 #[test]
 fn the_screen_block_is_the_php_bytes() {
-    assert!(SCREEN.starts_with(
-        "#---------------------------------------------------------------------\n%S_EX_DIR\n"
-    ));
-    assert!(SCREEN.contains("\x1b[44;37m    \x1b[1;37m编  号"));
-    assert!(SCREEN.ends_with(&format!("{}%\n", "\n".repeat(20))));
-    assert_eq!(SCREEN.len(), 318);
+    assert_eq!(
+        SCREEN,
+        "#---------------------------------------------------------------------\n%S_EX_DIR\n%\n"
+    );
 }
 
 #[test]

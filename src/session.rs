@@ -111,7 +111,7 @@ pub struct Session {
     pub view_log: ViewLog,
     /// `BBS_article_favor` (`article_favor.c:21`): the same shape for the starred threads.
     pub favor: FavorLog,
-    /// `section_aid_locations` (`section_list_display.c:44`): where this reader was last left
+    /// `section_aid_locations` (`section_list_display.c:46`): where this reader was last left
     /// in each board, keyed by `sid` instead of by the board's slot in the shared-memory pool.
     /// Loaded before the two tables above and written just after the goodbye file.
     pub aid_locations: HashMap<i16, i32>,
@@ -406,7 +406,7 @@ impl Session {
     }
 
     /// `snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid)`
-    /// (`section_list_display.c:1836`, `1783`): one file per account, guests (uid 0) included.
+    /// (`section_list_display.c:2360`, `1783`): one file per account, guests (uid 0) included.
     fn aid_locations_path(&self) -> PathBuf {
         self.root
             .join(VAR_SECTION_AID_LOC_DIR)
