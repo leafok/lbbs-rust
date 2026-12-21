@@ -155,6 +155,14 @@ fn a_thread_head_transships_and_the_re_prefix_stays() {
 }
 
 #[test]
+fn a_post_with_attachments_shows_an_at_marker_before_its_title() {
+    let mut article = post(12345, 1, "t");
+    article.attachment_count = 1;
+    let text = line(&article, false, &ViewLog::anonymous(), 2);
+    assert!(text.ends_with("11/2023@● t"), "{text}");
+}
+
+#[test]
 fn the_flag_reads_the_digest_the_lock_and_the_view_log() {
     let unseen = ViewLog::anonymous();
     let seen = ViewLog::from_base(2, vec![12345]);
@@ -307,7 +315,7 @@ fn a_star_whose_article_left_the_pool_is_dropped_and_the_page_survives() {
 
 #[tokio::test]
 async fn the_help_page_leaves_the_list_redrawn_behind_it() {
-    // `data/read_help.txt` is not under the offline session's root, so `display_file` reports
+    // `data/article_help.txt` is not under the offline session's root, so `display_file` reports
     // `KEY_NULL` without asking for a key: `h` alone must be enough to reach the redraw.
     let mut session = starred(&[101], &[post(101, 1, "t")]);
     let screen = run(&mut session, b"h\x1b").await;
@@ -316,7 +324,7 @@ async fn the_help_page_leaves_the_list_redrawn_behind_it() {
     assert_eq!(count(&screen, &row_marker(101)), 2);
 }
 
-/// `article_favor_display.c:277` and `422-442`: the first key read applies the transport's
+/// `article_favor_display.c:278` and `422-442`: the first key read applies the transport's
 /// new size, answers `KEY_RESIZE`, and the redraw arm rebuilds the page around the selected
 /// row — a 30-row window lists 26 stars a page instead of 20.
 #[tokio::test]

@@ -8,7 +8,7 @@
 //! leaves four differences worth naming:
 //!
 //! * A child counted itself, so `SYS_child_process_count` is the number of *user* processes and
-//!   the loader keeps its own `SYS_loader_process_count` (`common.c:108`, `net_server.c:822`): the
+//!   the loader keeps its own `SYS_loader_process_count` (`common.c:115`, `net_server.c:822`): the
 //!   gate at `net_server.c:1175` compares the children directly. [`Gateway::admit`] reserves the
 //!   slot for that number, and the loader task of this daemon is not counted by it at all.
 //! * C closes the accepted socket without a word when it refuses it. The port does the same,
@@ -67,7 +67,7 @@ const SID_MAX_LEN: usize = 32;
 /// address's count until the daemon restarted.
 pub struct Gateway {
     pub state: Arc<AppState>,
-    /// The directory `data/` and `var/` hang off, as in `main.c:229-241`.
+    /// The directory `data/` and `var/` hang off, as in `main.c:231-243`.
     pub root: std::path::PathBuf,
     limits: Mutex<PerIp>,
     /// `SYS_child_process_count`, the number the total gate compares against the limit the

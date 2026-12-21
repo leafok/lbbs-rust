@@ -148,7 +148,7 @@ async fn live_database_decodes_as_the_reference_types() {
 
     let sections = db.sections().await.unwrap();
     assert!(!sections.is_empty());
-    // One query for every board (`section_list_loader.c:89-96`), merged into the config order.
+    // One query for every board (`section_list_loader.c:237-244`), merged into the config order.
     let masters = db.masters().await.unwrap();
     let sids = sections.iter().map(|row| row.sid).collect::<Vec<i16>>();
     let lists = crate::db::master_lists(&sids, &masters);
@@ -204,7 +204,7 @@ async fn live_database_decodes_as_the_reference_types() {
     drop(tx);
 }
 
-/// `section_list_loader.c:117-127`: the merged master string is what one board shows, built by
+/// `section_list_loader.c:265-275`: the merged master string is what one board shows, built by
 /// walking the `(SID, rn)` rows with a single cursor.
 #[test]
 fn masters_merge_into_the_board_they_belong_to() {
@@ -233,7 +233,7 @@ fn masters_merge_into_the_board_they_belong_to() {
 
 /// The buffer is `(BBS_username_max_len + 1) * 3` bytes and every append is bounded by the room
 /// left in it, so a master that no longer fits is cut mid-name and loses its separator
-/// (`section_list_loader.c:125-126`). `user_list.username` is `varchar(20)`, wider than the 12
+/// (`section_list_loader.c:239`). `user_list.username` is `varchar(20)`, wider than the 12
 /// the budget assumes, which is what makes this reachable.
 #[test]
 fn a_master_past_the_buffer_is_cut_and_loses_its_space() {

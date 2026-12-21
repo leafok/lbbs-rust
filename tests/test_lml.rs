@@ -314,3 +314,40 @@ fn branch_paths_on_width_tabs_and_unclosed_constructs() {
     // A tag with a default parameter renders without an explicit parameter.
     assert!(render0("[image]").contains("图片"));
 }
+
+#[test]
+fn article_links_are_extracted_sorted_and_unique() {
+    // Repeated ids are collapsed, and malformed or non-positive ids are ignored.
+    assert_eq!(
+        extract_article_links(
+            b"a[article 34]b[ARTICLE 12 ]c[article 34]d[article 0]e[article x]f[article -5]g[article 56]h[/article]",
+            8,
+        ),
+        vec![12, 34, 56]
+    );
+
+    // An unclosed tag, a dangling close tag and an overflowing id contribute nothing.
+    assert_eq!(
+        extract_article_links(b"[article 21[article 999999999999[/article][article 22]", 8),
+        vec![22]
+    );
+
+    // Capacity bounds the collected tags, not the unique ones.
+    assert_eq!(
+        extract_article_links(b"[article 1][article 2][article 3]", 2),
+        vec![1, 2]
+    );
+
+    // `[plain]` and `[nolml]` disable tag parsing, so tags behind them are literal text.
+    assert_eq!(
+        extract_article_links(b"[article 7][plain][article 8][article 9]", 8),
+        vec![7]
+    );
+    assert_eq!(
+        extract_article_links(b"[article 10][nolml][article 11]", 8),
+        vec![10]
+    );
+
+    // Extracting does not change the normal rendering output.
+    assert_eq!(render0("[article 12]click[/article]"), "click（文章: 12）");
+}

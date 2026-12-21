@@ -26,20 +26,23 @@ use crate::paths::{
 
 /// `USER_ACTION_MAP` (`user_list.c:100`): the code a session writes into
 /// `user_online.current_action` and the label the roster screens show for it.
-pub const USER_ACTIONS: [(&str, &str); 14] = [
+pub const USER_ACTIONS: [(&str, &str); 17] = [
     ("ARTICLE_FAVOR", "浏览收藏"),
     ("BBS_NET", "站点穿梭"),
     ("CHICKEN", "电子小鸡"),
     ("EDIT_ARTICLE", "修改文章"),
     ("LOGIN", "进入大厅"),
+    ("MAIL_LIST", "查收信件"),
     ("MENU", "菜单选择"),
     ("POST_ARTICLE", "撰写文章"),
     ("REPLY_ARTICLE", "回复文章"),
+    ("SEND_MAIL", "寄语信鸽"),
     ("TOP10_MENU", "十大热门"),
     ("USER_LIST", "查花名册"),
     ("USER_ONLINE", "环顾四周"),
     ("VIEW_ARTICLE", "阅读文章"),
     ("VIEW_FILE", "查看文档"),
+    ("VIEW_MAIL", "查看信件"),
     ("WWW", "Web浏览"),
 ];
 
@@ -77,7 +80,7 @@ pub struct UserInfo {
 
 impl UserInfo {
     /// One row of the roster query. `id` is assigned by [`Roster::load`], which knows the
-    /// order; the buffers are the `strncpy` bounds of `user_list.c:206-222`.
+    /// order; the buffers are the `strncpy` bounds of `user_list.c:209-225`.
     fn from_row(id: i32, row: &UserRow) -> Self {
         Self {
             id,
@@ -231,7 +234,7 @@ fn cmp_username(prefix: &str, name: &str) -> Ordering {
 /// as no rows like every other range error here.
 fn page_window<T>(items: &[T], page_id: i32, page_size: i32) -> Option<&[T]> {
     let per_page = usize::try_from(page_size).ok()?;
-    // The C parameter test is `page_size <= 0` (`user_list.c:1113`), an invalid argument
+    // The C parameter test is `page_size <= 0` (`user_list.c:1116`), an invalid argument
     // rather than an empty page.
     if per_page == 0 {
         return None;
@@ -352,7 +355,7 @@ impl OnlineList {
         let Ok(start) = usize::try_from(start_id) else {
             return Vec::new();
         };
-        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1615`)
+        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1618`)
         // before its copy loop gives up; the empty answer is what that loop would have returned.
         let Some(rest) = self.index_uid.get(start..) else {
             return Vec::new();

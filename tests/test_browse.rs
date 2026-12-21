@@ -132,7 +132,7 @@ fn an_empty_board_has_a_page_of_nothing() {
     assert_eq!(page.ontop_start_offset, ROWS as i32);
 }
 
-/// `query_section_articles` reads `page_size` from the window (`section_list_loader.c:982`),
+/// `query_section_articles` reads `page_size` from the window (`section_list_loader.c:1266`),
 /// so a 30-row window's 26 rows per page hold a different set than the 20-row grid did.
 #[test]
 fn a_page_is_as_tall_as_the_window_it_is_drawn_in() {
@@ -175,7 +175,7 @@ fn a_sticky_list_can_span_the_page_break() {
     assert_eq!(page.page_count, 2);
 }
 
-/// `section_list_locate` (`section_list_display.c:125`): a position counted twenty to the
+/// `section_list_locate` (`section_list_display.c:126`): a position counted twenty to the
 /// page becomes the window's page and row, which is what `KEY_RESIZE` re-derives.
 #[test]
 fn a_twenty_row_index_position_maps_onto_the_window_grid() {
@@ -186,7 +186,7 @@ fn a_twenty_row_index_position_maps_onto_the_window_grid() {
     assert_eq!(view_position(3, 0, 10), (6, 0));
 }
 
-/// `section_list_display.c:877-910`: the first key read applies the transport's new size,
+/// `section_list_display.c:960-993`: the first key read applies the transport's new size,
 /// answers `KEY_RESIZE`, and the list repaints at the new grid — the page is rebuilt around
 /// the selected row, so a 30-row window shows 26 rows of the same page.
 #[tokio::test]
@@ -231,7 +231,7 @@ fn shown_aids(board: &Board, listing: &Listing) -> Vec<i32> {
         .collect()
 }
 
-/// `section_list_display.c:877-910` with the helper answering `0` (`:105-108`): a window whose
+/// `section_list_display.c:960-993` with the helper answering `0` (`:106-109`): a window whose
 /// row count is the one the page was built for repaints its frame and leaves the rows alone —
 /// the re-read the old arm ran unconditionally is what C dropped.
 #[tokio::test]
@@ -284,8 +284,8 @@ async fn a_wider_window_of_the_same_height_keeps_the_page_on_screen() {
     );
 }
 
-/// `section_list_display.c:1520-1532`: the prompt took a window resize, and since
-/// `section_list_locate` maps the match onto the window's grid (`:131`), a search that lands on
+/// `section_list_display.c:1615-1627`: the prompt took a window resize, and since
+/// `section_list_locate` maps the match onto the window's grid (`:132`), a search that lands on
 /// the page number the cursor already holds still re-reads its rows — the page itself moved.
 #[tokio::test]
 async fn a_search_answered_in_a_taller_window_requeries_on_the_new_grid() {
@@ -337,7 +337,7 @@ async fn a_search_answered_in_a_taller_window_requeries_on_the_new_grid() {
     assert_eq!(shown.len(), 26);
 }
 
-/// `section_list_display.c:1546-1552`: the repaint follows the read, not the match, so a search
+/// `section_list_display.c:1641-1647`: the repaint follows the read, not the match, so a search
 /// cancelled at the prompt still puts the heading back over the notice the resize left there.
 #[tokio::test]
 async fn a_cancelled_search_repaints_the_heading_the_prompt_overwrote() {
@@ -725,6 +725,159 @@ fn a_pinned_row_replaces_the_number_with_the_notice_marker() {
 }
 
 #[test]
+fn a_post_with_attachments_shows_an_at_marker_after_the_time() {
+    let view_log = ViewLog::anonymous();
+    let favor = FavorLog::anonymous();
+    let env = RowEnv {
+        uid: 2,
+        view_log: &view_log,
+        favor: &favor,
+        display_nickname: false,
+        topic_tid: -1,
+        fixed: false,
+        now: NOW,
+    };
+    let plain = post(12345);
+    let time = row_time(plain.sub_dt, env.now);
+    let with_att = Article {
+        attachment_count: 1,
+        ..plain.clone()
+    };
+
+    assert!(
+        row_line(&plain, false, &env).contains(&format!("{time} ● title 12345")),
+        "no attachment leaves a space before the title"
+    );
+    for sticky in [false, true] {
+        let line = row_line(&with_att, sticky, &env);
+        assert!(
+            line.contains(&format!("{time}@● title 12345")),
+            "sticky={sticky}: {line}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn opening_the_aid_of_a_deleted_post_hands_it_to_the_deleted_viewer() {
+    let mut hidden = post(101);
+    hidden.visible = false;
+    hidden.cid = 55;
+    let mut other_board_hidden = post(102);
+    other_board_hidden.visible = false;
+    other_board_hidden.sid = 2;
+
+    let board = {
+        let mut board = board_with(&[post(100), hidden]);
+        assert!(
+            board
+                .create_section(2, "other", "另一版", "master")
+                .is_some()
+        );
+        board
+            .append_article(&other_board_hidden)
+            .expect("append other board hidden");
+        board
+    };
+
+    let mut session = session::offline_session();
+    session.privs.g_priv |= S_LIST;
+    *session.state.board_mut() = board;
+
+    let listing = Listing::open(&mut session, "test", 101, ROWS as i32).expect("the board opens");
+    assert_eq!(listing.deleted_article, Some((101, 55)));
+
+    // A post hidden in another board is not this board's deleted viewer.
+    let listing = Listing::open(&mut session, "test", 102, ROWS as i32).expect("the board opens");
+    assert_eq!(listing.deleted_article, None);
+
+    // A visible post and a saved position (aid 0) take the ordinary list path.
+    assert_eq!(
+        Listing::open(&mut session, "test", 100, ROWS as i32)
+            .expect("the board opens")
+            .deleted_article,
+        None
+    );
+    assert_eq!(
+        Listing::open(&mut session, "test", 0, ROWS as i32)
+            .expect("the board opens")
+            .deleted_article,
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_deleted_post_reads_and_offers_its_link_page() {
+    use crate::term::ByteIo;
+
+    let root = std::env::temp_dir().join(format!("lbbs-deleted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR)).unwrap();
+
+    let mut article = Article {
+        aid: 100,
+        cid: 9001,
+        ..post(100)
+    };
+    article.visible = false;
+    let board = board_with(&[article.clone()]);
+    let dir = root.join(VAR_ARTICLE_CACHE_DIR);
+    cache::generate(
+        &dir.to_string_lossy(),
+        "MyBBS",
+        "www.bbs.test",
+        &article,
+        board.section(1).expect("section"),
+        "回收站里的帖子\n".as_bytes(),
+        "203.0.113.7",
+    )
+    .expect("the cache file must be written");
+
+    let mut session = session::offline_session();
+    session.root = root.clone();
+    session.privs.g_priv |= S_LIST;
+    *session.state.board_mut() = board;
+
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let typed = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(&[KEY_CTRL_A as u8]);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b" ");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b"\x1b");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client
+    });
+
+    tokio::time::timeout(
+        Duration::from_secs(8),
+        Listing::run(&mut term, &mut session, "test", 100),
+    )
+    .await
+    .expect("the deleted reader ends on Escape")
+    .expect("deleted view returns");
+
+    let mut client = typed.await.unwrap();
+    let screen = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert!(screen.contains("回收站里的帖子"), "{screen}");
+    assert!(screen.contains("没有附件或文章跳转"), "{screen}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_digest_pager_answers_ctrl_a_for_the_link_page() {
+    let mut ctx = DisplayCtx::default();
+    let mut ch = 0;
+    assert_eq!(ex_article_key_handler(&mut ch, &mut ctx), 0);
+    assert_eq!(ctx.msg, MSG_EX);
+
+    let mut ch = KEY_CTRL_A;
+    assert_eq!(ex_article_key_handler(&mut ch, &mut ctx), 1);
+    assert_eq!(ch, KEY_CTRL_A, "the key is left to stop the pager");
+}
+
+#[test]
 fn the_reader_keys_answer_with_the_move_they_stand_for() {
     let mut ctx = DisplayCtx::default();
     let mut topic_mode = false;
@@ -746,8 +899,8 @@ fn the_reader_keys_answer_with_the_move_they_stand_for() {
     assert_eq!(article_key_handler(&mut ch, &mut ctx, &mut topic_mode), 0);
     assert_eq!(ctx.msg, MSG_NORMAL);
 
-    // `r` leaves with the key itself, `=` and `\` likewise.
-    for key in [KEY_R, KEY_EQUAL, KEY_BACKSLASH] {
+    // `r` leaves with the key itself, `=` and `\` likewise, and Ctrl-A opens the link page.
+    for key in [KEY_R, KEY_EQUAL, KEY_BACKSLASH, KEY_CTRL_A] {
         let mut ch = key;
         assert_eq!(article_key_handler(&mut ch, &mut ctx, &mut topic_mode), 1);
         assert_eq!(ch, key);
@@ -1168,6 +1321,7 @@ fn listing_on(board: &Board, page: &Page) -> Listing {
         topic_mode: false,
         topic_tid: -1,
         title_search: String::new(),
+        deleted_article: None,
     }
 }
 
@@ -1194,7 +1348,7 @@ fn type_later(client: Pipe, delay: u64, keys: &[u8]) -> tokio::task::JoinHandle<
     })
 }
 
-/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1296`
+/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1391`
 /// with `query_user_info_by_uid` answering 0).
 #[tokio::test]
 async fn the_author_key_of_a_row_no_roster_holds_says_so() {
@@ -1224,7 +1378,7 @@ async fn the_author_key_of_a_row_no_roster_holds_says_so() {
     assert!(drawn.contains("按任意键继续"), "{drawn}");
 }
 
-/// `u` (`section_list_display.c:1597-1604`): the search screen prompts, and a prefix nothing
+/// `u` (`section_list_display.c:1692-1699`): the search screen prompts, and a prefix nothing
 /// starts with is answered where it was typed.
 #[tokio::test]
 async fn the_search_key_prompts_and_answers_a_prefix_nothing_matches() {
@@ -1322,7 +1476,7 @@ fn digest_session(name: &str) -> (Session, std::path::PathBuf) {
     (session, root)
 }
 
-/// `section_list_display.c:1653-1660`: a board the generator never stamped is not an empty
+/// `section_list_display.c:1748-1755`: a board the generator never stamped is not an empty
 /// digest tree — it is one line and a key press, and the menu never opens.
 #[tokio::test]
 async fn a_board_that_was_never_stamped_says_its_digest_is_closed() {
@@ -1388,10 +1542,10 @@ async fn a_digest_item_reads_its_post_and_hands_the_tree_back() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// `menu_proc.c:288-293`: the parameter is a board name, and a name the pool does not have is
+/// `menu_proc.c:306-311`: the parameter is a board name, and a name the pool does not have is
 /// the handler's `-1` — `menu_control` hands it to the caller's `NOREDRAW` arm, which leaves
 /// the menu that ran it untouched. A board that is there but whose menu never loaded is C's
-/// `-3`, which its caller logs and still answers `REDRAW` with (`:295-300`).
+/// `-3`, which its caller logs and still answers `REDRAW` with (`:313-318`).
 #[tokio::test]
 async fn a_missing_digest_board_redraws_nothing_and_a_broken_menu_does() {
     use crate::menu::Action;
@@ -1428,7 +1582,7 @@ async fn a_missing_digest_board_redraws_nothing_and_a_broken_menu_does() {
     assert_eq!(answered, MenuReturn::Redraw, "a stamped board with no menu");
 }
 
-/// `menu_proc.c:224-238`: a parameter that is not a number is `atoi`'s 0, and a post whose
+/// `menu_proc.c:228-242`: a parameter that is not a number is `atoi`'s 0, and a post whose
 /// cache file the loader never wrote both answer `NOREDRAW` — no screen, no database.
 #[tokio::test]
 async fn a_digest_post_that_is_not_there_leaves_the_screen_alone() {
@@ -1467,7 +1621,7 @@ async fn a_digest_post_that_is_not_there_leaves_the_screen_alone() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// `section_list_display.c:735-742` (`b3d1d27`): a saved position whose post has left the pool is
+/// `section_list_display.c:812-819` (`b3d1d27`): a saved position whose post has left the pool is
 /// forgotten and the board opens at its head. It used to be C's `-3`, which closed the list the
 /// reader had just asked to see.
 #[tokio::test]

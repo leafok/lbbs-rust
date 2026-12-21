@@ -3,7 +3,7 @@
 //!
 //! Port of `src/user_info_update.c` — `user_intro_edit` (`:38-199`) and `user_sign_edit`
 //! (`:201-374`) — reached from the toolbox of the top menu (`conf/menu.conf:154-155`), the only
-//! two items there that write to the database. C calls them from `menu_proc.c:438-456`, which
+//! two items there that write to the database. C calls them from `menu_proc.c:456-474`, which
 //! logs a negative return and redraws the menu whichever way they go; [`crate::bbs`] does the
 //! same.
 //!
@@ -36,9 +36,9 @@
 //!   with `BBS_user_*_max_line + 2` slots — one more display line than it is willing to count —
 //!   and then looks only at whether the count it gets back is above ten. [`edit_round`] asks for
 //!   the same two numbers for the same reason, including what that count is made of: the
-//!   do/while of `str_process.c:278` yields a line after a closing newline, so ten
+//!   do/while of `str_process.c:320` yields a line after a closing newline, so ten
 //!   newline-terminated lines are eleven and the limit admits nine.
-//! * Both functions now have `data_file_mgr.c:176-179`'s guard (`user_info_update.c:154-157`, `:329-332`): a loop the
+//! * Both functions now have `data_file_mgr.c:179-182`'s guard (`user_info_update.c:154-157`, `:329-332`): a loop the
 //!   shutdown ended reaches `cleanup` with `ret` still `0` and no `UPDATE` at all. The text that
 //!   the last `editor_data_save` filled in is dropped with the editor, which is why
 //!   [`Outcome::Update`] still covers both ways out of the loop and the callers look at
@@ -80,7 +80,7 @@ enum Outcome {
     Cleanup(i32),
 }
 
-/// `user_intro_edit` (`:38-201`). The return is C's `ret`, because `menu_proc.c:440` tests it for
+/// `user_intro_edit` (`:38-201`). The return is C's `ret`, because `menu_proc.c:458` tests it for
 /// its `log_error`; the menu is redrawn either way.
 pub async fn user_intro_edit(term: &mut Terminal, session: &mut Session) -> i32 {
     let uid = session.privs.uid;

@@ -120,3 +120,90 @@ async fn help_is_enabled_until_a_nested_pager_turns_it_off() {
     session.set_help_enabled(false);
     assert!(!session.help_enabled());
 }
+
+fn unread_row(uid: i32, kind: &str, max_mid: i32) -> crate::mail_unread::UnreadRow {
+    crate::mail_unread::UnreadRow {
+        to_uid: uid,
+        r#type: kind.to_string(),
+        max_mid,
+    }
+}
+
+#[tokio::test]
+async fn mail_notify_sync_compares_the_map_against_the_login_watermark() {
+    let mut session = offline_session();
+    session.privs.uid = 1;
+    session.state.publish_unread(
+        crate::mail_unread::MailUnreadMap::build([
+            unread_row(1, "private", 2),
+            unread_row(1, "sysop", 3),
+            unread_row(1, "reply", 4),
+        ])
+        .expect("map builds"),
+    );
+
+    session.mail_notify_sync(false, false);
+    assert_eq!(
+        session.mail_notify_flags,
+        MAIL_NOTIFY_MAIL | MAIL_NOTIFY_REPLY
+    );
+    assert_eq!(
+        (
+            session.mail_seen_private_mid,
+            session.mail_seen_sysop_mid,
+            session.mail_seen_reply_mid
+        ),
+        (0, 0, 0)
+    );
+
+    // Entering the inbox acknowledges ordinary mail (private + sysop) and leaves reply.
+    session.mail_notify_sync(true, false);
+    assert_eq!(session.mail_notify_flags, MAIL_NOTIFY_REPLY);
+    assert_eq!(
+        (
+            session.mail_seen_private_mid,
+            session.mail_seen_sysop_mid,
+            session.mail_seen_reply_mid
+        ),
+        (2, 3, 0)
+    );
+
+    // Entering the reply list acknowledges the reply notice.
+    session.mail_notify_sync(false, true);
+    assert_eq!(session.mail_notify_flags, MAIL_NOTIFY_NONE);
+    assert_eq!(session.mail_seen_reply_mid, 4);
+
+    // A guest has no entry in the map, so old flags clear.
+    let mut guest = offline_session();
+    guest.mail_notify_flags = MAIL_NOTIFY_MAIL;
+    guest.mail_notify_sync(false, false);
+    assert_eq!(guest.mail_notify_flags, MAIL_NOTIFY_NONE);
+}
+
+#[tokio::test]
+async fn online_update_refreshes_mail_flags_without_a_database_write() {
+    let mut session = offline_session();
+    session.privs.uid = 1;
+    session.current_action = "MAIL".to_string();
+    session.current_action_tm = crate::session::now();
+    session.state.publish_unread(
+        crate::mail_unread::MailUnreadMap::build([
+            unread_row(1, "private", 5),
+            unread_row(1, "reply", 6),
+        ])
+        .expect("map builds"),
+    );
+
+    // The action is unchanged and recent, so only the mail clock makes this due; the detached
+    // database is never touched.
+    let changed = session.online_update(Some("MAIL")).await.expect("update");
+    assert!(changed);
+    assert_eq!(
+        session.mail_notify_flags,
+        MAIL_NOTIFY_MAIL | MAIL_NOTIFY_REPLY
+    );
+    assert!(session.mail_check_tm > 0);
+
+    let changed = session.online_update(Some("MAIL")).await.expect("update");
+    assert!(!changed, "a second call inside the interval does nothing");
+}

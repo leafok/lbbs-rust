@@ -16,7 +16,7 @@ pub struct Split {
 }
 
 /// Length of the UTF-8 sequence implied by a lead byte, reproducing the bit-shift loop
-/// in `str_process.c:127-141`. Bytes >= 0x80 always start a sequence, so a stray
+/// in `str_process.c:169-183`. Bytes >= 0x80 always start a sequence, so a stray
 /// continuation byte yields 1, matching the C behaviour on malformed input.
 pub fn seq_len(lead: u8) -> usize {
     let mut c = lead & 0xf0;
@@ -32,9 +32,9 @@ pub fn seq_len(lead: u8) -> usize {
 /// later is measured in. A fixed-width measure counts each non-ASCII character as two columns,
 /// which is the largest value `wcwidth()` can return, so any reader's own measure of the same text
 /// is equal or narrower and a stored line can never run past that reader's screen. C passes this
-/// mode explicitly at every persisted split (`article_cache.c:200`, `233`, `251`,
+/// mode explicitly at every persisted split (`article_cache.c:345`, `233`, `251`,
 /// `file_loader.c:85`) and refuses to write a cache from a process measured any other way
-/// (`article_cache.c:215-220`); in the port the mode is not a runtime choice at all, so that
+/// (`article_cache.c:360-365`); in the port the mode is not a runtime choice at all, so that
 /// refusal has nothing to check.
 pub const WIDTH_MODE_WIDEST: bool = true;
 
@@ -57,8 +57,8 @@ pub fn multibyte_width(buf: &[u8], n: usize, fixed: bool) -> usize {
     }
 }
 
-/// `str_length_mode` (`str_process.c:86`), the body behind the `str_length` wrapper the rest of
-/// C calls (`:413`).
+/// `str_length_mode` (`str_process.c:128`), the body behind the `str_length` wrapper the rest of
+/// C calls (`:455`).
 pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     let mut total = 0usize;
     let mut i = 0usize;
@@ -98,7 +98,7 @@ pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
     total
 }
 
-/// `split_line_mode` (`str_process.c:166`), behind the `split_line` wrapper (`:418`). Returns the
+/// `split_line_mode` (`str_process.c:208`), behind the `split_line` wrapper (`:460`). Returns the
 /// largest prefix whose display
 /// width fits `max_display_len`, plus one extra byte when the prefix ends in `\n`.
 pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed: bool) -> Split {
@@ -197,7 +197,7 @@ impl Wrapped {
     }
 }
 
-/// `split_data_lines_mode` (`str_process.c:290`), behind the `split_data_lines` wrapper (`:423`),
+/// `split_data_lines_mode` (`str_process.c:332`), behind the `split_data_lines` wrapper (`:465`),
 /// capped at `max_lines` display lines.
 pub fn split_data_lines(
     buf: &[u8],
@@ -245,7 +245,7 @@ pub fn split_data_lines(
     Wrapped { offsets, widths }
 }
 
-/// `str_filter` from `str_process.c:324`, in place over a byte buffer.
+/// `str_filter` from `str_process.c:366`, in place over a byte buffer.
 pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
     let src = std::mem::take(buf);
     buf.reserve(src.len());
@@ -307,7 +307,7 @@ impl Default for Sgr {
     }
 }
 
-/// `str_sgr_scan` (`str_process.c:442`): walk `text` in display atoms up to `byte_pos` and fold the
+/// `str_sgr_scan` (`str_process.c:484`): walk `text` in display atoms up to `byte_pos` and fold the
 /// SGR sequences strictly before the atom that holds it. `None` is C's 0 — the text uses something
 /// outside the modelled subset (reset, bold and its off form, the eight foreground and background
 /// colours) or holds a truncated character — and the caller then writes the whole row.
@@ -425,7 +425,7 @@ pub fn sgr_scan(text: &[u8], byte_pos: usize, fixed: bool) -> Option<Sgr> {
     Some(sgr)
 }
 
-/// `str_sgr_prefix` (`str_process.c:616`): the one sequence that leaves the terminal in `sgr`, empty
+/// `str_sgr_prefix` (`str_process.c:658`): the one sequence that leaves the terminal in `sgr`, empty
 /// when it asks for nothing the default state already gives. C's `-1` for a buffer too small has no
 /// counterpart here — the returned vector is grown — so the caller's check for it is gone.
 pub fn sgr_prefix(sgr: &Sgr) -> Vec<u8> {
@@ -466,6 +466,72 @@ pub fn fit_display(text: &[u8], cells: usize, fixed: bool) -> Vec<u8> {
     out
 }
 
+/// `str_rewrite_reply_title` (`str_process.c:74-114`, v1.14): a reply to a reply does not
+/// accumulate prefixes. Every leading `Re: ` is counted; two or more collapse into `Re: ... `,
+/// zero or one leave the title exactly as it is. `None` is C's `-1`, the result not fitting
+/// `out_len` (the NUL slot included).
+pub fn rewrite_reply_title(title: &str, out_len: usize) -> Option<String> {
+    const REPLY_PREFIX: &str = "Re: ";
+    const COLLAPSED_PREFIX: &str = "Re: ... ";
+
+    let mut stripped = 0;
+    let mut rest = title;
+    while rest.starts_with(REPLY_PREFIX) {
+        rest = &rest[REPLY_PREFIX.len()..];
+        stripped += 1;
+    }
+
+    if stripped >= 2 {
+        if COLLAPSED_PREFIX.len() + rest.len() + 1 > out_len {
+            return None;
+        }
+
+        Some(format!("{COLLAPSED_PREFIX}{rest}"))
+    } else {
+        if title.len() + 1 > out_len {
+            return None;
+        }
+
+        Some(title.to_owned())
+    }
+}
+
+/// `strtol(3)` with base 10, and the `%ld` of a `sscanf` scan: leading `isspace`, an optional
+/// sign, then the digits. `None` is the `endptr == str` case, where nothing matched at all;
+/// trailing text is left where it is, which is why `12abc` yields 12. Overflow saturates, as it
+/// does on the platforms the callers immediately clamp.
+pub fn scan_long(field: &[u8]) -> Option<i64> {
+    let mut i = 0;
+    while matches!(
+        field.get(i),
+        Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r') | Some(0x0b) | Some(0x0c)
+    ) {
+        i += 1;
+    }
+    let sign = match field.get(i) {
+        Some(b'-') => {
+            i += 1;
+            -1i64
+        }
+        Some(b'+') => {
+            i += 1;
+            1
+        }
+        _ => 1,
+    };
+    let start = i;
+    let mut value: i64 = 0;
+    while let Some(digit @ 0..=9) = field.get(i).map(|c| i64::from(c.wrapping_sub(b'0'))) {
+        value = value.saturating_mul(10).saturating_add(digit);
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+
+    Some(sign * value)
+}
+
 #[cfg(test)]
 #[path = "../tests/test_text.rs"]
 mod tests;
@@ -487,7 +553,7 @@ pub fn tz_colon(tz: &str) -> String {
     }
 }
 
-/// `str_utf8_prefix` (`str_process.c:372-411`, `f4d9cf9`): the byte length of the longest
+/// `str_utf8_prefix` (`str_process.c:414-453`, `f4d9cf9`): the byte length of the longest
 /// prefix with at most `max_chars` UTF-8 code points. A malformed sequence counts as one byte.
 pub fn utf8_prefix(s: &[u8], max_chars: usize) -> usize {
     let mut p = 0usize;

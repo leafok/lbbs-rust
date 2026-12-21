@@ -35,6 +35,7 @@ use crate::board::Board;
 use crate::bwf::Badwords;
 use crate::config::Config;
 use crate::db::Db;
+use crate::mail_unread::MailUnreadMap;
 use crate::menu::MenuSet;
 use crate::paths::{DATA_FILES_STARTUP, MAX_CLIENT_LIMIT};
 use crate::roster::{OnlineList, Roster};
@@ -52,6 +53,9 @@ pub struct AppState {
     roster: RwLock<Arc<Roster>>,
     /// `p_user_list_pool->user_online_list[index_current]`.
     online: RwLock<Arc<OnlineList>>,
+    /// `p_mail_unread_pool` (`mail_unread.c:44-57`): the newest unread `MID` per user and type,
+    /// which the loader rebuilds and replays and every session reads.
+    unread: RwLock<Arc<MailUnreadMap>>,
     /// `p_user_list_pool->user_login_count`, the highest `user_login_log.ID` at the last load.
     login_count: AtomicI32,
     /// `bbs_menu`.
@@ -77,7 +81,7 @@ pub struct AppState {
     /// `net_server.c:646`: non-zero once the loops gave up on the loader instead of on a
     /// shutdown request, which is the difference the exit tail reports.
     server_status: AtomicI32,
-    /// `SYS_shutdown_incomplete` (`common.c:116`, `common.h:124`): the stop was asked for and
+    /// `SYS_shutdown_incomplete` (`common.c:123`, `common.h:128`): the stop was asked for and
     /// honoured, but an escalation ran out of patience and left a process behind.
     shutdown_incomplete: AtomicBool,
 }
@@ -106,6 +110,7 @@ impl AppState {
             board: RwLock::new(Board::default()),
             roster: RwLock::new(Arc::new(Roster::default())),
             online: RwLock::new(Arc::new(OnlineList::default())),
+            unread: RwLock::new(Arc::new(MailUnreadMap::new())),
             login_count: AtomicI32::new(0),
             menus: RwLock::new(Arc::new(MenuSet::default())),
             top10: RwLock::new(Arc::new(MenuSet::default())),
@@ -199,6 +204,16 @@ impl AppState {
         *write(&self.online) = Arc::new(online);
     }
 
+    /// The current unread-mail map. A session holds one `Arc` for as long as it compares against
+    /// its own watermarks, which is the stable read C's seqlock obtains from the shared segment.
+    pub fn unread(&self) -> Arc<MailUnreadMap> {
+        Arc::clone(&read(&self.unread))
+    }
+
+    pub fn publish_unread(&self, unread: MailUnreadMap) {
+        *write(&self.unread) = Arc::new(unread);
+    }
+
     /// `get_user_login_count`, which the top page shows as the site's login total.
     pub fn login_count(&self) -> i32 {
         self.login_count.load(Ordering::Relaxed)
@@ -275,14 +290,14 @@ impl AppState {
     }
 
     /// `net_server.c:861`/`818`, reached by C's caller through the return of `net_server()`
-    /// (`1202`): the loop gave up on the loader, which `main.c:642-651` reports as a server
+    /// (`1202`): the loop gave up on the loader, which `main.c:656-669` reports as a server
     /// failure rather than as a refusal to start.
     pub fn server_gave_up(&self, status: i32) {
         self.server_status.store(status, Ordering::Release);
     }
 
-    /// `main.c:561` and `net_server.c:1010`, the two points where waiting for a process was
-    /// given up on; `main.c:663-667` turns it into a line rather than a status.
+    /// `main.c:574` and `net_server.c:1010`, the two points where waiting for a process was
+    /// given up on; `main.c:681-685` turns it into a line rather than a status.
     pub fn mark_shutdown_incomplete(&self) {
         self.shutdown_incomplete.store(true, Ordering::Release);
     }
@@ -291,7 +306,7 @@ impl AppState {
         self.shutdown_incomplete.load(Ordering::Acquire)
     }
 
-    /// What `net_server()` would have returned to `main.c:542-543`.
+    /// What `net_server()` would have returned to `main.c:555-556`.
     pub fn server_status(&self) -> i32 {
         self.server_status.load(Ordering::Acquire)
     }

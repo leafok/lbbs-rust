@@ -39,6 +39,9 @@ pub enum Filter {
     /// `lml_tag_no_lml_filter` (`1b3db23`): `[nolml]` turns LML tags off but leaves ANSI colour
     /// escapes in effect.
     NoLml,
+    /// `lml_tag_article_filter` (v1.14): `[article N]` renders as nothing and hands `N` to the
+    /// collector of [`extract_article_links`].
+    Article,
 }
 
 /// `LML_TAG_DEF`. The `Option`s mirror the `NULL` entries of the C table: a `Some("")` tag
@@ -106,7 +109,7 @@ pub const TAGS: [TagDef; 38] = [
     tag("/email", Some("（Email: %s）"), None, Some(""), None),
     tag("user", Some(""), Some(""), Some(""), None),
     tag("/user", Some("（用户: %s）"), None, Some(""), None),
-    tag("article", Some(""), Some(""), Some(""), None),
+    tag("article", None, None, None, Some(Filter::Article)),
     tag("/article", Some("（文章: %s）"), None, Some(""), None),
     tag("image", Some("（图片: %s）"), Some(""), Some("%s"), None),
     tag("flash", Some("（Flash: %s）"), Some(""), Some(""), None),
@@ -164,7 +167,7 @@ fn quote_filter(name: &[u8], level: &mut i64) -> Vec<u8> {
 }
 
 /// The expansion of one recognised tag: the format string of the current mode, else the
-/// callback of the table row.
+/// callback of the table row. `collect` mirrors `p_lml_article_collect`.
 fn expand_tag(
     def: &TagDef,
     param: &[u8],
@@ -172,6 +175,8 @@ fn expand_tag(
     disabled: &mut bool,
     ansi_disabled: &mut bool,
     quote_mode: bool,
+    collect: &mut Vec<i32>,
+    capacity: usize,
 ) -> Vec<u8> {
     let fmt = if quote_mode {
         def.quote_output
@@ -182,6 +187,19 @@ fn expand_tag(
         (Some(fmt), _) => expand(fmt, param),
         (None, Some(Filter::Color)) => color_filter(param),
         (None, Some(Filter::Quote)) => quote_filter(def.name.as_bytes(), level),
+        (None, Some(Filter::Article)) => {
+            // `lml.c:145-153`: only an opening tag with a positive aid that still fits the
+            // caller's capacity is recorded; the tag itself always renders as nothing.
+            if def.name == "article" && collect.len() < capacity {
+                if let Some(value) = text::scan_long(param)
+                    && value > 0
+                    && value <= i64::from(i32::MAX)
+                {
+                    collect.push(value as i32);
+                }
+            }
+            Vec::new()
+        }
         (None, Some(Filter::Disable)) => {
             // `[plain]` turns everything literal (tags and ANSI), one-way for the rest of the
             // string.
@@ -237,7 +255,7 @@ fn expand(fmt: &str, param: &[u8]) -> Vec<u8> {
 ///
 /// `width <= 0` means "do not wrap" (`INT_MAX` in C). `buf_len` is the size of the C output
 /// buffer, and a render that would reach it stops where it is, as `CHECK_AND_APPEND_OUTPUT`
-/// does. C's only negative return is the `!lml_ready` test (`lml.c:280-284`) that de5fa0f and
+/// does. C's only negative return is the `!lml_ready` test (`lml.c:317-321`) that de5fa0f and
 /// a2f6c10 gave callers a branch for, which a `Vec` return cannot reproduce. `fixed` is the
 /// `(V)变宽/(F)定宽` choice (`UTF8_fixed_width`) used to measure the display width of what gets
 /// emitted.
@@ -245,6 +263,44 @@ fn expand(fmt: &str, param: &[u8]) -> Vec<u8> {
 // which the port keeps verbatim.
 #[allow(unused_assignments)]
 pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed: bool) -> Vec<u8> {
+    render_impl(
+        input,
+        buf_len,
+        width,
+        quote_mode,
+        fixed,
+        true,
+        &mut Vec::new(),
+        0,
+    )
+}
+
+/// `lml_extract_article_links` (`lml.c:721`): walk the text through the parser emitting nothing,
+/// as C does with `str_out = NULL, buf_len = 0, width = INT_MAX`, and return the article aids the
+/// `[article N]` tags carried — ascending and without repeats, cut to `capacity` *collected*
+/// tags, which is where C's collector stops before the dedup.
+pub fn extract_article_links(input: &[u8], capacity: usize) -> Vec<i32> {
+    let mut aids: Vec<i32> = Vec::new();
+    render_impl(input, 0, i64::MAX, false, true, false, &mut aids, capacity);
+
+    if aids.len() > 1 {
+        aids.sort_unstable();
+    }
+    aids.dedup();
+    aids
+}
+
+#[allow(unused_assignments)]
+fn render_impl(
+    input: &[u8],
+    buf_len: usize,
+    width: i64,
+    quote_mode: bool,
+    fixed: bool,
+    emit_out: bool,
+    collect: &mut Vec<i32>,
+    capacity: usize,
+) -> Vec<u8> {
     let width = if width <= 0 { i64::MAX } else { width };
     let mut out: Vec<u8> = Vec::new();
     let mut disabled = false;
@@ -264,7 +320,7 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
     macro_rules! emit {
         ($src:expr) => {{
             let src: &[u8] = $src;
-            if !src.is_empty() {
+            if emit_out && !src.is_empty() {
                 if out.len() + src.len() >= buf_len {
                     // C logs and stops with what it has; the trailing NUL slot is why this is `>=`.
                     return out;
@@ -473,10 +529,12 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
                             &mut disabled,
                             &mut ansi_disabled,
                             quote_mode,
+                            collect,
+                            capacity,
                         )
                     }
                     b']' => {
-                        // `lml.c:513`: a tag with both an output format and a default parameter
+                        // `lml.c:551`: a tag with both an output format and a default parameter
                         // gets that parameter; otherwise the shared buffer is reused.
                         if def.output.is_some() {
                             if let Some(default) = def.default_param {
@@ -497,6 +555,8 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
                                 &mut disabled,
                                 &mut ansi_disabled,
                                 quote_mode,
+                                collect,
+                                capacity,
                             )
                         }
                     }

@@ -152,7 +152,7 @@ fn the_lock_name_stays_inside_the_install_directory() {
 
 #[test]
 fn a_missing_directory_fails_on_the_open() {
-    // The case the C test reports as "fails on the open, not on the lock" (`common.c:151-156`).
+    // The case the C test reports as "fails on the open, not on the lock" (`common.c:158-163`).
     let missing =
         std::env::temp_dir().join(format!("lbbs-instance-no-such-dir-{}", std::process::id()));
     let err = match acquire_instance_lock(&missing.join(crate::paths::VAR_BBSD_LOCK)) {

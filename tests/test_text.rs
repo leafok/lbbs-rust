@@ -482,7 +482,7 @@ fn the_reference_str_filter_table() {
     str_filter(&mut buf, true);
     assert_eq!(buf, once, "str_filter: idempotent");
 }
-/// `str_sgr_scan` (`str_process.c:442`): the attributes a prefix of the row established, folded
+/// `str_sgr_scan` (`str_process.c:484`): the attributes a prefix of the row established, folded
 /// into one state. The cases and their expectations are C's #7.
 #[test]
 fn sgr_scan_folds_the_prefix_of_a_coloured_row() {
@@ -589,7 +589,7 @@ fn sgr_scan_folds_the_prefix_of_a_coloured_row() {
     );
 }
 
-/// `str_sgr_prefix` (`str_process.c:616`): one sequence, bold then background then foreground, and
+/// `str_sgr_prefix` (`str_process.c:658`): one sequence, bold then background then foreground, and
 /// nothing at all when the state is the default. C's #8.
 #[test]
 fn sgr_prefix_writes_one_sequence_for_the_state() {
@@ -660,4 +660,39 @@ fn tz_colon_inserts_the_offset_colon() {
     assert_eq!(tz_colon("+08:00"), "+08:00");
     assert_eq!(tz_colon(""), "");
     assert_eq!(tz_colon("x12345"), "x12345");
+}
+
+#[test]
+fn rewrite_reply_title_collapses_repeated_prefixes() {
+    assert_eq!(
+        rewrite_reply_title("Re: Re: test TZ", 160).as_deref(),
+        Some("Re: ... test TZ")
+    );
+    assert_eq!(
+        rewrite_reply_title("Re: Re: Re: Deep", 160).as_deref(),
+        Some("Re: ... Deep")
+    );
+    assert_eq!(
+        rewrite_reply_title("Re: Single", 160).as_deref(),
+        Some("Re: Single")
+    );
+    assert_eq!(
+        rewrite_reply_title("Plain title", 160).as_deref(),
+        Some("Plain title")
+    );
+    assert_eq!(
+        rewrite_reply_title("Re:Re: x", 160).as_deref(),
+        Some("Re:Re: x"),
+        "no-space prefixes are not rewritten"
+    );
+
+    // Two or more prefixes only fit if the collapsed form and its NUL slot fit `out_len`.
+    assert_eq!(rewrite_reply_title("Re: Re: x", 8), None);
+    assert_eq!(
+        rewrite_reply_title("Re: Re: x", "Re: ... x".len() + 1).as_deref(),
+        Some("Re: ... x")
+    );
+    // A plain or single-prefix title needs its own bytes plus the NUL slot.
+    assert_eq!(rewrite_reply_title("Plain", 6).as_deref(), Some("Plain"));
+    assert_eq!(rewrite_reply_title("Plain", 5), None);
 }

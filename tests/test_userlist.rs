@@ -320,7 +320,7 @@ async fn down_at_the_last_row_of_the_page_turns_it() {
     );
 }
 
-/// `user_list_display.c:329` and `:476-495`: the first key read applies the transport's new
+/// `user_list_display.c:337` and `:484-503`: the first key read applies the transport's new
 /// size, answers `KEY_RESIZE`, and the redraw arm rebuilds the page around the selected row —
 /// a 30-row window lists 26 users a page instead of 20.
 #[tokio::test]
@@ -447,9 +447,19 @@ async fn h_shows_the_reader_help_and_redraws_the_screen() {
     .expect("the screen ends on its keys");
     let screen = screen_text(typed.await.unwrap());
 
-    // Once before the help, once after it, whatever `data/read_help.txt` has to say.
+    // Once before the help, once after it, whatever `data/user_help.txt` has to say.
     assert_eq!(drawings(&screen), 2, "{screen}");
     assert!(screen.contains("[已注册用户]"), "{screen}");
+}
+
+#[tokio::test]
+async fn the_key_line_names_the_compose_mail_shortcut() {
+    let mut session = session_with(roster(1), OnlineList::default());
+    let screen = run(&mut session, false, b"\x1b").await;
+    assert!(
+        screen.contains("写信[\x1b[1;32mCtrl-P\x1b[0;37m]"),
+        "{screen}"
+    );
 }
 
 #[tokio::test]

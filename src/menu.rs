@@ -13,7 +13,7 @@
 //!
 //! Parsing is all-or-nothing, as in the original: a syntax error, an overlong field, a
 //! depleted screen buffer, or a name the post-pass cannot resolve aborts the whole file,
-//! because `main.c:410-414` treats a failed `load_menu` as a reason not to start.
+//! because `main.c:418-422` treats a failed `load_menu` as a reason not to start.
 //!
 //! Two of the guards C added to this layer are structural here instead of code: a menu id
 //! reaches its entry through [`MenuSet::menu`] and a menu name through the name dictionary, so
@@ -65,8 +65,8 @@ pub type MenuId = usize;
 pub type MenuItemId = usize;
 pub type MenuScreenId = usize;
 
-/// `bbs_cmd_list` (`bbs_cmd.c:19`), the twenty action names `menu.conf` may bind an `@` item
-/// to. Matching is case-sensitive — the trie indexes raw bytes, and `RunMBEM` is the only
+/// `bbs_cmd_list` (`bbs_cmd.c:19`), the twenty-four action names `menu.conf` may bind an `@`
+/// item to. Matching is case-sensitive — the trie indexes raw bytes, and `RunMBEM` is the only
 /// mixed-case name — and an unbound name fails the load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -90,11 +90,15 @@ pub enum Action {
     ListOnlineUser,
     EditIntro,
     EditSign,
+    MailInbox,
+    MailSent,
+    MailReplyArticles,
+    MailCompose,
 }
 
 /// The table in source order, so [`Action::name`] and [`Action::from_name`] cannot drift apart.
 impl Action {
-    const TABLE: [(&'static str, Action); 20] = [
+    const TABLE: [(&'static str, Action); 24] = [
         ("LIST_SECTION", Action::ListSection),
         ("RunMBEM", Action::RunMbem),
         ("EXITBBS", Action::ExitBbs),
@@ -115,6 +119,10 @@ impl Action {
         ("LIST_ONLINE_USER", Action::ListOnlineUser),
         ("EDIT_INTRO", Action::EditIntro),
         ("EDIT_SIGN", Action::EditSign),
+        ("MAIL_INBOX", Action::MailInbox),
+        ("MAIL_SENT", Action::MailSent),
+        ("MAIL_REPLY_ARTICLES", Action::MailReplyArticles),
+        ("MAIL_COMPOSE", Action::MailCompose),
     ];
 
     /// `get_cmd_handler`. A `use_filter` menu is looked up by *menu* name, which is why
@@ -136,7 +144,7 @@ impl Action {
 }
 
 /// `menu_return_t` from `include/bbs_cmd.h`. Handlers return these to the session loop, whose
-/// switch is `bbs_center` (`bbs_main.c:225`).
+/// switch is `bbs_center` (`bbs_main.c:232`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuReturn {
     Ok,
@@ -372,10 +380,13 @@ pub trait MenuView {
     /// the handler returned 0.
     fn filter_allows(&self, filter: Action, item: &MenuItem) -> bool;
     fn bbs_name(&self) -> &str;
+    /// `BBS_mail_notify_flags`, which `show_top` (`screen.c:1068-1100`) blinks into the middle field
+    /// of the top row whenever the menu title occupies it.
+    fn mail_notify(&self) -> u32;
 }
 
 /// Everything visible, for callers that have no privilege model to consult yet, such as the
-/// top-ten menu, which `main.c:415-420` loads with `allow_exit` and no filtering.
+/// top-ten menu, which `main.c:425-436` loads with `allow_exit` and no filtering.
 pub struct Public;
 
 impl MenuView for Public {
@@ -389,6 +400,10 @@ impl MenuView for Public {
 
     fn bbs_name(&self) -> &str {
         "LBBS"
+    }
+
+    fn mail_notify(&self) -> u32 {
+        crate::session::MAIL_NOTIFY_NONE
     }
 }
 
@@ -591,7 +606,13 @@ impl<'a> MenuNav<'a> {
 
         if menu.title.show {
             if menu.title.row == 0 && menu.title.col == 0 {
-                screen::show_top(term, &menu.title.text, view.bbs_name(), "");
+                screen::show_top(
+                    term,
+                    &menu.title.text,
+                    view.bbs_name(),
+                    "",
+                    view.mail_notify(),
+                );
             } else {
                 term.moveto_signed(menu.title.row as i32, menu.title.col as i32);
                 term.print(&menu.title.text);

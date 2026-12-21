@@ -1,6 +1,6 @@
 //! Filesystem layout, mirroring the `CONF_*` / `DATA_*` / `VAR_*` tables in `src/common.c`.
 //! All paths are relative to the server root, which the C daemon derives from its own
-//! executable location (`main.c:229-241`).
+//! executable location (`main.c:231-243`).
 
 pub const CONF_BBSD: &str = "conf/bbsd.conf";
 pub const CONF_MENU: &str = "var/menu_merged.conf";
@@ -29,18 +29,23 @@ pub const DATA_COPYRIGHT: &str = "data/copyright.txt";
 pub const DATA_VERSION: &str = "data/version.txt";
 pub const DATA_LOGIN_ERROR: &str = "data/login_error.txt";
 pub const DATA_ACTIVE_BOARD: &str = "data/active_board.txt";
-pub const DATA_READ_HELP: &str = "data/read_help.txt";
+/// The five paged help files of `common.c:60-64`: the article list, the text reader, the user
+/// screens, the mail boxes and the editor.
+pub const DATA_ARTICLE_HELP: &str = "data/article_help.txt";
+pub const DATA_READER_HELP: &str = "data/reader_help.txt";
+pub const DATA_USER_HELP: &str = "data/user_help.txt";
+pub const DATA_MAIL_HELP: &str = "data/mail_help.txt";
 pub const DATA_EDITOR_HELP: &str = "data/editor_help.txt";
 pub const VAR_BBS_TOP: &str = "var/bbs_top.txt";
 
-/// `VAR_BBSD_LOCK` (`common.c:73`): the instance lock that keeps one install directory to a single
+/// `VAR_BBSD_LOCK` (`common.c:77`): the instance lock that keeps one install directory to a single
 /// `bbsd`. It sits next to the pool anchors inside the directory, so a second install on the same
-/// host gets its own (`common.c:68-70`), and it is never unlinked: a lock file that gets replaced
+/// host gets its own (`common.c:71-74`), and it is never unlinked: a lock file that gets replaced
 /// lets two holders lock two different inodes.
 pub const VAR_BBSD_LOCK: &str = "var/bbsd.lock";
 
 pub const VAR_ARTICLE_CACHE_DIR: &str = "var/articles";
-/// `VAR_EDIT_TEMP_DIR` (`common.c:76`): the editor draft files, one per account.
+/// `VAR_EDIT_TEMP_DIR` (`common.c:80`): the editor draft files, one per account.
 pub const VAR_EDIT_TEMP_DIR: &str = "var/edit_temp";
 /// `FILE_VARIANT_SUFFIX` (`include/file_loader.h:18`): the variable-width sibling of a data file.
 pub const FILE_VARIANT_SUFFIX: &str = ".eaw";
@@ -48,8 +53,8 @@ pub const VAR_GEN_EX_MENU_DIR: &str = "var/gen_ex";
 pub const VAR_SECTION_AID_LOC_DIR: &str = "var/section_aid_loc";
 pub const VAR_CHICKEN_DIR: &str = "var/chicken";
 
-/// Files preloaded into memory at startup, in the C order (`common.c:80-92`).
-pub const DATA_FILES_STARTUP: [&str; 12] = [
+/// Files preloaded into memory at startup, in the C order (`common.c:84-99`).
+pub const DATA_FILES_STARTUP: [&str; 15] = [
     DATA_WELCOME,
     DATA_REGISTER,
     DATA_GOODBYE,
@@ -59,7 +64,10 @@ pub const DATA_FILES_STARTUP: [&str; 12] = [
     DATA_VERSION,
     DATA_LOGIN_ERROR,
     DATA_ACTIVE_BOARD,
-    DATA_READ_HELP,
+    DATA_ARTICLE_HELP,
+    DATA_READER_HELP,
+    DATA_USER_HELP,
+    DATA_MAIL_HELP,
     DATA_EDITOR_HELP,
     VAR_BBS_TOP,
 ];
@@ -108,7 +116,7 @@ pub const USER_LIMIT_PER_PAGE: i32 = 20;
 pub const USER_INTRO_MAX_LEN: usize = 4096;
 pub const USER_INTRO_MAX_LINE: usize = 10;
 
-/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`section_list.h:64`): one run of
+/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`section_list.h:65`): one run of
 /// up to three masters, the NUL excluded.
 pub const MASTER_LIST_BYTES: usize = (USERNAME_MAX_LEN + 1) * 3;
 

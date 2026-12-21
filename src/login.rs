@@ -14,14 +14,14 @@
 //! * `SET autocommit=0` is issued per transaction by sqlx rather than on the connection, so
 //!   the statements after `COMMIT` (`mark_login`, the online rows) are individually
 //!   committed exactly as in the original.
-//! * `load_user_info` (`login.c:441-450`) tests every one of its five columns against `NULL`
+//! * `load_user_info` (`login.c:483-519`) tests every one of its five columns against `NULL`
 //!   since `d373719`, reading `life`, `exp` and `last_login_dt` as `0` and `user_timezone` and
 //!   `nickname` as empty — the same five defaults the port has always used.
 //! * The user's timezone is stored on the session instead of being pushed into the process
-//!   with `setenv("TZ", …)` (`login.c:391-405`), which a shared process cannot do. The
+//!   with `setenv("TZ", …)` (`login.c:460-474`), which a shared process cannot do. The
 //!   original also applied it only after the dead-account check, so no ordering is lost.
 //! * The EULA exchange returns its verdict to the caller. C logged it and discarded it
-//!   (`bbs_main.c:419-423`), ending the session either way.
+//!   (`bbs_main.c:430-434`), ending the session either way.
 
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -37,27 +37,27 @@ use crate::session::{Session, clamp_bytes, now};
 use crate::term::Terminal;
 use crate::term::key::{CR, KEY_NULL, KEY_TIMEOUT};
 
-/// `BBS_login_retry_times` (`login.c:38`).
+/// `BBS_login_retry_times` (`login.c:39`).
 pub const LOGIN_RETRY_TIMES: u32 = 3;
-/// `BBS_username_min_len` (`login.c:31`); the maximum is [`USERNAME_MAX_LEN`].
+/// `BBS_username_min_len` (`login.c:32`); the maximum is [`USERNAME_MAX_LEN`].
 pub const USERNAME_MIN_LEN: usize = 3;
-/// `BBS_password_min_len` (`login.c:32`) and `BBS_password_max_len` (`bbs.h:21`).
+/// `BBS_password_min_len` (`login.c:33`) and `BBS_password_max_len` (`bbs.h:22`).
 pub const PASSWORD_MIN_LEN: usize = 5;
 pub const PASSWORD_MAX_LEN: usize = 12;
-/// `BBS_allowed_login_failures_within_interval` (`login.c:34`).
+/// `BBS_allowed_login_failures_within_interval` (`login.c:35`).
 pub const ALLOWED_FAILURES_WITHIN_INTERVAL: i64 = 10;
-/// `BBS_login_failures_count_interval`, in minutes (`login.c:35`).
+/// `BBS_login_failures_count_interval`, in minutes (`login.c:36`).
 pub const FAILURES_COUNT_INTERVAL_MINUTES: i64 = 10;
-/// `BBS_allowed_login_failures_per_account` (`login.c:36`).
+/// `BBS_allowed_login_failures_per_account` (`login.c:37`).
 pub const ALLOWED_FAILURES_PER_ACCOUNT: i64 = 3;
-/// The `life` values that never expire (`login.c:461`). 365 is in the list, so a "one year"
+/// The `life` values that never expire (`login.c:530`). 365 is in the list, so a "one year"
 /// lifetime means immortal.
 pub const IMMORTAL_LIFE: [i16; 4] = [333, 365, 666, 999];
 
-/// The account prompt (`login.c:50`), two adjacent literals joined with one space.
+/// The account prompt (`login.c:51`), two adjacent literals joined with one space.
 const PROMPT_USERNAME: &str = "\x1b[1;33m请输入帐号\x1b[m(试用请输入`\x1b[1;36mguest\x1b[m', \
                               注册请输入`\x1b[1;31mnew\x1b[m'): ";
-/// The password prompt (`login.c:75`).
+/// The password prompt (`login.c:76`).
 const PROMPT_PASSWORD: &str = "\x1b[1;37m请输入密码\x1b[m: ";
 
 /// `b'x' as u32` is not a pattern, so the agreement prompt's letters get names.
@@ -77,7 +77,7 @@ pub enum Login {
     Out,
 }
 
-/// `check_user`'s return (`login.c:106`), where C's `1` and `-1` both mean "try again".
+/// `check_user`'s return (`login.c:170`), where C's `1` and `-1` both mean "try again".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Auth {
     /// Credentials accepted and the account may stay.
@@ -90,7 +90,7 @@ pub enum Auth {
     Error,
 }
 
-/// `load_user_info`'s return (`login.c:414`): `0`, `-1`, `-2`, `-3`.
+/// `load_user_info`'s return (`login.c:483`): `0`, `-1`, `-2`, `-3`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Account {
     Active,
@@ -102,7 +102,7 @@ pub enum Account {
     Dead,
 }
 
-/// `user_update_agreement`'s return (`login.c:642`): `-1`, `0`, `1`.
+/// `user_update_agreement`'s return (`login.c:847`): `-1`, `0`, `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Agreement {
     Cancelled,
@@ -110,7 +110,7 @@ pub enum Agreement {
     Accepted,
 }
 
-/// `login.c:129-140`: a letter, then letters, digits and underscores, 3 to 12 bytes.
+/// `login.c:193-204`: a letter, then letters, digits and underscores, 3 to 12 bytes.
 ///
 /// The original ran `isalpha` over signed chars, so a byte above `0x7f` was undefined
 /// behaviour that glibc reported as "not a letter"; the port rejects non-ASCII directly.
@@ -125,7 +125,7 @@ pub fn username_ok(username: &str) -> bool {
         .all(|(i, b)| b.is_ascii_alphabetic() || (i > 0 && (b.is_ascii_digit() || *b == b'_')))
 }
 
-/// `login.c:140-150`: alphanumeric only, 5 to 12 bytes — so a modern password with a
+/// `login.c:204-214`: alphanumeric only, 5 to 12 bytes — so a modern password with a
 /// punctuation mark cannot be typed in here at all.
 pub fn password_ok(password: &str) -> bool {
     let bytes = password.as_bytes();
@@ -134,7 +134,7 @@ pub fn password_ok(password: &str) -> bool {
         && bytes.iter().all(u8::is_ascii_alphanumeric)
 }
 
-/// `BBS_eula_tm` (`main.c:288`): the agreement counts as updated when `data/eula.txt` is
+/// `BBS_eula_tm` (`main.c:290`): the agreement counts as updated when `data/eula.txt` is
 /// newer than the account's last login.
 pub fn eula_mtime(root: &Path) -> i64 {
     std::fs::metadata(root.join(DATA_EULA))
@@ -153,7 +153,7 @@ async fn say(term: &mut Terminal, text: &str) {
     let _ = term.flush().await;
 }
 
-/// `bbs_login` (`login.c:40-104`).
+/// `bbs_login` (`login.c:41-168`).
 ///
 /// The three attempts are counted the way C counts them: a timeout, an empty line and a
 /// refused password each consume one, and only the third path shows the failure poem.
@@ -219,7 +219,7 @@ pub async fn login(term: &mut Terminal, session: &mut Session) -> Login {
     Login::Out
 }
 
-/// `check_user` (`login.c:106-410`).
+/// `check_user` (`login.c:170-479`).
 pub async fn check_user(
     term: &mut Terminal,
     session: &mut Session,
@@ -273,7 +273,7 @@ pub async fn check_user(
     };
 
     db::record_login(&mut tx, account.uid, &session.hostaddr).await?;
-    // `login.c:286` commits before it tests `p_login`, so a refused account still counts
+    // `login.c:350` commits before it tests `p_login`, so a refused account still counts
     // as a visit on the front page — and still writes no failure row.
     tx.commit().await?;
 
@@ -316,9 +316,15 @@ pub async fn check_user(
     }
 
     if loaded == Account::Active {
+        if let Err(e) = session.mail_watermark_load().await {
+            tracing::error!(
+                "user_mail_watermark_load(uid={}) error: {e}",
+                session.privs.uid
+            );
+        }
         db.mark_login(account.uid).await?;
         if session.online_add().await.is_err() {
-            // `login.c:382` turns any online-row failure into `ret = -1` after the
+            // `login.c:451` turns any online-row failure into `ret = -1` after the
             // credentials have already been accepted.
             return Ok(Auth::Error);
         }
@@ -329,7 +335,7 @@ pub async fn check_user(
     Ok(Auth::Success)
 }
 
-/// The rule shared by `login.c:342` and `:352`: a board master or an administrator has to
+/// The rule shared by `login.c:406` and `:416`: a board master or an administrator has to
 /// arrive over SSH. Returns `true` when the session was refused.
 async fn staff_must_use_ssh(term: &mut Terminal, session: &Session) -> bool {
     if session.is_ssh || !session.is_staff() {
@@ -339,7 +345,7 @@ async fn staff_must_use_ssh(term: &mut Terminal, session: &Session) -> bool {
     true
 }
 
-/// `login.c:460-462`: an account is dead once it has been away longer than its own `life`
+/// `login.c:529-531`: an account is dead once it has been away longer than its own `life`
 /// (in days), unless `life` is one of the immortal sentinels in [`IMMORTAL_LIFE`] and unless it
 /// has a last login at all — `last_login_dt == 0` is the account that never signed in, which has
 /// no deadline to miss.
@@ -349,7 +355,7 @@ pub fn is_dead(life: i16, last_login: i64, at: i64) -> bool {
         && at - last_login > 60 * 60 * 24 * life as i64
 }
 
-/// `load_user_info` (`login.c:414-484`).
+/// `load_user_info` (`login.c:483-553`).
 pub async fn load_user_info(db: &Db, session: &mut Session, uid: i32) -> Account {
     let Ok(Some(row)) = db.pub_info(uid).await else {
         return Account::Unreadable;
@@ -382,7 +388,7 @@ pub async fn load_user_info(db: &Db, session: &mut Session, uid: i32) -> Account
     Account::Active
 }
 
-/// `load_guest_info` (`login.c:486-524`). Its C return value is ignored by the caller, so a
+/// `load_guest_info` (`login.c:555-593`). Its C return value is ignored by the caller, so a
 /// database that cannot be reached still admits the guest — with the zeroed privileges the
 /// original would have run on.
 pub async fn load_guest_info(session: &mut Session) {
@@ -406,7 +412,7 @@ pub async fn load_guest_info(session: &mut Session) {
     session.last_access_tm = session.login_tm;
 }
 
-/// `user_update_agreement` (`login.c:642-717`).
+/// `user_update_agreement` (`login.c:847-922`).
 pub async fn update_agreement(term: &mut Terminal, session: &mut Session) -> Agreement {
     screen::clearscr(term);
     term.moveto(2, 0);

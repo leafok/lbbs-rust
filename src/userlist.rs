@@ -1,26 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! The two roster pages: who is on now, and who ever registered.
 //!
-//! Port of `src/user_list_display.c`, except for `user_list_search` (`:524-648`), which lives
-//! in [`crate::userinfo`]: the screen `user_list_draw_screen` (`:39-58`), the two row drawers
-//! `user_list_draw_items` (`:61-116`) and `user_online_list_draw_items` (`:119-199`), the page
-//! query `user_list_query_page` (`:203`), the key loop `user_list_select` (`:211-357`) and the
-//! driver `user_list_display` (`:361-522`). The same function serves both menu items,
-//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:418-436`). A page is
+//! Port of `src/user_list_display.c`, except for `user_list_search` (`:667-693`), which lives
+//! in [`crate::userinfo`]: the screen `user_list_draw_screen` (`:41-60`), the two row drawers
+//! `user_list_draw_items` (`:63-118`) and `user_online_list_draw_items` (`:121-201`), the page
+//! query `user_list_query_page` (`:205`), the key loop `user_list_select` (`:213-365`) and the
+//! driver `user_list_display` (`:369-541`). The same function serves both menu items,
+//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:436-454`). A page is
 //! `screen_list_rows()` rows, and a `KEY_RESIZE` rebuilds the grid around the selected user.
 //!
 //! The queries are already ported: [`crate::roster::Roster::page`] and
-//! [`crate::roster::OnlineList::page`] are `query_user_list` (`user_list.c:1108`) and
-//! `query_user_online_list` (`1164`), and their `page_count` accessors are `*p_page_count`.
+//! [`crate::roster::OnlineList::page`] are `query_user_list` (`user_list.c:1111`) and
+//! `query_user_online_list` (`:1167`), and their `page_count` accessors are `*p_page_count`.
 //!
 //! # Deviations from C
 //!
 //! * The `-2` `user_list_display` returns when a page query fails is `user_list.c`'s
-//!   `user_list_rd_lock()` (`query_user_list` `1123`, `query_user_online_list` `1179`), and
+//!   `user_list_rd_lock()` (`query_user_list` `1126`, `query_user_online_list` `1182`), and
 //!   its `-3` is a row drawer failing, which neither is: both `return 0` unconditionally.
 //!   [`crate::state::AppState::roster`] and [`crate::state::AppState::online`] are `Arc`s a
 //!   reader cannot fail to take and their rows come back owned, so the port has no failure of
-//!   either kind to report — and `menu_proc.c:418-436` drops the code into a `log_error` this
+//!   either kind to report — and `menu_proc.c:436-454` drops the code into a `log_error` this
 //!   module can never reach.
 //! * A `page_id` outside `[0, page_count)` is C's `-3` there, which abandons the screen in the
 //!   middle of its loop. The port reads it as no rows on the same page count
@@ -28,7 +28,7 @@
 //!   inside that range: the only values it assigns are `0`, `page_id - 1`, `page_id + 1` under
 //!   `page_id + 1 < total_page`, and `total_page - 1` guarded by `total_page > 0`.
 //! * C copies the page into two stack arrays of `SCREEN_LIST_ROWS_MAX` `USER_INFO` /
-//!   `USER_ONLINE_INFO` (`:365-366`) and rewrites them in place on every page change. The port
+//!   `USER_ONLINE_INFO` (`:373-374`) and rewrites them in place on every page change. The port
 //!   clones the same rows into a [`Vec`] and replaces the whole `Vec`, which is the same
 //!   snapshot: a user who leaves while the page is shown keeps their row until the next
 //!   refresh.
@@ -39,7 +39,7 @@
 //! * `user_online_update(NULL)` on each accepted key is [`Session::record_activity`], which is
 //!   what the rest of the port uses for the pair of `BBS_last_access_tm = time(NULL)` and the
 //!   refresh.
-//! * `REFRESH_LIST` and `CHANGE_PAGE` are one `case` body in C (`:426-454`); the port keeps
+//! * `REFRESH_LIST` and `CHANGE_PAGE` are one `case` body in C (`:465-483`); the port keeps
 //!   both names because the key that answers them is worth reading, and matches them together.
 //! * `%*s` of a negative width still pads, by the absolute value: an over-long nickname pushes
 //!   the columns right rather than pulling them left ([`crate::browse::padding`]).
@@ -47,7 +47,7 @@
 use chrono::{Datelike, Timelike};
 
 use crate::browse::{self, padding};
-use crate::paths::{DATA_READ_HELP, MAX_USER_IDLE_TIME, NICKNAME_MAX_LEN, USERNAME_MAX_LEN};
+use crate::paths::{DATA_USER_HELP, MAX_USER_IDLE_TIME, NICKNAME_MAX_LEN, USERNAME_MAX_LEN};
 use crate::roster::{OnlineUser, UserInfo};
 use crate::screen;
 use crate::session::{self, Session};
@@ -71,6 +71,7 @@ const KEY_UPPER_N: u32 = b'N' as u32;
 const KEY_DOLLAR: u32 = b'$' as u32;
 const KEY_LOWER_S: u32 = b's' as u32;
 const KEY_LOWER_H: u32 = b'h' as u32;
+const KEY_CTRL_P: u32 = b'P' as u32 & 0x1f;
 
 /// The keys `user_online_update` is called with at the top of each round (`:452-456`).
 const ACTION_ONLINE_USER: &str = "USER_ONLINE";
@@ -79,7 +80,7 @@ const ACTION_USER_LIST: &str = "USER_LIST";
 /// Row 2, the three C pieces joined (`:44-46`).
 const KEY_HELP_LINE: &str = "返回[\x1b[1;32m←\x1b[0;37m,\x1b[1;32mESC\x1b[0;37m] 选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
 查看[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mENTER\x1b[0;37m] 查找[\x1b[1;32ms\x1b[0;37m] \
-帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m";
+写信[\x1b[1;32mCtrl-P\x1b[0;37m] 帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m";
 
 /// Row 3, the column titles (`:51` and `:56`). The two differ only in their last field, and
 /// both are padded to the same width.
@@ -97,6 +98,7 @@ enum ListCmd {
     RefreshList,
     ShowHelp,
     SearchUser,
+    ComposeMail,
 }
 
 /// The page in hand, which is `user_list_display`'s frame locals that outlive one round.
@@ -147,7 +149,13 @@ fn draw_screen(term: &mut Terminal, session: &Session, online_user: bool) {
         "[已注册用户]"
     };
     // `show_top((online_user ? "[线上使用者]" : "[已注册用户]"), BBS_name, "")` (`:42`).
-    screen::show_top(term, title, &session.config.bbs_name, "");
+    screen::show_top(
+        term,
+        title,
+        &session.config.bbs_name,
+        "",
+        session.mail_notify_flags,
+    );
     term.moveto(2, 0);
     term.print(KEY_HELP_LINE);
     term.moveto(3, 0);
@@ -293,7 +301,7 @@ impl View {
                     if self.selected <= 0 {
                         if self.page_id > 0 {
                             self.page_id -= 1;
-                            // `user_list_display.c:272`: the last row of the page above, one screen tall.
+                            // `user_list_display.c:274`: the last row of the page above, one screen tall.
                             self.selected = term.list_rows() as i32 - 1;
                         } else if matches!(ch, KEY_UP | KEY_LOWER_K) {
                             // Rotate to the tail of the list.
@@ -330,6 +338,11 @@ impl View {
                     }
                 }
                 KEY_LOWER_S => return ListCmd::SearchUser,
+                KEY_CTRL_P => {
+                    if item_count > 0 {
+                        return ListCmd::ComposeMail;
+                    }
+                }
                 KEY_F5 => return ListCmd::RefreshList,
                 KEY_LOWER_H => return ListCmd::ShowHelp,
                 KEY_RESIZE => return ListCmd::RedrawScreen,
@@ -360,7 +373,7 @@ impl View {
 }
 
 /// `user_list_display` (`:399`), reached as `list_online_user` and `list_user`
-/// (`menu_proc.c:418-436`), which is the same call with the other flag. The `param` the menu
+/// (`menu_proc.c:436-454`), which is the same call with the other flag. The `param` the menu
 /// hands both items is discarded by C and so by the port.
 pub async fn user_list_display(term: &mut Terminal, session: &mut Session, online_user: bool) {
     let action = if online_user {
@@ -402,7 +415,7 @@ pub async fn user_list_display(term: &mut Terminal, session: &mut Session, onlin
             ListCmd::Exit => return,
             ListCmd::ChangePage | ListCmd::RefreshList => view.query(&session.state, online_user),
             ListCmd::RedrawScreen => {
-                // `user_list_display.c:476-501`: wait for a usable window, draw the frame,
+                // `user_list_display.c:484-509`: wait for a usable window, draw the frame,
                 // then rebuild the page grid around the selected user.
                 if screen::screen_wait_min_size(term).await < 0 {
                     return;
@@ -411,7 +424,7 @@ pub async fn user_list_display(term: &mut Terminal, session: &mut Session, onlin
                 view.regrid(&session.state, online_user, term.list_rows() as i32);
             }
             ListCmd::ViewUser => {
-                // C ignores the profile screen's return code (`:456`), and the rows it shows
+                // C ignores the profile screen's return code (`:464`), and the rows it shows
                 // are the snapshot the page query took.
                 if let Some(user) = view.rows.user(view.selected) {
                     crate::userinfo::user_info_display(term, session, &user).await;
@@ -422,8 +435,17 @@ pub async fn user_list_display(term: &mut Terminal, session: &mut Session, onlin
                 crate::userinfo::user_list_search(term, session).await;
                 draw_screen(term, session, online_user);
             }
+            ListCmd::ComposeMail => {
+                if let Some(user) = view.rows.user(view.selected) {
+                    let uid = user.uid;
+                    if crate::mail::compose_to_user(term, session, uid).await < 0 {
+                        tracing::error!("mail_compose_to_user(uid={uid}) error");
+                    }
+                }
+                draw_screen(term, session, online_user);
+            }
             ListCmd::ShowHelp => {
-                session.display_file(term, DATA_READ_HELP, 1).await;
+                session.display_file(term, DATA_USER_HELP, 1).await;
                 draw_screen(term, session, online_user);
             }
         }

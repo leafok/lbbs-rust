@@ -3,8 +3,8 @@
 //!
 //! Port of `src/article_favor_display.c` — the screen `article_favor_draw_screen` (`39`),
 //! the rows `article_favor_draw_items` (`:70`), the key loop `article_favor_select`
-//! (`:155`) and the driver `article_favor_display` (`:309`) — reached from the top
-//! menu's `FAVOR_TOPIC` item (`menu_proc.c:408-416`), which is the name the C table gives it
+//! (`:156`) and the driver `article_favor_display` (`:310`) — reached from the top
+//! menu's `FAVOR_TOPIC` item (`menu_proc.c:426-434`), which is the name the C table gives it
 //! while the file it lives in says "favor articles".
 //!
 //! The star table is [`crate::favorlog`]; this module only reads it, plus the one write the
@@ -15,7 +15,7 @@
 //! A page is one screen tall: `article_favor_query_page` (`article_favor_display.c:62`) asks for `screen_list_rows()`
 //! rows, the row drawer wipes `clrline(4, screen_rows - 1)` (`:86`), and a window change between
 //! screens re-derives the page around the selected row — `KEY_RESIZE` returns `REDRAW_SCREEN`
-//! (`:277`), and both the loop top (`:348`) and that arm (`:422`) keep the selected article at
+//! (`:278`), and both the loop top (`:349`) and that arm (`:423`) keep the selected article at
 //! `pos = page_id * page_size + selected_index` under the new height.
 //!
 //! # Deviations from C
@@ -50,7 +50,7 @@
 use crate::board::Article;
 use crate::browse;
 use crate::favorlog::Marked;
-use crate::paths::{DATA_READ_HELP, MAX_USER_IDLE_TIME, SECTION_NAME_MAX_LEN, USERNAME_MAX_LEN};
+use crate::paths::{DATA_ARTICLE_HELP, MAX_USER_IDLE_TIME, SECTION_NAME_MAX_LEN, USERNAME_MAX_LEN};
 use crate::screen;
 use crate::session::{self, Session};
 use crate::term::KEY_RESIZE;
@@ -412,7 +412,13 @@ impl View {
 /// leaves the cursor to be placed again by the next key round.
 fn draw_screen(term: &mut Terminal, session: &Session) {
     screen::clearscr(term);
-    screen::show_top(term, "[主题收藏]", &session.config.bbs_name, "");
+    screen::show_top(
+        term,
+        "[主题收藏]",
+        &session.config.bbs_name,
+        "",
+        session.mail_notify_flags,
+    );
     term.moveto(2, 0);
     term.print(&KEY_LINE.replace(
         "{column}",
@@ -445,9 +451,9 @@ fn row_title(article: &Article) -> String {
     out
 }
 
-/// `  %7d %c %s%*s %s %s` of `article_favor_draw_items:129-138`: the article number, the read
-/// flag, the name column the `n` key chooses, the date and the title cut to what is left of the
-/// 59 cells.
+/// `  %7d %c %s%*s %s%c%s` of `article_favor_draw_items:129-139`: the article number, the read
+/// flag, the name column the `n` key chooses, the date, the `@` on a post that carries
+/// attachments and the title cut to what is left of the 59 cells.
 fn row_line(
     row: &Row,
     display_sname: bool,
@@ -477,15 +483,20 @@ fn row_line(
 
     let flag = browse::article_flag(article, uid, view_log);
     let time = browse::row_time(article.sub_dt, now);
+    let att = if article.attachment_count > 0 {
+        '@'
+    } else {
+        ' '
+    };
 
     format!(
-        "  {:>7} {flag} {name}{} {time} {title}",
+        "  {:>7} {flag} {name}{} {time}{att}{title}",
         article.aid,
         " ".repeat(pad)
     )
 }
 
-/// `article_favor_display` (`:346`), reached as `favor_topic` (`menu_proc.c:408-416`), which
+/// `article_favor_display` (`:346`), reached as `favor_topic` (`menu_proc.c:426-434`), which
 /// drops the return code into a `log_error` and asks for a redraw either way. The `param` the
 /// menu hands the item is discarded by C and so by the port.
 pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
@@ -575,7 +586,7 @@ pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
                 draw_screen(term, session);
             }
             FavorCmd::ShowHelp => {
-                session.display_file(term, DATA_READ_HELP, 1).await;
+                session.display_file(term, DATA_ARTICLE_HELP, 1).await;
                 draw_screen(term, session);
             }
         }

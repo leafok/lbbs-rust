@@ -48,17 +48,17 @@ fn count(screen: &str, needle: &str) -> usize {
     screen.match_indices(needle).count()
 }
 
-/// A number that is not one of the eight is C's first `return REDRAW`: the list is drawn, the
+/// A number that is not one of the eleven is C's first `return REDRAW`: the list is drawn, the
 /// answer is read and nothing is opened, so nothing is created either.
 #[tokio::test]
 async fn a_number_past_the_list_is_answered_with_the_list() {
     let root = root("number");
     std::fs::write(root.join(DATA_WELCOME), "欢迎回来\n").unwrap();
 
-    let screen = run(&root, &[b"9\r"]).await;
+    let screen = run(&root, &[b"12\r"]).await;
     assert!(screen.contains("数据文件列表: "), "{screen}");
     assert!(screen.contains(" 1. 进站欢迎"), "{screen}");
-    assert!(screen.contains(" 8. 穿梭配置"), "{screen}");
+    assert!(screen.contains("11. 穿梭配置"), "{screen}");
     assert!(screen.contains("请输入需要编辑的文件编号: "), "{screen}");
     assert_eq!(
         std::fs::read(root.join(DATA_WELCOME)).unwrap(),
@@ -75,7 +75,7 @@ async fn a_file_that_is_not_there_writes_nothing() {
     let root = root("missing");
     std::fs::write(root.join(DATA_WELCOME), "欢迎回来\n").unwrap();
 
-    let screen = run(&root, &[b"8\r"]).await;
+    let screen = run(&root, &[b"11\r"]).await;
     assert!(!screen.contains("再编辑"), "{screen}");
     assert!(!root.join("conf/bbsnet.conf.user").exists());
     std::fs::remove_dir_all(&root).unwrap();

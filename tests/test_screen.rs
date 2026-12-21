@@ -73,7 +73,13 @@ async fn clear_row_range_spans_inclusively() {
 #[tokio::test]
 async fn show_top_pads_against_the_whole_middle_field() {
     let (mut term, mut client) = pair();
-    show_top(&mut term, "左", "中", "右");
+    show_top(
+        &mut term,
+        "左",
+        "中",
+        "右",
+        crate::session::MAIL_NOTIFY_NONE,
+    );
     term.flush().await.unwrap();
     // Each ideograph costs two cells, so the gaps are 44-2-2 and 36-2.
     assert_eq!(
@@ -93,16 +99,39 @@ async fn show_top_clamps_a_negative_gap() {
     // left half makes its gap negative. C passes `MAX(0, …)` there, so nothing is padded and
     // the right field keeps the room it had.
     let middle = "a".repeat(50);
-    show_top(&mut term, "", &middle, "");
+    show_top(&mut term, "", &middle, "", crate::session::MAIL_NOTIFY_NONE);
     term.flush().await.unwrap();
     assert_eq!(
         String::from_utf8(client.take_available()).unwrap(),
         format!(
-            "\x1b[1;0H\x1b[K\x1b[1;44;33m\x1b[37m{}\x1b[33m{}\x1b[m",
-            "a".repeat(20),
+            "\x1b[1;0H\x1b[K\x1b[1;44;33m\x1b[37m{}{}\x1b[33m{}\x1b[m",
+            " ".repeat(22),
+            "a".repeat(22),
             " ".repeat(36)
         )
     );
+}
+
+#[tokio::test]
+async fn show_top_blinks_the_unread_mail_hint() {
+    for (flags, hint) in [
+        (crate::session::MAIL_NOTIFY_MAIL, "[有新的信件]"),
+        (crate::session::MAIL_NOTIFY_REPLY, "[有新的文章回复]"),
+        (
+            crate::session::MAIL_NOTIFY_MAIL | crate::session::MAIL_NOTIFY_REPLY,
+            "[有新的信件/文章回复]",
+        ),
+    ] {
+        let (mut term, mut client) = pair();
+        show_top(&mut term, "Left", "Mid", "Right", flags);
+        term.flush().await.unwrap();
+        let out = String::from_utf8(client.take_available()).unwrap();
+        assert!(
+            out.contains(&format!("\x1b[5m{hint}\x1b[m\x1b[1;44m")),
+            "{out}"
+        );
+        assert!(!out.contains("Mid"), "{out}");
+    }
 }
 
 #[tokio::test]

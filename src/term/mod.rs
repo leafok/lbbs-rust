@@ -654,7 +654,7 @@ impl Terminal {
     }
 
     /// Whether the transport is the WebSocket one (`WS_v2`), which is UTF-8 by definition and
-    /// skips the charset prompt (`bbs_main.c:378-397`).
+    /// skips the charset prompt (`bbs_main.c:389-408`).
     pub fn is_ws(&self) -> bool {
         matches!(self.io, ByteIo::Ws(..))
     }
@@ -794,7 +794,7 @@ impl Terminal {
 
     /// `moveto` for callers that hold coordinates as signed integers. A menu cursor two columns
     /// left of an item at column 1 goes negative, and the original's `%d` prints the sign; a
-    /// negative row is the degenerate `\r` that `screen.c:55` emits instead of a sequence.
+    /// negative row is the degenerate `\r` that `screen.c:57` emits instead of a sequence.
     pub fn moveto_signed(&mut self, row: i32, col: i32) {
         use std::fmt::Write as _;
         if row < 0 {

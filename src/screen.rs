@@ -10,7 +10,7 @@ use std::time::Duration;
 use chrono::{Datelike, Timelike};
 
 use crate::paths::{
-    DATA_READ_HELP, LINE_BUFFER_LEN, MAX_SPLIT_FILE_LINES, MAX_USER_IDLE_TIME, SCREEN_COLS,
+    DATA_READER_HELP, LINE_BUFFER_LEN, MAX_SPLIT_FILE_LINES, MAX_USER_IDLE_TIME, SCREEN_COLS,
 };
 use crate::term::key::{
     self, BACKSPACE, CR, KEY_DEL, KEY_DOWN, KEY_END, KEY_ESC, KEY_HOME, KEY_LEFT, KEY_NULL,
@@ -18,6 +18,7 @@ use crate::term::key::{
 };
 use crate::term::{KEY_RESIZE, Terminal, truncate_cells};
 use crate::text;
+use crate::text_meta::TextMeta;
 
 pub const CTRL_SEQ_CLR_LINE: &str = "\x1b[K";
 
@@ -27,9 +28,14 @@ pub const MSG_EXT_MAX_LEN: usize = 400;
 /// The pager's help key.
 const KEY_HELP: u32 = b'h' as u32;
 
-/// `show_top` charges half of each field buffer as its width budget.
+/// `Ctrl('A')`, the link-page key the file, article and mail pagers share.
+pub const KEY_CTRL_A: u32 = key::ctrl(b'A');
+
+/// `show_top` charges half of each field buffer as its width budget (`screen.c:39-41`). The middle
+/// grew from 40 bytes to 44 in v1.14 so the longest blink, `[有新的信件/文章回复]`, is not cut twice
+/// over.
 const TOP_LEFT_CELLS: usize = 40;
-const TOP_MIDDLE_CELLS: usize = 20;
+const TOP_MIDDLE_CELLS: usize = 22;
 const TOP_RIGHT_CELLS: usize = 40;
 
 const SCREEN_BEGIN_ROW: i32 = 1;
@@ -50,7 +56,7 @@ pub fn clrline(term: &mut Terminal, line_begin: usize, line_end: usize) {
     }
 }
 
-/// `clrregion` (`screen.c:88-102`): blank `line_begin..=line_end` with one Delete Line.
+/// `clrregion` (`screen.c:90-104`): blank `line_begin..=line_end` with one Delete Line.
 /// `line_end` is the bottom row of the active DECSTBM region, which is what bounds the blanking:
 /// unlike [`clrtobot`] this cannot reach the row below the region, and unlike [`clrline`] it costs
 /// one sequence no matter how many rows it clears.
@@ -77,7 +83,7 @@ pub fn clearscr(term: &mut Terminal) {
     term.moveto(1, 1);
 }
 
-/// `screen_wait_min_size` (`screen.c:116-136`): park the reader on the "window too small" page
+/// `screen_wait_min_size` (`screen.c:118-138`): park the reader on the "window too small" page
 /// until the client reports a usable size. `-1` is C's disconnect or daemon shutdown.
 pub async fn screen_wait_min_size(term: &mut Terminal) -> i32 {
     loop {
@@ -133,32 +139,55 @@ pub async fn press_any_key_no_prompt(term: &mut Terminal, sec: u64) -> u32 {
 }
 
 /// `show_top`: the blue status row with left, middle and right fields.
-pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str) {
+///
+/// `mail_notify` is `BBS_mail_notify_flags`, which C read from the process global: an unread letter
+/// replaces the middle field with a blinking notice, whatever the screen had wanted to print there
+/// (`screen.c:1083-1100`).
+pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str, mail_notify: u32) {
     let fixed = term.fixed_width();
     let cols = term.cols() as i64;
 
-    // The middle and right widths are measured on the whole string while the printed
-    // copy is truncated, which is how the original can mis-pad an over-long title.
+    let mut middle_prefix = "";
+    let mut middle_suffix = "";
+    let mut middle_src = middle;
+    if mail_notify & (crate::session::MAIL_NOTIFY_MAIL | crate::session::MAIL_NOTIFY_REPLY) != 0 {
+        middle_src = match (
+            mail_notify & crate::session::MAIL_NOTIFY_MAIL != 0,
+            mail_notify & crate::session::MAIL_NOTIFY_REPLY != 0,
+        ) {
+            (true, true) => "[有新的信件/文章回复]",
+            (false, true) => "[有新的文章回复]",
+            _ => "[有新的信件]",
+        };
+        middle_prefix = "\x1b[5m";
+        middle_suffix = "\x1b[m\x1b[1;44m";
+    }
+
+    // The left and middle widths are measured on the copy that gets printed — `strncpy`'d into the
+    // field buffer and then cut to half of it — while the right one is still measured on the raw
+    // string (`screen.c:1102-1116`), so an over-long date mis-pads the row.
     let left_printed = truncate_cells(left, TOP_LEFT_CELLS, fixed);
     let left_len = text::display_width(left_printed.as_bytes(), true, fixed) as i64;
-    let middle_printed = truncate_cells(middle, TOP_MIDDLE_CELLS, fixed);
-    let middle_len = text::display_width(middle.as_bytes(), true, fixed) as i64;
+    let middle_printed = truncate_cells(middle_src, TOP_MIDDLE_CELLS, fixed);
+    let middle_len = text::display_width(middle_printed.as_bytes(), true, fixed) as i64;
     let right_printed = truncate_cells(right, TOP_RIGHT_CELLS, fixed);
     let right_len = text::display_width(right.as_bytes(), true, fixed) as i64;
 
     // At 80 columns the left half keeps its classic 44 columns and the right half the rest;
     // wider terminals scale the split so the date on the right stays near the edge
-    // (`screen.c:1077-1084`). Both gaps are `MAX(0, …)` there (`:1085-1086`), so an over-long
+    // (`screen.c:1119`). Both gaps are `MAX(0, …)` there (`:1124-1126`), so an over-long
     // field eats its own padding instead of pushing the next one off the row.
     let left_width = 44 * cols / 80;
 
     term.moveto(1, 0);
     term.clrtoeol();
     term.print(&format!(
-        "\x1b[1;44;33m{left}\x1b[37m{gap1}{middle}\x1b[33m{gap2}{right}\x1b[m",
+        "\x1b[1;44;33m{left}\x1b[37m{gap1}{prefix}{middle}{suffix}\x1b[33m{gap2}{right}\x1b[m",
         left = left_printed,
         gap1 = spaces((left_width - left_len - middle_len).max(0)),
+        prefix = middle_prefix,
         middle = middle_printed,
+        suffix = middle_suffix,
         gap2 = spaces((cols - left_width - right_len).max(0)),
         right = right_printed,
     ));
@@ -200,7 +229,7 @@ pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64
     let len_online = text::display_width(str_online.as_bytes(), true, fixed);
 
     // The fixed decorations take 15 display columns: 时间[ ] 用户[ ][ ]. The gap is
-    // `MAX(0, …)` in C (`screen.c:1139`), like the one in `show_top`.
+    // `MAX(0, …)` in C (`screen.c:1179`), like the one in `show_top`.
     term.moveto(term.rows(), 0);
     term.clrtoeol();
     term.print(&format!(
@@ -248,6 +277,14 @@ pub trait PagerHooks {
     /// `display_file(help_filename, 1)`. The pager hands its own terminal over, because the
     /// hooks live on the session, which cannot also own it.
     async fn show_help(&mut self, term: &mut Terminal, help_filename: &str) -> u32;
+
+    /// `link_page_show` from [`display_file`]'s `Ctrl-A` (`screen.c:1043-1057`): the table of
+    /// the `[article N]` links the text mentions. `Some(line)` is the top line the file pager
+    /// resumes at (C's `display_file_top_line`); `None` keeps the line it had.
+    async fn link_page(&mut self, term: &mut Terminal, meta: &TextMeta) -> Option<i64> {
+        let _ = (term, meta);
+        None
+    }
 }
 
 /// `display_data`: page through pre-wrapped lines, returning the key that left.
@@ -273,7 +310,7 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
     .await
 }
 
-/// `display_data_ex` (`screen.c:704-979`): the pager with an optional resume line.
+/// `display_data_ex` (`screen.c:706-981`): the pager with an optional resume line.
 ///
 /// On entry `line_start` names the line to put on top — C's `*p_line_start` — and a
 /// [`KEY_RESIZE`] leaves the line that was on top there before returning, so the caller can
@@ -491,18 +528,24 @@ pub async fn display_data_ex<H: PagerHooks + ?Sized>(
     ch
 }
 
-/// `display_file_key_handler`: the help line shown by file pagers.
-pub fn file_key_handler(ch: u32, ctx: &mut DisplayCtx) {
-    if ch == 0 {
-        ctx.msg = "| 返回[\x1b[32m←\x1b[33m,\x1b[32mESC\x1b[33m] | \
-                    移动[\x1b[32m↑\x1b[33m/\x1b[32m↓\x1b[33m/\x1b[32mPgUp\x1b[33m/\x1b[32mPgDn\x1b[33m] | \
-                    帮助[\x1b[32mh\x1b[33m] |"
-            .to_string();
+/// `display_file_key_handler` (`screen.c:985-1011`): the help line shown by file pagers, and the
+/// `Ctrl-A` that asks for the link page — `true` stops the pager with the key.
+pub fn file_key_handler(ch: u32, ctx: &mut DisplayCtx) -> bool {
+    match ch {
+        0 => {
+            ctx.msg = "| 返回[\x1b[32m←\x1b[33m,\x1b[32mESC\x1b[33m] | \
+                        移动[\x1b[32m↑\x1b[33m/\x1b[32m↓\x1b[33m/\x1b[32mPgUp\x1b[33m/\x1b[32mPgDn\x1b[33m] | \
+                        帮助[\x1b[32mh\x1b[33m] |"
+                .to_string();
+            false
+        }
+        KEY_CTRL_A => true,
+        _ => false,
     }
 }
 
 /// `display_file`: page an already-read text file with the file key handler
-/// (`screen.c:1010-1050`, its handler `:981-995`).
+/// (`screen.c:1017-1067`, its handler `:985-1002`).
 ///
 /// C took the pre-wrapped copy out of the shared-memory file cache; the port wraps the
 /// bytes in this session's width mode, which for the 80-column terminal the original
@@ -523,23 +566,33 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
     fixed: bool,
 ) -> u32 {
     // The text is split at the classic width, as the shared-memory files were; a resize only
-    // redraws the same lines from the one that was on top (`screen.c:1035-1042`). The base file
+    // redraws the same lines from the one that was on top (`screen.c:1046-1059`). The base file
     // is cut with the widest measure because every reader may show it; its `.eaw` sibling only
     // ever reaches variable-width clients, so it is cut with the measure they use (`c94eedb`).
     let lines = text::split_data_lines(data, SCREEN_COLS, true, fixed, MAX_SPLIT_FILE_LINES - 1);
+    // `text_meta_extract_articles(&meta, (const char *)p_data)` (`screen.c:1043-1044`): the links
+    // of the whole text, so the link page lists every `[article N]` the file mentions.
+    let mut meta = TextMeta::new();
+    meta.extract_articles(data);
     let mut line_start: i64 = 0;
     loop {
-        let ret = display_data_ex(
+        let mut ret = display_data_ex(
             term,
             data,
             &lines,
             eof_exit,
             hooks,
-            DATA_READ_HELP,
+            DATA_READER_HELP,
             MAX_USER_IDLE_TIME,
             Some(&mut line_start),
         )
         .await;
+        if ret == KEY_CTRL_A {
+            if let Some(top) = hooks.link_page(term, &meta).await {
+                line_start = top;
+            }
+            ret = KEY_RESIZE;
+        }
         if ret != KEY_RESIZE || term.is_exiting() {
             return ret;
         }
@@ -596,7 +649,7 @@ fn char_start(bytes: &[u8], index: usize) -> usize {
     i
 }
 
-/// `set_input_echo` (`screen.c:171-190`): tell the telnet client who is going to echo what the user
+/// `set_input_echo` (`screen.c:173-192`): tell the telnet client who is going to echo what the user
 /// typed, with the negotiation that actually says so. RFC 857: `WILL ECHO` is the server offering to
 /// do the echoing — which is what the application-level echo in [`str_input`] assumes — so the client
 /// has to stop echoing locally; `WONT ECHO` hands echoing back to the client. `WILL SGA` travels with

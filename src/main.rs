@@ -30,10 +30,10 @@
 //!   in the process that goes on serving.
 //! * A start-up that never reached the accept loop leaves through C's `cleanup:` tail: the reason
 //!   on the error stream, then `Main process exit after startup failure` and status `1`, which is
-//!   what `main.c:197`/`:640-675` settled on for every `goto cleanup`. The codes still match the
+//!   what `main.c:199`/`:654-693` settled on for every `goto cleanup`. The codes still match the
 //!   original where it has a distinct one: `1` for a bad argument and for a refusal, `255` for the
 //!   `-1` returns before the log is open, `254` for its `-2`.
-//! * The four `var/*.shm` files `main.c:353-377` truncate are the SysV segment backing files
+//! * The four `var/*.shm` files `main.c:355-379` truncate are the SysV segment backing files
 //!   and are not created at all. `trie_dict_init`, `article_block_init`, `section_list_init` and
 //!   `lml_init` need no startup step either, since the pools are ordinary memory.
 
@@ -61,14 +61,14 @@ use lbbs::systemd;
 const EXIT_OK: u8 = 0;
 /// `arg_error()`'s `exit(1)`.
 const EXIT_USAGE: u8 = 1;
-/// The `-1` returns of `main.c:236`, `:241`, `:248` and `net_server()`'s own failures.
+/// The `-1` returns of `main.c:238`, `:243`, `:250` and `net_server()`'s own failures.
 const EXIT_STARTUP: u8 = 255;
-/// `load_conf()` or `bwf_load()` failing, which `main.c:273`/`:279` answered with `-2`.
+/// `load_conf()` or `bwf_load()` failing, which `main.c:275`/`:281` answered with `-2`.
 const EXIT_CONFIG: u8 = 254;
-/// `main.c:684`, `startup_failed ? 1 : 0`: a daemon that never served.
+/// `main.c:702`, `startup_failed ? 1 : 0`: a daemon that never served.
 const EXIT_REFUSAL: u8 = 1;
 
-/// The `cleanup:` tail of a refusal (`main.c:640-662`). The reason is already on the error
+/// The `cleanup:` tail of a refusal (`main.c:654-680`). The reason is already on the error
 /// stream, so what goes here is that the run ended *before* it served, plus — when the error
 /// stream was not redirected there — the same words on stderr, because a supervisor that
 /// restarts on any status must be able to tell refusal from shutdown.
@@ -245,8 +245,8 @@ fn main() -> ExitCode {
         sink,
     };
     match runtime.block_on(serve(startup)) {
-        // `main.c:533-534` keeps the server's code so the tail can tell three endings apart
-        // (`main.c:640-671`): a start that never came up, a server that gave up on its loader,
+        // `main.c:546-547` keeps the server's code so the tail can tell three endings apart
+        // (`main.c:654-689`): a start that never came up, a server that gave up on its loader,
         // and a stop that had to abandon a process. The first two leave with `1` and differ only
         // in wording; the third leaves with `0`, because that daemon did run.
         Ok((0, false)) => {
@@ -317,7 +317,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     // main.c:394-431: the two user tables, the boards, the op cursor, all articles and the
     // per-user counters, before the first client can be accepted. The `Arc` comes first because
     // the loader that does this pass is the one that carries on doing them: C's
-    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:535-537` had read
+    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:548-550` had read
     // — and a loader that starts a second one from scratch never replays an article change.
     let state = std::sync::Arc::new(state);
     let mut loader = Loader::new(std::sync::Arc::clone(&state), &root);
@@ -428,7 +428,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
 
     // `net_server.c:1266`: what the parent's tail is told — `0` for a run that ended on a
     // shutdown request and `-2` for one that gave up on its loader — beside whether the escalation
-    // abandoned a process (`net_server.c:1010`, `main.c:561`).
+    // abandoned a process (`net_server.c:1010`, `main.c:574`).
     Ok((state.server_status(), state.is_shutdown_incomplete()))
 }
 
@@ -502,7 +502,7 @@ fn listener_addr(config: &Config, port: u16) -> String {
     }
 }
 
-/// `stat(path).st_mtim.tv_sec`, which `main.c:282` and the reload branch both read.
+/// `stat(path).st_mtim.tv_sec`, which `main.c:284` and the reload branch both read.
 fn file_mtime(path: &Path) -> Option<i64> {
     let tm = std::fs::metadata(path)
         .ok()?
@@ -531,7 +531,7 @@ fn create_dir(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The `sigaction` table of `main.c:493-523`, as tasks.
+/// The `sigaction` table of `main.c:506-536`, as tasks.
 fn spawn_signal_handlers(state: std::sync::Arc<AppState>, sink: LogSink) {
     #[cfg(unix)]
     tokio::spawn(async move {

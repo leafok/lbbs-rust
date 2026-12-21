@@ -20,6 +20,7 @@ fn row(aid: i32, sid: i16) -> ArticleRow {
         ontop: false,
         lock: false,
         transship: false,
+        attachment_count: 0,
         username: Some("tester".into()),
         nickname: Some(" Tester ".into()),
         title: Some(format!("t{aid}")),
@@ -130,7 +131,7 @@ fn an_unknown_board_stops_the_article_load() {
     assert_eq!(board.article_count(), 1);
 }
 
-/// `section_list_loader.c:346-351`: a row the arena refuses is not a quiet end of the batch. C
+/// `section_list_loader.c:507-512`: a row the arena refuses is not a quiet end of the batch. C
 /// logs the refusal, leaves the pass with `ret = -3`, and keeps what already landed — the count
 /// the loop prints comes from the pool, not from the return value.
 #[test]
@@ -270,7 +271,7 @@ async fn a_stalled_op_log_only_alarms_after_sixty_passes_on_the_same_row() {
     assert_eq!(loader.blocked_ticks, 1);
 }
 
-/// `section_list_loader.c:850-857`: the loader child prints one line per config pass, and the
+/// `section_list_loader.c:1120-1127`: the loader child prints one line per config pass, and the
 /// success line is `log_common()` — the only C message the port routes to `bbs.log`.
 #[test]
 fn a_config_pass_announces_itself_once() {
@@ -297,7 +298,7 @@ fn a_config_pass_announces_itself_once() {
 }
 
 /// `user_list_pool_reload(1)` publishes the list and the visit total from one swap
-/// (`user_list.c:697-705` then `727-733`), and the total always comes from that same pass:
+/// (`user_list.c:700-708` then `727-733`), and the total always comes from that same pass:
 /// `400-407` writes `atoi(row[0])` when a row came back and `0` when none did, so an empty
 /// `user_login_log` is published as an empty total rather than left at the previous value.
 #[tokio::test]
@@ -424,6 +425,7 @@ fn a_modify_brings_the_new_cid_and_clears_the_digest_flag() {
     let extras = [OpExtra {
         content: Some(content),
         dest_sid: None,
+        attachments: None,
     }];
     let replay = apply_ops(&mut board, &[op(4, 1, "M")], &extras, false);
     assert!(replay.stop.is_none());
@@ -470,7 +472,7 @@ fn a_move_follows_the_sid_stored_in_bbs() {
     assert_eq!(board.section(2).unwrap().article_count, 2);
 
     // A `bbs` row that has since gone leaves the destination unreadable: the C pass logs the
-    // stall, sets `sid_dest = 0` and `ret = -4` (`section_list_loader.c:666-676`), so the batch
+    // stall, sets `sid_dest = 0` and `ret = -4` (`section_list_loader.c:881-891`), so the batch
     // ends on this op and the cursor never passes it.
     let replay = apply_ops(&mut board, &ops, &[OpExtra::default()], false);
     assert_eq!(replay.applied, 0);
@@ -605,7 +607,7 @@ fn a_second_load_of_the_same_config_does_not_duplicate_boards() {
     assert_eq!(board.sections.len(), 2);
 }
 
-/// `section_list_loader.c:175-192`: the row's stamp decides, `enable` gates, and a menu that
+/// `section_list_loader.c:323-340`: the row's stamp decides, `enable` gates, and a menu that
 /// will not read leaves the board with no tree and its stamp behind, so the next pass retries.
 #[test]
 fn a_digest_menu_loads_when_its_stamp_moves_and_not_otherwise() {
@@ -734,8 +736,12 @@ fn the_rows_a_pass_appended_get_a_cache_file() {
         generate_caches_from_rows(&dir, SITE, SERVER, &board, &rows),
         2
     );
-    // Each bucket is its own directory of files, all holding the same two posts.
-    assert_eq!(dir_entries(&dir), ["120", "160", "80"]);
+    // Each bucket is its own directory of files, all holding the same two posts; the metadata
+    // side files sit beside the buckets, keyed by cid.
+    assert_eq!(
+        dir_entries(&dir),
+        ["120", "160", "31.meta", "32.meta", "80"]
+    );
     for cols in cache::ARTICLE_CACHE_WIDTHS {
         assert_eq!(
             dir_entries(&format!("{dir}/{cols}")),
@@ -950,7 +956,7 @@ async fn live_load_fills_the_pools() {
 
 #[test]
 fn the_boot_seed_reports_the_watermark_or_the_replay_it_cost() {
-    // `main.c:455-465`: a read that lands names the cursor, and a read that fails is a line
+    // `main.c:468-478`: a read that lands names the cursor, and a read that fails is a line
     // about the replay it costs — the boot is not refused, and the cursor stays where it is.
     let mut board = Board::default();
     board.set_last_op_mid(7);

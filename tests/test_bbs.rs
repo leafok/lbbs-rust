@@ -68,7 +68,7 @@ async fn shutdown_asks_before_it_orders_the_exit() {
 }
 
 /// The answer is `char buf[2]` shown one cell wide and the cell already holds the `N`, so
-/// `get_data`'s printable arm (`screen.c:662-666`) rings the bell instead of taking the key:
+/// `get_data`'s printable arm (`screen.c:664-668`) rings the bell instead of taking the key:
 /// typing over the default is not a way to close the system. Erasing it first is, and
 /// `io.c:1967-1971` folds Ctrl-H and DEL onto the one erase key C then tests for.
 #[tokio::test]
@@ -178,7 +178,7 @@ async fn the_roster_items_open_the_two_pages() {
     }
 }
 
-/// `@FAVOR_TOPIC` (`menu_proc.c:408-416`) passes its parameter to the screen, which ignores
+/// `@FAVOR_TOPIC` (`menu_proc.c:426-434`) passes its parameter to the screen, which ignores
 /// it, and redraws the menu whatever the list does on the way out. With nothing starred the
 /// page has only its header and key line to show.
 #[tokio::test]
@@ -215,7 +215,7 @@ async fn the_data_item_draws_the_list_it_asks_a_number_for() {
         bbs_do_choice(&mut term, &mut session, Action::DataMgr, "", false),
         async {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            client.push(b"9\r");
+            client.push(b"12\r");
         }
     );
 
@@ -223,13 +223,13 @@ async fn the_data_item_draws_the_list_it_asks_a_number_for() {
     let screen = String::from_utf8_lossy(&client.take_available()).into_owned();
     assert!(screen.contains("数据文件列表: "), "{screen}");
     assert!(screen.contains(" 1. 进站欢迎"), "{screen}");
-    assert!(screen.contains(" 8. 穿梭配置"), "{screen}");
+    assert!(screen.contains("11. 穿梭配置"), "{screen}");
     assert!(!screen.contains("再编辑"), "{screen}");
 }
 
 /// `@EDIT_INTRO` and `@EDIT_SIGN` both begin with a query, so on a session with nothing behind
 /// it they fail before either screen is drawn — and the menu still comes back, which is C's
-/// `REDRAW` after the `log_error` of a negative return (`menu_proc.c:438-456`).
+/// `REDRAW` after the `log_error` of a negative return (`menu_proc.c:456-474`).
 #[tokio::test]
 async fn the_profile_items_give_the_menu_back_when_their_query_fails() {
     let (_client, server) = Pipe::new();
@@ -374,7 +374,7 @@ async fn an_empty_top10_menu_ends_with_the_press_it_asks_for() {
     assert!(painted.contains("没有可选项"), "{painted}");
 }
 
-/// The other half of `menu_proc.c:321-379`: a menu that *does* open a read loop closes it on
+/// The other half of `menu_proc.c:339-397`: a menu that *does* open a read loop closes it on
 /// the idle clock, exactly like `bbs_center` does. The timeout alone did not end the visit —
 /// only a timeout with `BBS_max_user_idle_time` gone by since the last key does — and a loop
 /// that never ends holds one of `MaxClient` slots with nobody at the keyboard.
@@ -470,7 +470,7 @@ async fn a_session_waits_on_the_client_not_on_the_shutdown() {
     drop(client);
 }
 
-/// `bbs_main.c:408-409` hands the greeting to `press_any_key_ex`, and `screen.c:117-120` moves
+/// `bbs_main.c:419-420` hands the greeting to `press_any_key_ex`, and `screen.c:119-122` moves
 /// to the bottom row and clears that row *before* printing. Printing the greeting at whatever
 /// cursor position the welcome left, and then clearing the row for an empty prompt, is what
 /// made the line never reach the client.
@@ -506,7 +506,7 @@ async fn the_ssh_greeting_is_the_bottom_row_prompt() {
     );
 }
 
-/// `bbs_main.c:208-222`: the key reader applies a size the transport recorded and answers
+/// `bbs_main.c:215-229`: the key reader applies a size the transport recorded and answers
 /// `KEY_RESIZE`, and the center repaints header, panel, footer and menu at the new grid —
 /// the footer of the second frame is on its new bottom row.
 #[tokio::test]
@@ -578,7 +578,7 @@ async fn a_variable_width_client_reads_the_eaw_sibling() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `display_file_name` (`screen.c:996-1008`, `ba54b3c`): the active board panel picks the
+/// `display_file_name` (`screen.c:1003-1015`, `ba54b3c`): the active board panel picks the
 /// `.eaw` sibling for a variable-width client from the preloaded table.
 #[tokio::test]
 async fn the_active_board_picks_its_eaw_sibling() {

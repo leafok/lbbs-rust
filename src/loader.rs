@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! The background loader, ported from `src/section_list_loader.c`.
 //!
-//! The C original keeps the pools current in a dedicated child process: `main.c:431-491`
-//! fills them once at startup, then `section_list_loader_launch` (`section_list_loader.c:782`) forks a loop that
+//! The C original keeps the pools current in a dedicated child process: `main.c:439-504`
+//! fills them once at startup, then `section_list_loader_launch` (`section_list_loader.c:1049`) forks a loop that
 //! re-reads the board config, appends new articles, replays `bbs_article_op`, and reloads the
 //! two user tables on their own timers, while every client process reaches a board through
 //! `section_list_rw_lock`. The port keeps that pass order and those timers, and takes the
 //! board write lock once per batch instead of once per board.
 //!
 //! The C loop re-`SELECT`s an article row while holding the lock, for the `'M'` and `'T'`
-//! letters (`:586-590`, `:637-640`), and writes the render cache from the same rows. No lock guard may
+//! letters (`:775-779`, `:827-830`), and writes the render cache from the same rows. No lock guard may
 //! be held across an `.await`, so [`fetch_op_extras`] runs those queries up front and
 //! [`apply_ops`] works on the results. The cost is that a failing per-op `SELECT` now aborts a
 //! batch the original would have applied in part, which is harmless: every letter the replay
@@ -17,37 +17,44 @@
 //! batch that is not counted leaves the cursor where it was, so its ops are simply applied
 //! again.
 //!
-//! The two cache renders (`:348`, `:613`) are ported by [`generate_caches_from_rows`] and
+//! The two cache renders (`:509`, `:802`) are ported by [`generate_caches_from_rows`] and
 //! [`generate_caches_from_modifies`], which the [`Loader`] calls after the pool step rather
 //! than inside it — the same rows, but with the boards behind a read lock instead of the one
 //! board's write lock that C holds while it writes the file. C answers a failed render by
 //! breaking out of the batch (`ret = -4`); a cache file here is derived from rows the pool
 //! already has, so one is logged and the rest of the batch is still rendered.
 //!
+//! The attachment tables of a post (`<cid>.meta`) are written in the same phase: the rows are
+//! read up front ([`fetch_op_extras`] and [`sync_article_meta_attachments_batch`]) and the file
+//! is laid down after the pool change. C's `ret = -5` from a failed attachment query or meta
+//! write ([`LoaderError::MetaSync`]) fails a load pass; an op's meta write logs and the batch
+//! goes on, the same way a failed cache render does.
+//!
 //! The C batch carries the board it is holding in `last_sid` and releases it twice: after each
-//! hand-over (`293-303`, `:521-531`) and once more for the last board of the loop (`:356-367`, `:739-750`). Both
+//! hand-over (`293-303`, `:709-719`) and once more for the last board of the loop (`:517-533`, `:976-987`). Both
 //! of those pairs were wrong until `27ffdde` cleared the id when the unlock left nothing held and
 //! added the `p_section != NULL` the release was missing. The port has no handle to go stale:
 //! [`append_articles_into`] and [`apply_ops`] are handed a `&mut Board` by a caller that locked
 //! that one board for the whole batch, so the id, the hand-over and the final release are all
 //! gone rather than ported.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use futures_util::future::join_all;
-
 use crate::board::{Article, Board, BoardError, Section};
 use crate::cache;
 use crate::db::{ArticleRow, ContentRow, Db, OpRow, SectionRow};
 use crate::ipmask;
+use crate::mail_unread::MailUnreadMap;
 use crate::paths::{USER_OFF_LINE_SECS, VAR_ARTICLE_CACHE_DIR, VAR_GEN_EX_MENU_DIR};
 use crate::roster::{OnlineList, Roster};
 use crate::state::AppState;
+use crate::text_meta::{self, TextMeta};
 
-/// `LOAD_ARTICLE_COUNT_LIMIT` (`include/section_list_loader.h:16-20`): the rows one query
+/// `LOAD_ARTICLE_COUNT_LIMIT` (`include/section_list_loader.h:19`): the rows one query
 /// brings back, and the count the C loop compares against to decide whether to run again.
 pub const LOAD_BATCH: usize = 1000;
 /// `OP_LOG_BLOCKED_ALARM_TICKS` (`include/section_list_loader.h:20`): how many passes in a row the
@@ -65,10 +72,10 @@ pub const USER_ONLINE_INTERVAL: Duration = Duration::from_secs(5);
 /// `LOADER_PROCESS_RESTART_INTERVAL` (`net_server.c:78`): how long a relaunched loader has to
 /// stay up before its next death counts as a new fault instead of the same one.
 pub const LOADER_RESTART_INTERVAL: Duration = Duration::from_secs(10);
-/// `WAIT_LOADER_PROCESS_EXIT_TIMEOUT` (`main.c:75`): how long the daemon gives the loader after
+/// `WAIT_LOADER_PROCESS_EXIT_TIMEOUT` (`main.c:76`): how long the daemon gives the loader after
 /// it has asked it to stop.
 pub const LOADER_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
-/// `WAIT_LOADER_PROCESS_KILL_TIMEOUT` (`main.c:76`): how long it then waits for a loader it
+/// `WAIT_LOADER_PROCESS_KILL_TIMEOUT` (`main.c:77`): how long it then waits for a loader it
 /// stopped by force, before exiting without it.
 pub const LOADER_KILL_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -76,24 +83,24 @@ pub const LOADER_KILL_TIMEOUT: Duration = Duration::from_secs(5);
 /// `while`, so none of them means the loader is broken — they say how soon a retry can help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    /// `article_block_find_by_aid` found nothing (`section_list_loader.c:506-527`): the article this
+    /// `article_block_find_by_aid` found nothing (`section_list_loader.c:694-715`): the article this
     /// op belongs to has not been appended yet, so the batch ends and the cursor stays on this
     /// op until the article arrives through the AID scan.
     NotLoaded,
-    /// `ERR_UNKNOWN_SECTION` (`:313-319`, `:542-548`, `:685-691`): an op names a board that the last
+    /// `ERR_UNKNOWN_SECTION` (`:473-480`, `:730-737`, `:900-906`): an op names a board that the last
     /// config load did not include, which the C original answers by setting `SYS_conf_reload`.
     /// All three sites log the board they could not resolve.
     UnknownSection,
     /// `section_list_move_topic` refused the move. The original logs "retry in the next loop"
-    /// and leaves the cursor on the op (`:699-703`), so a topic whose head is not loaded yet
+    /// and leaves the cursor on the op (`:914-918`), so a topic whose head is not loaded yet
     /// moves as soon as it is.
     MoveLater,
-    /// A row the op re-reads is gone: the `bbs`/`bbs_content` join of a modify (`:596-599`, which
-    /// also zeroes the article's CID at `:637`) or the `bbs` row that holds a move's destination
-    /// (`:646-648`, `:666-672`). Either way the batch ends on that op, so the cursor never passes it and every
+    /// A row the op re-reads is gone: the `bbs`/`bbs_content` join of a modify (`:785-788`, which
+    /// also zeroes the article's CID at `:827`) or the `bbs` row that holds a move's destination
+    /// (`:861-863`, `:881-887`). Either way the batch ends on that op, so the cursor never passes it and every
     /// op behind it waits.
     ContentMissing,
-    /// The daemon is going down (`SYS_server_exit`, `:267-270` and `:500-503`): the pass ends where
+    /// The daemon is going down (`SYS_server_exit`, `:419-422` and `:688-691`): the pass ends where
     /// it is and the cursor stays on the last op it applied, which is what lets the next one — or
     /// the next loader, since the cursor is in the pool — carry on from there.
     ServerExit,
@@ -152,9 +159,13 @@ pub enum LoaderError {
     /// `section_list_append_article` refused a row — the board is at
     /// [`crate::paths::ARTICLE_LIMIT_PER_SECTION`], the arena is out of blocks, or the `AID` is no
     /// newer than the arena's last (`section_list.c:935-979`). The drain turns any of those into
-    /// `ret = -3` (`section_list_loader.c:346-351`), so the pass is a failure: the rows already in
-    /// the pool stay, and the boot refuses to start on it (`main.c:469-481`).
+    /// `ret = -3` (`section_list_loader.c:507-512`), so the pass is a failure: the rows already in
+    /// the pool stay, and the boot refuses to start on it (`main.c:482-494`).
     AppendRefused(BoardError),
+    /// The attachment rows of a batch or an op could not be read, or the `<meta>` file could not
+    /// be written (`ret = -5` of `section_list_loader.c:561-567`, `:845-854`, `:934-945`). The
+    /// specific failure has already been logged, the way C logs at the call site.
+    MetaSync,
 }
 
 impl fmt::Display for LoaderError {
@@ -168,6 +179,7 @@ impl fmt::Display for LoaderError {
             // C's pass line ends in the numeric code; the variant names which of the
             // `section_list.c` refusals it was.
             Self::AppendRefused(e) => write!(f, "section_list_append_article error: {e:?}"),
+            Self::MetaSync => write!(f, "attachment meta sync failed"),
         }
     }
 }
@@ -176,7 +188,10 @@ impl Error for LoaderError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Sql(e) => Some(e),
-            Self::UnknownSection | Self::SectionPoolFull | Self::AppendRefused(_) => None,
+            Self::UnknownSection
+            | Self::SectionPoolFull
+            | Self::AppendRefused(_)
+            | Self::MetaSync => None,
         }
     }
 }
@@ -202,6 +217,7 @@ pub fn article_from_row(row: &ArticleRow, board: &Board) -> Article {
         ontop: row.ontop,
         lock: row.lock,
         transship: row.transship,
+        attachment_count: row.attachment_count,
         sub_dt: row.sub_dt.unwrap_or_default(),
         ..Default::default()
     };
@@ -258,7 +274,7 @@ pub fn load_section_config_into(
         let section = board
             .section_mut(row.sid)
             .expect("the board was just created or found");
-        // `section_list_loader.c:170-173`. The gen_ex menu of `175-192` is the other half of the pass, in
+        // `section_list_loader.c:318-321`. The gen_ex menu of `175-192` is the other half of the pass, in
         // [`load_gen_ex_menus_into`], so `ex_menu_tm` here stays at zero until that lands.
         section.class_id = i32::from(row.cid);
         section.read_user_level = i32::from(row.read_user_level);
@@ -272,8 +288,8 @@ pub fn load_section_config_into(
 /// The `update_gen_ex` half of `load_section_config_from_db` (`:175-192`): the digest menu of
 /// every enabled board whose `section_config.ex_menu_tm` moved past the one the pool holds.
 ///
-/// C runs it only from `main.c:449` and the reload `net_server.c:1076`, never from the article
-/// loop's `section_list_loader.c:851`, which in the port is [`Loader::load_section_config`] — the
+/// C runs it only from `main.c:457` and the reload `net_server.c:1076`, never from the article
+/// loop's `section_list_loader.c:1121`, which in the port is [`Loader::load_section_config`] — the
 /// only caller, for all three of those passes go through it.
 ///
 /// A menu that will not read or will not parse is unloaded and the timestamp is left where it
@@ -285,7 +301,7 @@ pub fn load_gen_ex_menus_into(board: &mut Board, rows: &[SectionRow], dir: &Path
             continue;
         };
 
-        // `db_row_time(row[7]) > p_section->ex_menu_tm` (`section_list_loader.c:176`), after the
+        // `db_row_time(row[7]) > p_section->ex_menu_tm` (`section_list_loader.c:324`), after the
         // `enable` test — `db_row_time` (`database.h:42-50`) is the 2038-safe read `0359f49`..v1.10.3
         // spread across the timestamp columns.
         let tm = row.ex_menu_tm.unwrap_or(0);
@@ -334,14 +350,43 @@ pub fn append_articles_into(
     rows: &[ArticleRow],
     exiting: bool,
 ) -> Result<usize, LoaderError> {
+    let (appended, err) = append_articles_pass(board, rows, exiting);
+    match err {
+        Some(err) => Err(err),
+        None => Ok(appended),
+    }
+}
+
+/// [`append_articles_into`] with both answers: the rows the pool took and the failure that ended
+/// the pass, because C still syncs the attachment tables of the rows that landed before it
+/// (`section_list_loader.c:561-567`) and reports the partial count to the caller.
+fn append_articles_pass(
+    board: &mut Board,
+    rows: &[ArticleRow],
+    exiting: bool,
+) -> (usize, Option<LoaderError>) {
     let mut appended = 0;
+    // `attachment_aids[LOAD_ARTICLE_COUNT_LIMIT]` / `attachment_aid_count` (`:369-370`): one aid
+    // per post that carries attachments, the batch that is synced after the loop. C stops the
+    // pass before a post whose attachment count would overflow the fixed array (`:455`);
+    // the list here is a `Vec`, so the same test is kept to keep batches within the same size
+    // rather than for memory.
+    let mut attachment_aid_count = 0i32;
 
     for row in rows {
         if exiting {
             break;
         }
 
-        // `section_list_find_by_sid` (`:359-365`): the pass names the lookup that came up empty
+        // `:355-359`: the retry signal (`APPEND_ARTICLES_RETRY`) leaves the row — and the rows
+        // behind it — for the next batch, which starts from the last AID the pool took.
+        if row.attachment_count > 0
+            && row.attachment_count + attachment_aid_count >= LOAD_BATCH as i32
+        {
+            break;
+        }
+
+        // `section_list_find_by_sid` (`:361-368`): the pass names the lookup that came up empty
         // before it says that the pass stopped.
         if board.section(row.sid).is_none() {
             tracing::error!(
@@ -349,7 +394,7 @@ pub fn append_articles_into(
                  (no section_config row, or its CID has no section_class row)",
                 row.sid
             );
-            return Err(LoaderError::UnknownSection);
+            return (appended, Some(LoaderError::UnknownSection));
         }
 
         let article = article_from_row(row, board);
@@ -359,15 +404,19 @@ pub fn append_articles_into(
                 row.sid,
                 row.aid
             );
-            return Err(LoaderError::AppendRefused(err));
+            return (appended, Some(LoaderError::AppendRefused(err)));
         }
         appended += 1;
+
+        if article.attachment_count > 0 {
+            attachment_aid_count += 1;
+        }
     }
 
-    Ok(appended)
+    (appended, None)
 }
 
-/// `article_cache_generate_all` for the posts a load pass appended (`section_list_loader.c:356`),
+/// `article_cache_generate_all` for the posts a load pass appended (`section_list_loader.c:517`),
 /// measured in [`crate::text::WIDTH_MODE_WIDEST`] as the cache's own generation now insists.
 ///
 /// `rows` is the batch trimmed to what the pool took, in the `AID` order the query returns. The
@@ -395,7 +444,7 @@ pub fn generate_caches_from_rows(
             continue;
         };
         let article = article_from_row(row, board);
-        // `content == NULL` is the `NULL pointer error` of `article_cache.c:81-84`, which in C
+        // `content == NULL` is the `NULL pointer error` of `article_cache.c:267-270`, which in C
         // breaks the batch with `ret = -4` before the row is even reached.
         let Some(content) = row.content.as_deref() else {
             tracing::error!(
@@ -422,7 +471,7 @@ pub fn generate_caches_from_rows(
     rendered
 }
 
-/// `article_cache_generate_all` for the `'M'` ops a replay got through (`section_list_loader.c:621`).
+/// `article_cache_generate_all` for the `'M'` ops a replay got through (`section_list_loader.c:811`).
 ///
 /// C renders from `p_article` after it has assigned the new `CID`, and the port reads the same
 /// article back out of the arena, so the file lands under the new name and the one the modify
@@ -515,34 +564,194 @@ fn render_cache(
     }
 }
 
-/// The rows the `'M'` and `'T'` letters re-`SELECT`, read before the board lock is taken.
-/// There is one entry per op, because a batch can hold two ops on the same article and each
-/// has to see the row as it was when its own turn came.
+/// The rows the `'M'`, `'T'` and `'C'` letters re-`SELECT`, read before the board lock is taken.
+/// There is one entry per op, because a batch can hold two ops on the same article and each has
+/// to see the row as it was when its own turn came.
 #[derive(Debug, Clone, Default)]
 pub struct OpExtra {
     /// `SELECT bbs.CID, sub_ip, bbs_content.content … WHERE AID = ?` for `'M'` (`:627`).
     pub content: Option<ContentRow>,
     /// `SELECT SID FROM bbs WHERE AID = ?`, the destination of a `'T'` (`:690`).
     pub dest_sid: Option<i16>,
+    /// The attachment table an `'M'` or `'C'` writes into the post's `<meta>` file (`:695-705`,
+    /// `:745-764`). `None` on a non-matching op, and on an `'M'` whose post carries no attachments.
+    pub attachments: Option<Vec<text_meta::Attachment>>,
 }
 
-pub async fn fetch_op_extras(db: &Db, ops: &[OpRow]) -> Result<Vec<OpExtra>, sqlx::Error> {
-    join_all(ops.iter().map(|op| async {
-        match op.kind.as_str() {
-            "M" => db.article_content(op.aid).await.map(|row| OpExtra {
-                content: row,
-                ..Default::default()
-            }),
-            "T" => db.article_sid(op.aid).await.map(|sid| OpExtra {
-                dest_sid: sid,
-                ..Default::default()
-            }),
-            _ => Ok(OpExtra::default()),
+/// `load_article_attachments_from_db` (`:47-84`): the live files one post carries. A failure has
+/// already logged its own line; the caller names what it was trying to do.
+async fn load_article_attachments_from_db(
+    db: &Db,
+    article_aid: i32,
+) -> Result<TextMeta, LoaderError> {
+    let mut meta = TextMeta::new();
+    let rows = match db.article_attachments(article_aid).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::error!("Query article attachments error: {e}");
+            return Err(LoaderError::MetaSync);
         }
-    }))
-    .await
-    .into_iter()
-    .collect()
+    };
+    for row in rows {
+        let Some(filename) = row.filename.as_deref() else {
+            continue;
+        };
+        let size = row.size.map(i64::from).unwrap_or(0);
+        if meta.add_attachment(row.file_aid, size, filename).is_err() {
+            tracing::error!(
+                "text_meta_add_attachment(aid={article_aid}, file_aid={}) error",
+                row.file_aid
+            );
+            return Err(LoaderError::MetaSync);
+        }
+    }
+
+    Ok(meta)
+}
+
+/// `sync_article_meta_attachments_batch` (`:86-176`): one query for the attachments of every post
+/// a load pass appended, written into each post's `<meta>` file.
+async fn sync_article_meta_attachments_batch(
+    db: &Db,
+    cache_dir: &str,
+    state: &AppState,
+    article_aids: &[i32],
+) -> Result<(), LoaderError> {
+    if article_aids.is_empty() {
+        return Ok(());
+    }
+
+    let rows = match db.articles_attachments(article_aids).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::error!("Query article attachments error: {e}");
+            return Err(LoaderError::MetaSync);
+        }
+    };
+
+    let board = state.board();
+    let mut next = 0;
+    for aid in article_aids {
+        let mut meta = TextMeta::new();
+        while next < rows.len() {
+            let row = &rows[next];
+            if row.ref_aid < *aid {
+                next += 1;
+                continue;
+            }
+            if row.ref_aid > *aid {
+                break;
+            }
+            if meta.attachments.len() < text_meta::MAX_ATTACHMENTS
+                && let Some(filename) = row.filename.as_deref()
+            {
+                let size = row.size.map(i64::from).unwrap_or(0);
+                let _ = meta.add_attachment(row.file_aid, size, filename);
+            }
+            next += 1;
+        }
+
+        let Some(article) = board.article_by_aid(*aid) else {
+            tracing::error!("article_block_find_by_aid({aid}) error after load");
+            continue;
+        };
+        if cache::update_meta_attachments(cache_dir, article, &meta.attachments).is_err() {
+            tracing::error!("article_cache_update_meta_attachments(aid={aid}) error");
+            return Err(LoaderError::MetaSync);
+        }
+    }
+
+    Ok(())
+}
+
+/// The `(cid, attachment_count)` an op's turn starts from, snapshotted from the pool before the
+/// board lock is given up for the per-op queries. [`fetch_op_extras`] carries the pair forward the
+/// way C's `p_article` changes between letters of one batch.
+pub struct OpStates(HashMap<i32, (i32, i32)>);
+
+impl OpStates {
+    /// The pairs of the articles `ops` name, read under the board's read lock.
+    pub fn snapshot(board: &Board, ops: &[OpRow]) -> Self {
+        let mut states = HashMap::new();
+        for op in ops {
+            if !states.contains_key(&op.aid)
+                && let Some(article) = board.article_by_aid(op.aid)
+            {
+                states.insert(op.aid, (article.cid, article.attachment_count));
+            }
+        }
+        Self(states)
+    }
+}
+
+pub async fn fetch_op_extras(
+    db: &Db,
+    cache_dir: &str,
+    states: OpStates,
+    ops: &[OpRow],
+) -> Result<Vec<OpExtra>, LoaderError> {
+    let mut current = states.0;
+    let mut extras = Vec::with_capacity(ops.len());
+
+    for op in ops {
+        let mut extra = OpExtra::default();
+        match op.kind.as_str() {
+            "M" => {
+                let row = db.article_content(op.aid).await?;
+                if let Some(row) = row {
+                    if let Some(slot) = current.get_mut(&op.aid) {
+                        let old_cid = slot.0;
+                        let attachment_count = slot.1;
+                        slot.0 = row.cid;
+
+                        if row.cid > 0 && attachment_count > 0 {
+                            // `:695-703`: reuse the old `<meta>` table when it is there and
+                            // agrees with the pool; otherwise re-read the files from the
+                            // database.
+                            let cached = cache::load_meta(cache_dir, old_cid)
+                                .ok()
+                                .flatten()
+                                .filter(|meta| meta.attachments.len() as i32 == attachment_count)
+                                .map(|meta| meta.attachments);
+                            let attachments = match cached {
+                                Some(attachments) => attachments,
+                                None => match load_article_attachments_from_db(db, op.aid).await {
+                                    Ok(meta) => meta.attachments,
+                                    Err(e) => {
+                                        tracing::error!(
+                                            "load_article_attachments_from_db(aid={}) error",
+                                            op.aid
+                                        );
+                                        return Err(e);
+                                    }
+                                },
+                            };
+                            extra.attachments = Some(attachments);
+                        }
+                    }
+                    extra.content = Some(row);
+                }
+            }
+            "C" => {
+                let meta = match load_article_attachments_from_db(db, op.aid).await {
+                    Ok(meta) => meta,
+                    Err(e) => {
+                        tracing::error!("load_article_attachments_from_db(aid={}) error", op.aid);
+                        return Err(e);
+                    }
+                };
+                if let Some(slot) = current.get_mut(&op.aid) {
+                    slot.1 = meta.attachments.len() as i32;
+                }
+                extra.attachments = Some(meta.attachments);
+            }
+            "T" => extra.dest_sid = db.article_sid(op.aid).await?,
+            _ => {}
+        }
+        extras.push(extra);
+    }
+
+    Ok(extras)
 }
 
 /// `apply_article_op_log_from_db` (`:488`) over rows already read, as one step over one board
@@ -644,6 +853,13 @@ pub fn apply_ops(board: &mut Board, ops: &[OpRow], extras: &[OpExtra], exiting: 
                     Some(_) => {}
                 }
             }
+            b'C' => {
+                // `:744-764`: the attachment list was re-read before the lock; its length is the
+                // count the post now carries.
+                if let Some(attachments) = &extra.attachments {
+                    board.articles[art].attachment_count = attachments.len() as i32;
+                }
+            }
             b'E' | b'O' => {
                 let _ = board.set_article_excerption(sid, op.aid, letter == b'E');
             }
@@ -677,13 +893,13 @@ pub fn apply_ops(board: &mut Board, ops: &[OpRow], extras: &[OpExtra], exiting: 
 /// the boot read. The port keeps it on the same [`Board`] the ops change ([`Board::last_op_mid`]).
 pub struct Loader {
     state: std::sync::Arc<AppState>,
-    /// `op_log_blocked_mid` (`section_list_loader.c:35-36`): the op the last pass ended on without
+    /// `op_log_blocked_mid` (`section_list_loader.c:36-37`): the op the last pass ended on without
     /// being able to apply it. Per loader on purpose — C's statics were per loader process too.
     blocked_mid: i32,
     /// `op_log_blocked_ticks`: how many passes in a row that has been the same op.
     blocked_ticks: i32,
     /// `SYS_conf_reload`, which the C original sets when a load runs into a board it does not
-    /// know (`:866`, `:894`). Nothing else raises it: the loader's `SIGUSR1` handler only
+    /// know (`:1149`, `:1177`). Nothing else raises it: the loader's `SIGUSR1` handler only
     /// reopens the log files.
     reload_config: bool,
     /// `VAR_ARTICLE_CACHE_DIR` under the server root: where [`cache::generate_all`] writes the files
@@ -696,6 +912,10 @@ pub struct Loader {
     /// out because the startup pass has already loaded the two tables.
     next_users: Instant,
     next_online: Instant,
+    /// `mail_unread_loaded` (`section_list_loader.c:1060`): whether the full rebuild of the
+    /// unread-mail map has succeeded once; every pass before then retries the rebuild, and every
+    /// pass after it applies a delta.
+    mail_unread_loaded: bool,
 }
 
 impl Loader {
@@ -712,17 +932,18 @@ impl Loader {
             gen_ex_dir: root.join(VAR_GEN_EX_MENU_DIR),
             next_users: now + USER_LIST_INTERVAL,
             next_online: now + USER_ONLINE_INTERVAL,
+            mail_unread_loaded: false,
         }
     }
 
-    /// `main.c:431-491`: both user tables, the board config, the op cursor, every article,
+    /// `main.c:439-504`: both user tables, the board config, the op cursor, every article,
     /// then the per-user counters.
     pub async fn initial_load(&mut self) -> Result<(), LoaderError> {
         self.reload_roster().await?;
         self.reload_online().await?;
         self.load_section_config().await?;
 
-        // `set_last_article_op_log_from_db` (`main.c:455-465`). Everything below that cursor is
+        // `set_last_article_op_log_from_db` (`main.c:468-478`). Everything below that cursor is
         // covered by the article scan, which reads every column the ops would have touched. An op
         // table with no rows leaves the pool's own zero, which is where the replay then starts —
         // the value C never overwrites because its `mysql_fetch_row` answers nothing. The seed
@@ -737,7 +958,7 @@ impl Loader {
             .map_err(|err| err.to_string());
         Self::report_op_log_seed(&mut self.state.board_mut(), seed);
 
-        // `main.c:483-485`: a C pool with no article block yet answers -1, which that line prints
+        // `main.c:496-498`: a C pool with no article block yet answers -1, which that line prints
         // as 0. The port's count is unsigned and starts at 0, so the clamp has nothing to clamp.
         let count = self.append_new_articles().await?;
         let last_aid = self.state.board().last_aid();
@@ -746,7 +967,7 @@ impl Loader {
         self.update_stats().await
     }
 
-    /// `main.c:455-465`: the boot cursor reports the watermark it landed, and a query that fails
+    /// `main.c:468-478`: the boot cursor reports the watermark it landed, and a query that fails
     /// names the replay it costs instead of ending the boot. Split out because the read itself
     /// needs a database.
     fn report_op_log_seed(board: &mut crate::board::Board, seed: Result<i32, String>) {
@@ -778,6 +999,21 @@ impl Loader {
         if self.reload_config {
             self.reload_config = false;
             Self::report_config_pass(self.load_section_config().await);
+        }
+
+        // `section_list_loader.c:1131-1142`: the full rebuild on the first successful pass, a
+        // delta on every pass after it.
+        let load_all = !self.mail_unread_loaded;
+        match self.load_unread_mail_from_db(load_all).await {
+            Ok(watermark) if load_all => {
+                self.mail_unread_loaded = true;
+                tracing::info!("Unread mail map loaded, last_mid = {watermark}");
+            }
+            Ok(_) => {}
+            Err(reason) => {
+                let which = if load_all { "all" } else { "incremental" };
+                tracing::error!("mail_unread_load_{which}() error ({reason})");
+            }
         }
 
         // `:963-966` and `:947-961`: the figure in the line is what reached the arena, so a batch
@@ -834,25 +1070,25 @@ impl Loader {
         }
     }
 
-    /// `section_list_loader_launch` (`section_list_loader.c:782`) minus the `fork()`, which is
+    /// `section_list_loader_launch` (`section_list_loader.c:1049`) minus the `fork()`, which is
     /// also why the daemon gives this task the loader that ran [`Loader::initial_load`]: the C
     /// child inherited the parent's `last_article_op_log_mid` along with the rest of its memory,
     /// and the cursor is what lets a pass reach the op log at all.
     ///
-    /// Launching is guarded by `SYS_loader_process_count > 0` (`section_list_loader.c:796`) and
-    /// sets that count instead of the children's (`:797`), so the loader is never one of the
+    /// Launching is guarded by `SYS_loader_process_count > 0` (`section_list_loader.c:1066`) and
+    /// sets that count instead of the children's (`:1067`), so the loader is never one of the
     /// sessions the accept gate counts. [`supervise`] relaunches through this same rule, which is
     /// why a restart continues from the pool's cursor rather than from the head of the log.
     ///
     /// The C child wakes once a second until the interval has passed since the top of its loop
-    /// (`:940-943`), and that wait is the loop's floor: no failed stage shortens it. The task
+    /// (`:1223-1226`), and that wait is the loop's floor: no failed stage shortens it. The task
     /// sleeps for whatever is left of [`SECTION_LIST_INTERVAL`], which gives the same period, and
     /// stops when the daemon does.
     pub async fn run(mut self) {
         loop {
             let started = Instant::now();
             self.tick().await;
-            // `:833`, the `while (!SYS_server_exit)` that heads the C loop: the daemon's flag ends
+            // `:1103`, the `while (!SYS_server_exit)` that heads the C loop: the daemon's flag ends
             // the loader at the stage boundary that skipped the rest of this pass, without waiting
             // out the interval.
             if self.state.is_exiting() {
@@ -867,7 +1103,7 @@ impl Loader {
     }
 
     /// `user_list_pool_reload(0)`: rebuild the roster and publish it, which is the buffer
-    /// index swap of `user_list.c:735-741` expressed as an [`std::sync::Arc`].
+    /// index swap of `user_list.c:738-744` expressed as an [`std::sync::Arc`].
     pub async fn reload_roster(&self) -> Result<(), LoaderError> {
         let rows = self.state.db.roster().await?;
         self.state.publish_roster(Roster::load(&rows));
@@ -907,8 +1143,8 @@ impl Loader {
         Ok(())
     }
 
-    /// `load_section_config_from_db(1)` (`section_list_loader.c:47`): the config rows and the digest menus together, as
-    /// `main.c:449` and `net_server.c:1076` ask for it. The loader child's own refresh (`section_list_loader.c:851`)
+    /// `load_section_config_from_db(1)` (`section_list_loader.c:195`): the config rows and the digest menus together, as
+    /// `main.c:457` and `net_server.c:1076` ask for it. The loader child's own refresh (`section_list_loader.c:1121`)
     /// passes `0`, and the port has no second process to keep the halves apart, so one pass does
     /// what C's two did. The master names are read before the board lock: they came back once per
     /// board, inside that board's lock, whose `break` did not release the lock until d7f2f5d, and a
@@ -916,8 +1152,8 @@ impl Loader {
     /// place, which the next pass tries again.
     pub async fn load_section_config(&self) -> Result<(), LoaderError> {
         let rows = self.state.db.sections().await?;
-        // `section_list_loader.c:89-96` numbers each board's masters `1..=3` in the order the old
-        // per-board query used, so one round trip feeds the merge at `:117-127`.
+        // `section_list_loader.c:237-244` numbers each board's masters `1..=3` in the order the old
+        // per-board query used, so one round trip feeds the merge at `:265-275`.
         let masters = self.state.db.masters().await?;
         let sids = rows.iter().map(|row| row.sid).collect::<Vec<i16>>();
         let master_lists = crate::db::master_lists(&sids, &masters);
@@ -928,7 +1164,7 @@ impl Loader {
         Ok(())
     }
 
-    /// `section_list_loader.c:851-857`: a config pass answers with exactly one line, the success
+    /// `section_list_loader.c:1121-1127`: a config pass answers with exactly one line, the success
     /// one on the common stream (`log_common("Reload section config successfully")`) and the
     /// failure one on the error stream.
     fn report_config_pass(result: Result<(), LoaderError>) {
@@ -945,6 +1181,50 @@ impl Loader {
         tracing::error!(
             "append_articles_from_db(start_aid = {start_aid}, global_lock = 0, limit = {LOAD_BATCH}) error ({reason})"
         );
+    }
+
+    /// `load_unread_mail_from_db` (`section_list_loader.c:1019-1045`): rebuild the unread-mail map
+    /// (`mail_unread_load_all`) or merge only the letters past its watermark
+    /// (`mail_unread_load_incremental`), then publish the new map. The `Err` string is C's negative
+    /// return (`-2` for a query, `-3` for a full table), which the caller reports in
+    /// `mail_unread_load_%s() error (%d)`.
+    async fn load_unread_mail_from_db(&self, load_all: bool) -> Result<i32, &'static str> {
+        if load_all {
+            let max_mid = self
+                .state
+                .db
+                .mail_max_mid()
+                .await
+                .map_err(|e| {
+                    tracing::error!("Query max mail MID error: {e}");
+                    "-2"
+                })?
+                .unwrap_or(0);
+            let rows = self.state.db.mail_unread_all().await.map_err(|e| {
+                tracing::error!("Query unread mails error: {e}");
+                "-2"
+            })?;
+            let mut map = MailUnreadMap::build(rows).map_err(|()| "-3")?;
+            map.set_watermark(max_mid);
+            self.state.publish_unread(map);
+            Ok(max_mid)
+        } else {
+            let current = self.state.unread();
+            let mut map = (*current).clone();
+            let rows = self
+                .state
+                .db
+                .mail_unread_delta(current.watermark())
+                .await
+                .map_err(|e| {
+                    tracing::error!("Query incremental unread mails error: {e}");
+                    "-2"
+                })?;
+            map.apply_delta(rows).map_err(|()| "-3")?;
+            let watermark = map.watermark();
+            self.state.publish_unread(map);
+            Ok(watermark)
+        }
     }
 
     /// `append_articles_from_db(last_aid + 1, 0, LOAD_ARTICLE_COUNT_LIMIT)`, run until a batch
@@ -968,9 +1248,9 @@ impl Loader {
                 }
             };
             let fetched = rows.len();
-            let outcome = {
+            let (appended, append_err) = {
                 let mut board = self.state.board_mut();
-                append_articles_into(&mut board, &rows, exiting)
+                append_articles_pass(&mut board, &rows, exiting)
             };
 
             // C renders the cache of each post as it appends it (`:401`), so the rows that
@@ -978,25 +1258,51 @@ impl Loader {
             // renders all of them: the rows whose board the pool does not have are exactly the
             // ones [`generate_caches_from_rows`] skips, and a file for a post the pool refused
             // for now only waits there for the pass that takes it.
-            let to_render = match &outcome {
-                Ok(appended) => &rows[..*appended],
-                Err(_) => rows.as_slice(),
+            let to_render = match append_err {
+                None => &rows[..appended],
+                Some(_) => rows.as_slice(),
             };
             self.render_row_caches(to_render);
 
-            let appended = match outcome {
-                Ok(appended) => appended,
-                Err(err) => {
-                    self.note_article_pass_failure(start_aid, &err);
-                    return Err(err);
-                }
+            // `:561-567`: the attachment tables of the rows that landed, even when the pass then
+            // failed; a sync failure only becomes the pass's result when nothing else already
+            // was.
+            let attachment_aids: Vec<i32> = rows[..appended]
+                .iter()
+                .filter(|row| row.attachment_count > 0)
+                .map(|row| row.aid)
+                .collect();
+            let sync = {
+                let dir = self.cache_dir.to_string_lossy();
+                sync_article_meta_attachments_batch(
+                    &self.state.db,
+                    &dir,
+                    &self.state,
+                    &attachment_aids,
+                )
+                .await
             };
+            let mut failure = append_err;
+            if let Err(e) = sync {
+                tracing::error!("sync_article_meta_attachments_batch() error");
+                if failure.is_none() {
+                    failure = Some(e);
+                }
+            }
+
+            if let Some(err) = failure {
+                self.note_article_pass_failure(start_aid, &err);
+                return Err(err);
+            }
             total += appended;
 
-            // Only a batch that both filled the query and landed in full is followed up: a
-            // board at the per-section limit would otherwise restart from the same AID
-            // forever. `!exiting` is the second half of C's `while` at `:955`.
+            // A full batch is followed up (`:955`), and so is one that stopped at the attachment
+            // capacity check (`APPEND_ARTICLES_RETRY`, `:355-359`, `:571-574`): both have more
+            // rows behind them that the next query from the new `last_aid` picks up.
             if appended == fetched && fetched == LOAD_BATCH && !exiting {
+                continue;
+            }
+            if appended < fetched && !exiting {
                 continue;
             }
             return Ok(total);
@@ -1041,6 +1347,38 @@ impl Loader {
         );
         if rendered > 0 {
             tracing::debug!("generated {rendered} article cache files");
+        }
+    }
+
+    /// `article_cache_update_meta_attachments` for the applied `'M'`/`'C'` ops (`:695-705`,
+    /// `:745-764`). C writes the table inside the op's own turn; the port writes it after
+    /// [`Loader::render_modify_caches`] has laid a fresh `<meta>` file down, so the new file
+    /// keeps the `[article N]` links of its text, and logs a failure where C's `ret = -5` breaks
+    /// the batch.
+    fn update_op_meta_attachments(&self, ops: &[OpRow], extras: &[OpExtra], applied: usize) {
+        if applied == 0 {
+            return;
+        }
+
+        let board = self.state.board();
+        let dir = self.cache_dir.to_string_lossy();
+        for (op, extra) in ops.iter().take(applied).zip(extras) {
+            let letter = op.kind.as_bytes().first().copied().unwrap_or(b'?');
+            if letter != b'M' && letter != b'C' {
+                continue;
+            }
+            let Some(attachments) = extra.attachments.as_deref() else {
+                continue;
+            };
+            let Some(article) = board.article_by_aid(op.aid) else {
+                continue;
+            };
+            if cache::update_meta_attachments(&dir, article, attachments).is_err() {
+                tracing::error!(
+                    "article_cache_update_meta_attachments(aid={}) error",
+                    op.aid
+                );
+            }
         }
     }
 
@@ -1106,11 +1444,18 @@ impl Loader {
                 return Ok(total);
             }
 
-            let extras = match fetch_op_extras(&self.state.db, &ops).await {
+            let states = {
+                let board = self.state.board();
+                OpStates::snapshot(&board, &ops)
+            };
+            let extras = match {
+                let dir = self.cache_dir.to_string_lossy();
+                fetch_op_extras(&self.state.db, &dir, states, &ops).await
+            } {
                 Ok(extras) => extras,
                 Err(err) => {
                     self.note_op_pass_failure(&err);
-                    return Err(err.into());
+                    return Err(err);
                 }
             };
             let replay = {
@@ -1120,6 +1465,7 @@ impl Loader {
             // `:646-652`, after the pool step: an op the replay did not reach has not changed the
             // article, so it needs no file yet.
             self.render_modify_caches(&ops, &extras, replay.applied);
+            self.update_op_meta_attachments(&ops, &extras, replay.applied);
             total += replay.applied;
 
             if replay.applied > 0 {
@@ -1182,7 +1528,7 @@ pub fn loader_stop_action(exiting: bool, since_restart: Option<Duration>) -> Loa
 }
 
 /// [`Loader::run`] under the reap-and-relaunch rule of `net_server.c:836-875` and the exit wait of
-/// `main.c:538-595`, as one supervising task.
+/// `main.c:551-608`, as one supervising task.
 ///
 /// A loader task that ends on its own has seen the daemon's exit flag, which is C's
 /// `SYS_server_exit` guard and means nothing needs doing. One that panics is the process death C
@@ -1202,7 +1548,7 @@ pub async fn supervise(loader: Loader, root: PathBuf) {
         };
 
         let Some(ended) = ended else {
-            // `main.c:538-595`: the exit flag is the SIGTERM, and a loader stuck in a database
+            // `main.c:551-608`: the exit flag is the SIGTERM, and a loader stuck in a database
             // call is the process that has to be killed. An aborted task runs the `Drop` of its
             // future, so the board write lock it held is handed back the way a dead child's
             // `flock` was released by the kernel.
@@ -1216,7 +1562,7 @@ pub async fn supervise(loader: Loader, root: PathBuf) {
                     .await
                     .is_err()
                 {
-                    // `main.c:558-562`: the last stage of the escalation, where the parent stops
+                    // `main.c:571-575`: the last stage of the escalation, where the parent stops
                     // waiting on a loader that will not come. The task stays aborted-in-place
                     // here rather than reaped, and the flag is what says so at the end.
                     tracing::error!(
@@ -1239,7 +1585,7 @@ pub async fn supervise(loader: Loader, root: PathBuf) {
                 // which ran gave up, as opposed to one that never started. C's second `-2` site is
                 // a relaunch that cannot be forked (`818`), which a spawned task has no
                 // equivalent of, and the loader's pool-not-attached line at
-                // `section_list_loader.c:463` has none either: this pool is always attached.
+                // `section_list_loader.c:651` has none either: this pool is always attached.
                 tracing::error!("section_list_loader task exited too quickly. Exiting...");
                 state.server_gave_up(-2);
                 state.exit();
