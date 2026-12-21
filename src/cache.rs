@@ -34,7 +34,7 @@
 //!   two sessions generate caches at the same time.
 //! * A negative `aid` cannot index the footer colour table out of bounds: the modulo is
 //!   Euclidean. C reads before the start of the array.
-//! * An unreadable cache file is one error here. C splits the `-2`s of `article_cache.c:342-379`
+//! * An unreadable cache file is one error here. C splits the `-2`s of `article_cache.c:494-531`
 //!   (open, `fstat`, `mmap`, close) from the `-3` of `381-386` (the length inside the file does
 //!   not describe it), and both of its callers branch on `< 0` and log one line, so the split
 //!   earns no second error type.
@@ -51,6 +51,7 @@ use crate::paths::{
     ARTICLE_TITLE_MAX_LEN, FILE_PATH_LEN, MAX_SPLIT_FILE_LINES, NICKNAME_MAX_LEN, USERNAME_MAX_LEN,
 };
 use crate::text;
+use crate::text_meta::{self, TextMeta};
 
 /// `ARTICLE_HEADER_MAX_LEN`: the `snprintf` buffer of the C header.
 pub const ARTICLE_HEADER_MAX_LEN: usize = 4096;
@@ -66,8 +67,8 @@ const FOOTER_COLORS: [&str; 7] = [
 const PREFIX_WORDS: usize = 5;
 const WORD: usize = 8;
 
-/// `ARTICLE_CACHE_WIDTHS` (`article_cache.c:46`, declared at `article_cache.h:35`): the buckets a
-/// cache can exist at, each one a directory of its own (`article_cache.h:16-17`). A screen wider
+/// `ARTICLE_CACHE_WIDTHS` (`article_cache.c:46`, declared at `article_cache.h:36`): the buckets a
+/// cache can exist at, each one a directory of its own (`article_cache.h:17-18`). A screen wider
 /// than the last bucket reuses it, so the render only ever runs at these three widths.
 pub const ARTICLE_CACHE_WIDTHS: [usize; ARTICLE_CACHE_WIDTH_COUNT] = [80, 120, 160];
 /// `ARTICLE_CACHE_WIDTH_COUNT`.
@@ -93,11 +94,75 @@ fn width_valid(cols: usize) -> bool {
 }
 
 /// `article_cache_path`: `"%s/%d/%d"` into the `FILE_PATH_LEN` buffer. The directory constants
-/// carry no trailing separator (`common.c:75-77`) and the separator is the literal C writes;
+/// carry no trailing separator (`common.c:79-81`) and the separator is the literal C writes;
 /// Windows accepts it in its own paths.
 pub fn path(cache_dir: &str, cols: usize, cid: i32) -> String {
     let joined = format!("{cache_dir}/{cols}/{cid}");
     joined.chars().take(FILE_PATH_LEN - 1).collect()
+}
+
+/// `article_cache_meta_path` (`article_cache.c:93`): `"%s/%d.meta"`, named by the content id
+/// so it sits beside the width directories, not inside one.
+pub fn meta_path(cache_dir: &str, cid: i32) -> String {
+    let joined = format!("{cache_dir}/{cid}.meta");
+    joined.chars().take(FILE_PATH_LEN - 1).collect()
+}
+
+/// `article_cache_meta_exists` (`:105`): `access(meta_file, F_OK) == 0`.
+pub fn meta_exists(cache_dir: &str, cid: i32) -> bool {
+    Path::new(&meta_path(cache_dir, cid)).exists()
+}
+
+/// `article_cache_generate_meta` (`:115`): a fresh table with only the `[article N]` links the
+/// text mentions. Attachments cannot come from the text; the loader fills those in from the
+/// database with [`update_meta_attachments`].
+pub fn generate_meta(cache_dir: &str, cid: i32, content: &[u8]) -> io::Result<()> {
+    let meta_file = meta_path(cache_dir, cid);
+    let mut meta = TextMeta::new();
+    meta.extract_articles(content);
+    meta.save(Path::new(&meta_file)).inspect_err(|_| {
+        tracing::error!("text_meta_save({meta_file}) error");
+    })
+}
+
+/// `article_cache_update_meta_attachments` (`:134`): replace the attachment list of the
+/// table, creating the file when it is missing unless there is nothing to store.
+pub fn update_meta_attachments(
+    cache_dir: &str,
+    article: &Article,
+    attachments: &[text_meta::Attachment],
+) -> io::Result<()> {
+    let meta_file = meta_path(cache_dir, article.cid);
+    let path = Path::new(&meta_file);
+
+    let mut meta = match TextMeta::load(path)? {
+        Some(meta) => meta,
+        None if attachments.is_empty() => return Ok(()),
+        None => TextMeta::new(),
+    };
+
+    meta.attachments.clear();
+    for att in attachments {
+        if meta
+            .add_attachment(att.file_aid, att.size, &att.filename)
+            .is_err()
+        {
+            tracing::error!("text_meta_add_attachment(aid={}) error", article.aid);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "attachment table is full",
+            ));
+        }
+    }
+
+    meta.save(path).inspect_err(|_| {
+        tracing::error!("text_meta_save({meta_file}) error");
+    })
+}
+
+/// `article_cache_load_meta` (`:197`): `Ok(None)` is C's `-2`, no file yet.
+pub fn load_meta(cache_dir: &str, cid: i32) -> io::Result<Option<TextMeta>> {
+    TextMeta::load(Path::new(&meta_path(cache_dir, cid)))
 }
 
 /// `article_cache_mkdir`: `"%s/%d"` with mode 0750, an existing directory answered as success.
@@ -122,60 +187,22 @@ fn field(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
-/// `SUB_DT_MAX_LEN`: the `str_sub_dt` buffer of the C header.
-const SUB_DT_MAX_LEN: usize = 50;
-
-/// `localtime_r` plus `strftime("%c %Z", …)` into the 51-byte `str_sub_dt`.
-///
-/// This goes to libc rather than to `chrono` because both the field order and the time zone
-/// abbreviation come from the locale: `chrono` renders the zone of `Local` as `+08:00` where
-/// `glibc` writes `CST`, and the header is the one string in a cache file that a reader can see
-/// without parsing anything. [`crate::daemon::apply_locale`] pins that locale to the
-/// `en_US.UTF-8` C installs at startup, because the glibc `C` locale's `%c` puts the year last
-/// and every header would otherwise differ from the file the C loader wrote for the same post.
-#[cfg(unix)]
+/// `str_sub_dt` of `article_cache.c:320-332`: the date, the literal `UTC` and the colon form of
+/// the numeric zone (`text::tz_colon`, C's `str_tz_colon`). Until v1.14 this came from the
+/// locale's `%c %Z` (`Sun Aug 31 03:41:55 2003 CST`); now both sides of the layout are numeric
+/// and `chrono` renders the same string on every platform.
 fn submission_time(sub_dt: i64) -> String {
-    unsafe {
-        let when = sub_dt as libc::time_t;
-        let mut broken: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&when, &mut broken).is_null() {
-            return String::new();
-        }
+    use chrono::TimeZone;
 
-        let mut buf = [0u8; SUB_DT_MAX_LEN + 1];
-        let len = libc::strftime(
-            buf.as_mut_ptr().cast::<libc::c_char>(),
-            buf.len(),
-            c"%c %Z".as_ptr(),
-            &broken,
-        );
-        String::from_utf8_lossy(&buf[..len.min(buf.len() - 1)]).into_owned()
-    }
-}
+    let Some(when) = chrono::Local.timestamp_opt(sub_dt, 0).single() else {
+        return String::new();
+    };
 
-/// The Windows build has no `strftime`, so nothing here reads the process locale: `chrono` spells
-/// the layout out by hand instead. `%a %b %e %H:%M:%S %Y` is the `%c` the fixtures under
-/// `tests/fixtures/articles` were cut with, and the zone is appended the only way `chrono` can name
-/// a `Local` one — as a UTC offset, since the abbreviation needs a zone database it does not query.
-/// So a post cached on Windows reads `Wed Nov 15 06:13:20 2023 +0800` where the same post cached on
-/// a Unix station reads `Wed Nov 15 06:13:20 2023 CST`. Nothing in the port parses this field, but
-/// the two spellings do differ, which is why the byte-for-byte check against the C fixtures is a
-/// Unix-only test.
-#[cfg(not(unix))]
-fn submission_time(sub_dt: i64) -> String {
-    use chrono::{Local, TimeZone};
-
-    Local
-        .timestamp_opt(sub_dt, 0)
-        .single()
-        .map(|when| {
-            when.format("%a %b %e %H:%M:%S %Y %Z")
-                .to_string()
-                .chars()
-                .take(SUB_DT_MAX_LEN)
-                .collect()
-        })
-        .unwrap_or_default()
+    format!(
+        "{} UTC {}",
+        when.format("%Y-%m-%d %H:%M:%S"),
+        text::tz_colon(&when.format("%z").to_string())
+    )
 }
 
 /// The `发布者:` block, cut to the C buffer and then to the display-line limit by the caller.
@@ -220,7 +247,7 @@ fn truncate_bytes(bytes: &[u8], max: usize) -> Vec<u8> {
 /// caller would write.
 ///
 /// Wrapped lines are measured in [`crate::text::WIDTH_MODE_WIDEST`], as C now insists:
-/// `article_cache.c:215-220` refuses a generator whose `UTF8_fixed_width` is not the widest mode,
+/// `article_cache.c:360-365` refuses a generator whose `UTF8_fixed_width` is not the widest mode,
 /// because the file outlives the process that wrote it and a narrower measure would let a stored
 /// line run past a wider reader's screen.
 pub fn generate(
@@ -267,6 +294,18 @@ pub fn generate_width(
     mkdir(cache_dir, cols)?;
 
     if Path::new(&data_file).exists() {
+        // A cache file written before the metadata companion existed, or by a run that stopped
+        // between the two writes, gets the table now so every reader can load it (`:301-306`).
+        if !meta_exists(cache_dir, article.cid)
+            && let Err(e) = generate_meta(cache_dir, article.cid, content)
+        {
+            tracing::error!(
+                "article_cache_generate_meta(aid={}, cid={}) error: {e}",
+                article.aid,
+                article.cid
+            );
+            return Err(e);
+        }
         return Ok(false);
     }
 
@@ -281,7 +320,7 @@ pub fn generate_width(
     let mut header = header(article, section, bbs_name, &submission_time(article.sub_dt));
     let mut footer = footer(article, bbs_name, bbs_server, sub_ip);
     // The render measures with the same mode as the splits below: C reaches for the
-    // `UTF8_fixed_width` global here too, which `article_cache.c:215-220` has just insisted is
+    // `UTF8_fixed_width` global here too, which `article_cache.c:360-365` has just insisted is
     // the widest one.
     let body = lml::render(
         content,
@@ -297,7 +336,7 @@ pub fn generate_width(
     // offsets, and a part whose final offset falls short of its length was wrapped away.
     //
     // C hands `split_data_lines` the number of *slots* in that table and stops one line before
-    // it fills them (`str_process.c:303`), so the port asks for one line fewer than the table
+    // it fills them (`str_process.c:345`), so the port asks for one line fewer than the table
     // has places. A post that long is rare, but it decides how many bytes the body keeps:
     // 65535 lines here, exactly as in a file the C loader wrote.
     let header_lines = text::split_data_lines(
@@ -374,6 +413,17 @@ pub fn generate_width(
     file.write_all(&footer)?;
     file.flush()?;
 
+    if !meta_exists(cache_dir, article.cid)
+        && let Err(e) = generate_meta(cache_dir, article.cid, content)
+    {
+        tracing::error!(
+            "article_cache_generate_meta(aid={}, cid={}) error: {e}",
+            article.aid,
+            article.cid
+        );
+        return Err(e);
+    }
+
     Ok(true)
 }
 
@@ -447,9 +497,9 @@ pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
 }
 
 /// `article_cache_load_width`. `Ok(None)` means the cache file is not there yet — C's `-2` out
-/// of `open(2)` (`article_cache.c:342-355`), and the caller's cue to generate it. A file that
+/// of `open(2)` (`article_cache.c:494-507`), and the caller's cue to generate it. A file that
 /// is there but is not a cache is an error: C's other `-2`s join its `-3`s in the one arm every
-/// caller takes (`menu_proc.c:246-249`, `section_list_display.c:945-949`).
+/// caller takes (`menu_proc.c:250-253`, `section_list_display.c:1028-1032`).
 ///
 /// A bucket that is missing falls back to the classic file, which is what a cache tree carried
 /// over from before the buckets existed has, and logs C's debug line once the fallback loaded.
@@ -491,7 +541,7 @@ fn load_file(data_file: &str) -> io::Result<Option<Cached>> {
     let bytes = match std::fs::read(data_file) {
         Ok(bytes) => bytes,
         // A cache that is not generated yet is a normal miss, not an error: a wider bucket is
-        // probed before it exists and the loader fills it in later (`article_cache.c:344-355`).
+        // probed before it exists and the loader fills it in later (`article_cache.c:496-507`).
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             tracing::debug!(
                 "open({data_file}) error ({})",
@@ -518,7 +568,7 @@ fn load_file(data_file: &str) -> io::Result<Option<Cached>> {
     let line_total = word(4);
 
     if mmap_len != bytes.len() as i64 {
-        // `article_cache.c:381-386` (`29eb758`), which is what catches a file truncated by a crash
+        // `article_cache.c:533-538` (`29eb758`), which is what catches a file truncated by a crash
         // mid-write. Until that commit C named the caller's struct in the message, which is the
         // value this fills a few lines later, so both `%ld`s could print the same number; the
         // length read from the mapping is the one this prints.

@@ -6,7 +6,7 @@
 //! `:94-282`, `progress_bar` at `:302-343`, `connect_timeout` at `:345-378`, `bbsnet_connect` at
 //! `482-1706`, `bbsnet_refresh` at `1708-1731`, `bbsnet_selchange` at `1733-1754`, and the
 //! key loop of `bbs_net` at `1756-1862` — together with `exec_mbem`, the `@mod:` dispatcher
-//! `menu.c:1294` reaches with the item's name (`src/menu_proc.c:54-122`, item
+//! `menu.c:1294` reaches with the item's name (`src/menu_proc.c:56-124`, item
 //! `conf/menu.conf:129`).
 //!
 //! The screen comes out of [`MenuSet::hand_built`] and [`MenuNav`], because C builds its
@@ -19,7 +19,7 @@
 //!   tree is configured (`config.h` answers `_ENABLE_SHARED 1`), so C looks the name after the
 //!   `#` up as a symbol in the named `.so` and prints `dlerror`'s text when it is not there, or
 //!   `加载库文件 [...] 失败!!` when the library itself will not load. The port has no dynamic
-//!   loading, so it answers with the table the `#else` branch of `menu_proc.c:97-121` compiles to:
+//!   loading, so it answers with the table the `#else` branch of `menu_proc.c:99-123` compiles to:
 //!   the two names that branch knows, `bbs_net` here and `chicken_main` in [`crate::chicken`], and
 //!   the `未知入口` line for anything else. With no `#` in the parameter, C hands a NULL `strstr`
 //!   never found to `strcasecmp`; the port reports the empty entry name instead of crashing.
@@ -1555,7 +1555,7 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
     0
 }
 
-/// `exec_mbem`'s entry table (`menu_proc.c:54-122`), matched statically where C asks `dlsym`: the
+/// `exec_mbem`'s entry table (`menu_proc.c:56-124`), matched statically where C asks `dlsym`: the
 /// parameter is the menu item's name, `N@mod:lib/libbbs.so#bbs_net` for the shuttle (`conf/menu.conf:129`) and
 /// `C@mod:game/so/libgame.so#chicken_main` for the chicken (`conf/menu.conf:238`), and only the part after the
 /// first `#` is looked at.

@@ -145,7 +145,7 @@ impl Db {
 // Bulk load: `section_list_loader.c`
 // ---------------------------------------------------------------------------
 
-/// `load_section_config_from_db` (`section_list_loader.c:67-72`).
+/// `load_section_config_from_db` (`section_list_loader.c:195-220`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SectionRow {
     #[sqlx(rename = "SID")]
@@ -161,7 +161,7 @@ pub struct SectionRow {
     #[sqlx(rename = "write_user_level")]
     pub write_user_level: i16,
     /// `section_config.enable * section_class.enable`, which MySQL widens to `int unsigned`.
-    /// The original feeds it through `atoi` and only tests it for truth (`:165`), and the
+    /// The original feeds it through `atoi` and only tests it for truth (`:313`), and the
     /// product of two `tinyint unsigned` flags is 0 or 1, so it is read as a flag.
     #[sqlx(rename = "enable")]
     pub enable: bool,
@@ -192,6 +192,8 @@ pub struct ArticleRow {
     pub lock: bool,
     #[sqlx(rename = "transship")]
     pub transship: bool,
+    #[sqlx(rename = "attachment_count")]
+    pub attachment_count: i32,
     #[sqlx(rename = "username")]
     pub username: Option<String>,
     #[sqlx(rename = "nickname")]
@@ -238,7 +240,7 @@ struct SectionMasterRow {
     username: Option<String>,
 }
 
-/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`section_list_loader.c:54`): one
+/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`section_list_loader.c:202`): one
 /// run of up to three masters, the NUL excluded.
 const MASTER_LIST_BYTES: usize = crate::paths::MASTER_LIST_BYTES;
 
@@ -255,7 +257,7 @@ fn append_bounded(dst: &mut String, src: &str, cap: usize) {
     dst.push_str(&src[..end]);
 }
 
-/// `section_list_loader.c:117-127`: the board's masters become one `"name "`-separated string,
+/// `section_list_loader.c:265-275`: the board's masters become one `"name "`-separated string,
 /// each append bounded by the room left in the buffer, so a third long name is cut short and
 /// loses its trailing space. `user_list.username` is `varchar(20)`, wider than the 12 the buffer
 /// budgets, which is what makes the truncation reachable; a `NULL` name is skipped, as C's
@@ -297,7 +299,7 @@ impl Db {
         .await
     }
 
-    /// Every board's masters in one query (`section_list_loader.c:89-96`): the window numbers each
+    /// Every board's masters in one query (`section_list_loader.c:237-244`): the window numbers each
     /// board's rows in C's old per-board order — `major DESC, begin_dt ASC` — and `rn <= 3` is that
     /// query's `LIMIT 3`, so one round trip replaces one per section_config row. The result comes
     /// back ordered by `(SID, rn)`, which is what lets [`master_lists`] merge it into the ascending
@@ -328,7 +330,8 @@ impl Db {
     ) -> Result<Vec<ArticleRow>, sqlx::Error> {
         sqlx::query_as(
             "SELECT bbs.AID, TID, SID, bbs.CID, UID, visible, excerption, ontop, `lock`, transship,
-                    username, nickname, title, UNIX_TIMESTAMP(sub_dt) AS sub_dt, sub_ip, bbs_content.content
+                    attachment_count, username, nickname, title, UNIX_TIMESTAMP(sub_dt) AS sub_dt,
+                    sub_ip, bbs_content.content
              FROM bbs INNER JOIN bbs_content ON bbs.CID = bbs_content.CID
              WHERE bbs.AID >= ? ORDER BY bbs.AID LIMIT ?",
         )
@@ -383,7 +386,7 @@ impl Db {
 // Users and presence: `user_list.c`, `login.c`
 // ---------------------------------------------------------------------------
 
-/// The enabled roster (`user_list.c:185-190`). The username ordering is load-bearing: it fixes both the
+/// The enabled roster (`user_list.c:188-193`). The username ordering is load-bearing: it fixes both the
 /// display order and the index the binary search runs over.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct UserRow {
@@ -433,8 +436,8 @@ pub struct OnlineRow {
     pub last_tm: Option<i64>,
 }
 
-/// `load_user_info` (`login.c:424`). All five columns answer `NULL` in the schema, which is what
-/// the five `row[i] == NULL` tests of `login.c:441-450` are for.
+/// `load_user_info` (`login.c:483-495`). All five columns answer `NULL` in the schema, which is what
+/// the five `row[i] == NULL` tests of `login.c:510-519` are for.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PubInfoRow {
     #[sqlx(rename = "life")]
@@ -478,7 +481,7 @@ impl Db {
     }
 
     /// The "login count" shown on the top page is the highest log id, not a row count
-    /// (`user_list.c:398`).
+    /// (`user_list.c:401`).
     pub async fn login_count(&self) -> Result<Option<i32>, sqlx::Error> {
         sqlx::query("SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1")
             .fetch_optional(&self.pool)
@@ -504,7 +507,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// `user_online_login`: insert, and the caller deletes on logout (`login.c:544`).
+    /// `user_online_login`: insert, and the caller deletes on logout (`login.c:613`).
     pub async fn online_login(&self, sid: &str, uid: i32, ip: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO user_online(SID, UID, ip, current_action, login_tm, last_tm)
@@ -540,7 +543,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// The logout bookkeeping (`login.c:579`): one exp per 300 seconds online, capped at
+    /// The logout bookkeeping (`login.c:648`): one exp per 300 seconds online, capped at
     /// 288, computed by the server from the two timestamps.
     pub async fn online_logout(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query(
@@ -556,7 +559,7 @@ impl Db {
 }
 
 // ---------------------------------------------------------------------------
-// Login: `login.c:129-380`
+// Login: `login.c:193-449`
 // ---------------------------------------------------------------------------
 
 /// The row `check_user` looks for (`:381`). The password is hashed by the server, so the
@@ -659,7 +662,7 @@ pub async fn record_login_error(
 }
 
 impl Db {
-    /// `login.c:371`, run after the login transaction has committed.
+    /// `login.c:440`, run after the login transaction has committed.
     pub async fn mark_login(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_pubinfo SET visit_count = visit_count + 1, last_login_dt = NOW() WHERE UID = ?")
             .bind(uid)
@@ -1019,7 +1022,7 @@ impl SignSlot {
 // ladder maps onto `?` without any explicit rollback.
 // ---------------------------------------------------------------------------
 
-/// The two flags `article_del.c:103-105` re-reads from the database while holding the row.
+/// The two flags `article_del.c:108-110` re-reads from the database while holding the row.
 #[derive(Debug, Clone, Copy, sqlx::FromRow)]
 pub struct ArticleStatusRow {
     #[sqlx(rename = "visible")]
@@ -1040,7 +1043,7 @@ pub async fn lock_article_status(
 }
 
 /// `UPDATE bbs SET visible = 0, reply_count = 0, m_del = %d WHERE (AID = %d OR TID = %d) AND
-/// visible` (`article_del.c:152-156`): the whole thread at once, which is why `reply_count`
+/// visible` (`article_del.c:157-161`): the whole thread at once, which is why `reply_count`
 /// is zeroed rather than decremented. `m_del` is 0 for an author and 1 for a moderator.
 pub async fn hide_thread(
     tx: &mut Transaction<'_, MySql>,
@@ -1056,7 +1059,7 @@ pub async fn hide_thread(
         .map(|r| r.rows_affected())
 }
 
-/// `UPDATE bbs SET reply_count = reply_count - 1 WHERE AID = %d` (`article_del.c:204-206`),
+/// `UPDATE bbs SET reply_count = reply_count - 1 WHERE AID = %d` (`article_del.c:243-245`),
 /// only for a reply; the topic root keeps the zeroed count from [`hide_thread`].
 pub async fn dec_reply_count(tx: &mut Transaction<'_, MySql>, tid: i32) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE bbs SET reply_count = reply_count - 1 WHERE AID = ?")
@@ -1259,7 +1262,7 @@ pub async fn insert_article(
 ) -> Result<i32, sqlx::Error> {
     // `article_store.c:112-115` (`3c13005`): username, nickname and title are cut to their
     // column's width in UTF-8 code points (20/20/80), and the source address to 45 bytes, before
-    // they are bound — the same fields `str_utf8_prefix` (`str_process.c:372-411`) cuts in C.
+    // they are bound — the same fields `str_utf8_prefix` (`str_process.c:414-453`) cuts in C.
     let username =
         &row.username.as_bytes()[..crate::text::utf8_prefix(row.username.as_bytes(), 20)];
     let nickname =
@@ -1308,7 +1311,7 @@ pub async fn apply_edit(
         .map(|_| ())
 }
 
-/// `SELECT `lock` FROM bbs WHERE AID = %d` (`article_reply` at `article_post.c:727-728`), asked of the
+/// `SELECT `lock` FROM bbs WHERE AID = %d` (`article_reply` at `article_post.c:697-698`), asked of the
 /// topic root. No row reads as unlocked, which is C's `if ((row = mysql_fetch_row(rs)))`.
 pub async fn topic_lock(db: &Db, aid: i32) -> Result<bool, sqlx::Error> {
     sqlx::query("SELECT `lock` FROM bbs WHERE AID = ?")
@@ -1322,8 +1325,8 @@ pub async fn topic_lock(db: &Db, aid: i32) -> Result<bool, sqlx::Error> {
         })
 }
 
-/// The joined content row both `article_modify` (`article_post.c:388-391`) and `article_reply`
-/// (`:767-770`) ask for; `reply_note` is the third column only of the former.
+/// The joined content row both `article_modify` (`article_post.c:359-362`) and `article_reply`
+/// (`:737-740`) ask for; `reply_note` is the third column only of the former.
 #[derive(Debug, Clone)]
 pub struct EditableContent {
     pub cid: i32,
@@ -1429,8 +1432,10 @@ pub async fn reply_notice_uids(
     .map(|rows| rows.into_iter().filter_map(|r| r.try_get("UID").ok()).collect())
 }
 
-/// `INSERT INTO bbs_msg(fromUID, toUID, content, send_dt, send_ip)` (`article_reply` at
-/// `1293-1296`), the notice itself, sent from `BBS_sys_id`.
+/// `INSERT INTO bbs_msg(type, fromUID, toUID, subject, content, send_dt, send_ip)` with
+/// `VALUES('reply', ?, ?, '', ?, NOW(), ?)` (`article_store.c:56-58`), the notice itself, sent
+/// from `BBS_sys_id`. The `type` column is what lets the reply box find these rows
+/// (`mail.c:338-351`), and the empty subject is why that box titles a row from its content.
 pub async fn insert_message(
     tx: &mut Transaction<'_, MySql>,
     from_uid: i32,
@@ -1439,7 +1444,512 @@ pub async fn insert_message(
     ip: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO bbs_msg(fromUID, toUID, content, send_dt, send_ip) VALUES(?, ?, ?, NOW(), ?)",
+        "INSERT INTO bbs_msg(type, fromUID, toUID, subject, content, send_dt, send_ip) \
+         VALUES('reply', ?, ?, '', ?, NOW(), ?)",
+    )
+    .bind(from_uid)
+    .bind(to_uid)
+    .bind(content)
+    .bind(ip)
+    .execute(&mut **tx)
+    .await
+    .map(|_| ())
+}
+
+// ---------------------------------------------------------------------------
+// Private mail: `mail.c`, `mail_unread.c`, `login.c`
+// ---------------------------------------------------------------------------
+
+/// One row of `mail_list_load` (`mail.c:307`), the two column sets of its `if (box ==
+/// MAIL_BOX_REPLY)` unified into one shape: the reply box supplies `article_aid` and
+/// `article_sname`, the letter boxes leave them at C's `memset` defaults.
+///
+/// C copies every text column through `mail_copy_str` into a fixed buffer (`:392-402`). The bounds
+/// are `MAIL_SUBJECT_BUF_LEN` 321 over `varchar(80)` and `MAIL_PREVIEW_BUF_LEN` 513 over
+/// `LEFT(content, 128)`, and neither column can hold more bytes than its buffer, so no row reaches
+/// a cut and the port keeps the database's text as it arrives.
+#[derive(Debug, Clone)]
+pub struct MailItemRow {
+    pub mid: i32,
+    pub other_uid: i32,
+    pub subject: Option<String>,
+    pub preview: Option<String>,
+    pub send_dt: Option<i64>,
+    pub send_ip: Option<String>,
+    pub is_new: bool,
+    pub other_username: Option<String>,
+    pub other_nickname: Option<String>,
+    pub article_aid: i32,
+    pub article_sname: Option<String>,
+}
+
+/// The nine columns the letter boxes share (`:341-351`). `other_uid` is the alias the port gives
+/// `m.fromUID` or `m.toUID`, which is what lets one row type serve the inbox and the sent box.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct MailLetterRow {
+    #[sqlx(rename = "MID")]
+    mid: i32,
+    #[sqlx(rename = "other_uid")]
+    other_uid: i32,
+    #[sqlx(rename = "subject")]
+    subject: Option<String>,
+    #[sqlx(rename = "preview")]
+    preview: Option<String>,
+    #[sqlx(rename = "send_dt")]
+    send_dt: Option<i64>,
+    #[sqlx(rename = "send_ip")]
+    send_ip: Option<String>,
+    #[sqlx(rename = "is_new")]
+    is_new: bool,
+    #[sqlx(rename = "username")]
+    username: Option<String>,
+    #[sqlx(rename = "nickname")]
+    nickname: Option<String>,
+}
+
+/// The eleven columns of the reply box (`:326-338`): the poster of the quoted article and the
+/// article itself, which is what `mail_open_reply_article` jumps to.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct MailReplyRow {
+    #[sqlx(rename = "MID")]
+    mid: i32,
+    #[sqlx(rename = "other_uid")]
+    other_uid: i32,
+    #[sqlx(rename = "subject")]
+    subject: Option<String>,
+    #[sqlx(rename = "preview")]
+    preview: Option<String>,
+    #[sqlx(rename = "send_dt")]
+    send_dt: Option<i64>,
+    #[sqlx(rename = "send_ip")]
+    send_ip: Option<String>,
+    #[sqlx(rename = "is_new")]
+    is_new: bool,
+    #[sqlx(rename = "username")]
+    username: Option<String>,
+    #[sqlx(rename = "nickname")]
+    nickname: Option<String>,
+    #[sqlx(rename = "article_aid")]
+    article_aid: i32,
+    #[sqlx(rename = "sname")]
+    sname: Option<String>,
+}
+
+/// `MAIL_PREVIEW_CHARS` (`include/mail.h:18`), the `LEFT(m.content, %d)` of both list queries.
+pub const MAIL_PREVIEW_CHARS: i32 = 128;
+
+/// `TEXT_META_MAX_ATTACHMENTS` (`include/text_meta.h:17`), the `LIMIT` of both attachment queries.
+pub const ATTACHMENT_LIMIT: i32 = crate::text_meta::MAX_ATTACHMENTS as i32;
+
+impl Db {
+    /// `mail_list_load` (`mail.c:307`) for the inbox and the sent box. `sent` selects the `toUID` /
+    /// `s_deleted` half of C's three column-name variables (`:325-334`); both halves keep
+    /// `type IN ('private', 'sysop')`, so a system notice is listed beside a personal letter.
+    pub async fn mail_letters(
+        &self,
+        sent: bool,
+        uid: i32,
+    ) -> Result<Vec<MailItemRow>, sqlx::Error> {
+        let (other_col, owner_col, deleted_col) = if sent {
+            ("toUID", "fromUID", "s_deleted")
+        } else {
+            ("fromUID", "toUID", "deleted")
+        };
+        // The names come from that match, never from a caller, which is what lets them be pushed
+        // into the statement — as C splices its `%s`.
+        let mut builder = QueryBuilder::<MySql>::new("SELECT m.MID, m.");
+        builder.push(other_col);
+        builder.push(" AS other_uid, m.subject, LEFT(m.content, ");
+        builder.push_bind(MAIL_PREVIEW_CHARS);
+        builder.push(
+            ") AS preview, UNIX_TIMESTAMP(m.send_dt) AS send_dt, m.send_ip, m.new AS is_new,
+             IFNULL(u.username, '') AS username, IFNULL(p.nickname, '') AS nickname
+             FROM bbs_msg m
+             LEFT JOIN user_list u ON m.",
+        );
+        builder.push(other_col);
+        builder.push(" = u.UID LEFT JOIN user_pubinfo p ON m.");
+        builder.push(other_col);
+        builder.push(" = p.UID WHERE m.type IN ('private', 'sysop') AND m.");
+        builder.push(owner_col);
+        builder.push(" = ");
+        builder.push_bind(uid);
+        builder.push(" AND m.");
+        builder.push(deleted_col);
+        builder.push(" = 0 ORDER BY m.MID DESC");
+
+        let rows: Vec<MailLetterRow> = builder.build_query_as().fetch_all(&self.pool).await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| MailItemRow {
+                mid: row.mid,
+                other_uid: row.other_uid,
+                subject: row.subject,
+                preview: row.preview,
+                send_dt: row.send_dt,
+                send_ip: row.send_ip,
+                is_new: row.is_new,
+                other_username: row.username,
+                other_nickname: row.nickname,
+                article_aid: 0,
+                article_sname: None,
+            })
+            .collect())
+    }
+
+    /// `mail_list_load` (`:326-338`) for the reply box. The join to the quoted post is the body's
+    /// own `[article N]` link read from its **last** occurrence, the same `SUBSTRING_INDEX` pair the
+    /// web side uses, because a reply notice carries its aid only inside its text.
+    /// `IFNULL(b.UID, 0)` and `IFNULL(sc.sname, '')` are the deleted-post half: the row still lists,
+    /// and opening it is what reports the post gone.
+    pub async fn mail_reply_articles(&self, uid: i32) -> Result<Vec<MailItemRow>, sqlx::Error> {
+        let rows: Vec<MailReplyRow> = sqlx::query_as(
+            "SELECT m.MID, IFNULL(b.UID, 0) AS other_uid, IFNULL(b.title, '') AS subject,
+                    LEFT(m.content, ?) AS preview, UNIX_TIMESTAMP(m.send_dt) AS send_dt, m.send_ip,
+                    m.new AS is_new, IFNULL(u.username, '') AS username, IFNULL(p.nickname, '') AS nickname,
+                    IFNULL(b.AID, 0) AS article_aid, IFNULL(sc.sname, '') AS sname
+             FROM bbs_msg m
+             LEFT JOIN bbs b ON b.AID = CASE WHEN LOCATE('[article ', m.content) > 0
+                 THEN CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(m.content, '[article ', -1), ']', 1) AS UNSIGNED)
+                 ELSE 0 END
+             LEFT JOIN section_config sc ON sc.SID = b.SID
+             LEFT JOIN user_list u ON b.UID = u.UID
+             LEFT JOIN user_pubinfo p ON b.UID = p.UID
+             WHERE m.type = 'reply' AND m.toUID = ? AND m.deleted = 0
+             ORDER BY m.MID DESC",
+        )
+        .bind(MAIL_PREVIEW_CHARS)
+        .bind(uid)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| MailItemRow {
+                mid: row.mid,
+                other_uid: row.other_uid,
+                subject: row.subject,
+                preview: row.preview,
+                send_dt: row.send_dt,
+                send_ip: row.send_ip,
+                is_new: row.is_new,
+                other_username: row.username,
+                other_nickname: row.nickname,
+                article_aid: row.article_aid,
+                article_sname: row.sname,
+            })
+            .collect())
+    }
+
+    /// `mail_message_load` (`:880`): one letter with both parties' names. `sent` again selects the
+    /// sender's view (`fromUID`, `s_deleted`) over the recipient's. An absent row is C's `0`, which
+    /// the caller shows as 信件不存在或已被删除.
+    pub async fn mail_message(
+        &self,
+        sent: bool,
+        mid: i32,
+        uid: i32,
+    ) -> Result<Option<MailMessageRow>, sqlx::Error> {
+        let (owner_col, deleted_col) = if sent {
+            ("m.fromUID", "m.s_deleted")
+        } else {
+            ("m.toUID", "m.deleted")
+        };
+        let mut builder = QueryBuilder::<MySql>::new(
+            "SELECT m.MID, m.fromUID, m.toUID, m.subject, m.content,
+                    UNIX_TIMESTAMP(m.send_dt) AS send_dt, m.send_ip, m.new AS is_new,
+                    IFNULL(fu.username, '') AS from_username, IFNULL(fp.nickname, '') AS from_nickname,
+                    IFNULL(tu.username, '') AS to_username, IFNULL(tp.nickname, '') AS to_nickname
+             FROM bbs_msg m
+             LEFT JOIN user_list fu ON m.fromUID = fu.UID
+             LEFT JOIN user_pubinfo fp ON m.fromUID = fp.UID
+             LEFT JOIN user_list tu ON m.toUID = tu.UID
+             LEFT JOIN user_pubinfo tp ON m.toUID = tp.UID
+             WHERE m.MID = ",
+        );
+        builder.push_bind(mid);
+        builder.push(" AND m.type IN ('private', 'sysop') AND ");
+        builder.push(owner_col);
+        builder.push(" = ");
+        builder.push_bind(uid);
+        builder.push(" AND ");
+        builder.push(deleted_col);
+        builder.push(" = 0 LIMIT 1");
+
+        builder.build_query_as().fetch_optional(&self.pool).await
+    }
+
+    /// `mail_mark_read` (`:995`). The `toUID` guard keeps one account from clearing another's flag,
+    /// and `new = 1` keeps the statement from rewriting a row already read.
+    pub async fn mail_mark_read(&self, mid: i32, uid: i32) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE bbs_msg SET new = 0 WHERE MID = ? AND toUID = ?
+             AND type IN ('private', 'reply', 'sysop') AND deleted = 0 AND new = 1",
+        )
+        .bind(mid)
+        .bind(uid)
+        .execute(&self.pool)
+        .await
+        .map(|_| ())
+    }
+
+    /// `mail_mark_deleted` (`:1022`). The affected-row count C reads back with
+    /// `mysql_affected_rows` decides whether the list drops the row, so it is the return here.
+    pub async fn mail_mark_deleted(
+        &self,
+        sent: bool,
+        mid: i32,
+        uid: i32,
+    ) -> Result<bool, sqlx::Error> {
+        let result = if sent {
+            sqlx::query(
+                "UPDATE bbs_msg SET s_deleted = 1 WHERE MID = ? AND fromUID = ?
+                 AND type IN ('private', 'reply', 'sysop') AND s_deleted = 0",
+            )
+            .bind(mid)
+            .bind(uid)
+            .execute(&self.pool)
+            .await
+        } else {
+            sqlx::query(
+                "UPDATE bbs_msg SET deleted = 1 WHERE MID = ? AND toUID = ?
+                 AND type IN ('private', 'reply', 'sysop') AND deleted = 0",
+            )
+            .bind(mid)
+            .bind(uid)
+            .execute(&self.pool)
+            .await
+        }?;
+
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// `mail_lookup_recipient_by_uid` (`:1352`): the name the compose screen addresses and the
+    /// answer to whether the account still exists.
+    pub async fn mail_recipient(&self, uid: i32) -> Result<Option<MailRecipientRow>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT ul.UID, ul.username, IFNULL(up.nickname, '') AS nickname
+             FROM user_list ul LEFT JOIN user_pubinfo up ON up.UID = ul.UID
+             WHERE ul.UID = ? LIMIT 1",
+        )
+        .bind(uid)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// `user_mail_watermark_load` (`login.c:107-168`): the newest letter of each tracked type, which
+    /// a session compares against [`crate::mail_unread`] to decide whether the top row blinks. Only
+    /// a row that is not unread, or that is deleted, advances a maximum — an unread newest letter is
+    /// exactly the one the reader has not seen, which the shared map reports instead.
+    pub async fn mail_watermarks(&self, uid: i32) -> Result<Vec<MailWatermarkRow>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT t.type, t.MID, t.new, t.deleted FROM
+             (SELECT type, MID, new, deleted,
+                     ROW_NUMBER() OVER (PARTITION BY type ORDER BY MID DESC) AS rn
+              FROM bbs_msg WHERE toUID = ? AND type IN ('private', 'reply', 'sysop')) t
+             WHERE t.rn = 1",
+        )
+        .bind(uid)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// `mail_unread_query_max_mid` (`mail_unread.c:218`): the watermark a full rebuild starts from.
+    /// An empty table answers `NULL`, which is C's 0.
+    pub async fn mail_max_mid(&self) -> Result<Option<i32>, sqlx::Error> {
+        sqlx::query("SELECT MAX(MID) AS max_mid FROM bbs_msg")
+            .fetch_optional(&self.pool)
+            .await
+            .map(|row| row.and_then(|r| r.try_get("max_mid").ok()).flatten())
+    }
+
+    /// `mail_unread_load_all`'s query (`:389-392`).
+    pub async fn mail_unread_all(&self) -> Result<Vec<crate::mail_unread::UnreadRow>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT toUID, type, MAX(MID) AS max_mid FROM bbs_msg
+             WHERE new = 1 AND deleted = 0 AND type IN ('private', 'reply', 'sysop')
+             GROUP BY toUID, type ORDER BY toUID, type",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// `mail_unread_load_incremental`'s query (`:470-473`).
+    pub async fn mail_unread_delta(
+        &self,
+        watermark: i32,
+    ) -> Result<Vec<crate::mail_unread::UnreadDeltaRow>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT toUID, type, MAX(MID) AS max_mid,
+                    MAX(CASE WHEN new = 1 AND deleted = 0 THEN MID ELSE 0 END) AS unread_mid
+             FROM bbs_msg WHERE MID > ? GROUP BY toUID, type ORDER BY toUID, type",
+        )
+        .bind(watermark)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// `load_article_attachments_from_db` (`section_list_loader.c:39-52`): the files one post
+    /// carries, in `AID` order, capped at the metadata table's own limit.
+    pub async fn article_attachments(
+        &self,
+        article_aid: i32,
+    ) -> Result<Vec<AttachmentRow>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT AID, size, filename FROM upload_file
+             WHERE ref_AID = ? AND `check` = 1 AND deny = 0 AND deleted = 0
+             ORDER BY AID LIMIT ?",
+        )
+        .bind(article_aid)
+        .bind(ATTACHMENT_LIMIT)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// `sync_article_meta_attachments_batch` (`section_list_loader.c:84`): every attachment of a
+    /// batch of newly loaded articles in one query, ordered so the caller can walk the rows beside
+    /// its own aid list. An empty batch is C's early `return 0` (`:99-102`).
+    pub async fn articles_attachments(
+        &self,
+        article_aids: &[i32],
+    ) -> Result<Vec<AttachmentBatchRow>, sqlx::Error> {
+        if article_aids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut builder = QueryBuilder::<MySql>::new(
+            "SELECT ref_AID, AID, size, filename FROM upload_file \
+             WHERE `check` = 1 AND deny = 0 AND deleted = 0 AND ref_AID IN (",
+        );
+        for (i, aid) in article_aids.iter().enumerate() {
+            if i > 0 {
+                builder.push(",");
+            }
+            builder.push_bind(aid);
+        }
+        builder.push(") ORDER BY ref_AID, AID");
+
+        builder.build_query_as().fetch_all(&self.pool).await
+    }
+}
+
+/// One row of `mail_lookup_recipient_by_uid` (`:1370-1373`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MailRecipientRow {
+    #[sqlx(rename = "UID")]
+    pub uid: i32,
+    #[sqlx(rename = "username")]
+    pub username: Option<String>,
+    #[sqlx(rename = "nickname")]
+    pub nickname: Option<String>,
+}
+
+/// One row of `mail_message_load` (`:890-896`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MailMessageRow {
+    #[sqlx(rename = "MID")]
+    pub mid: i32,
+    #[sqlx(rename = "fromUID")]
+    pub from_uid: i32,
+    #[sqlx(rename = "toUID")]
+    pub to_uid: i32,
+    #[sqlx(rename = "subject")]
+    pub subject: Option<String>,
+    #[sqlx(rename = "content")]
+    pub content: Option<String>,
+    #[sqlx(rename = "send_dt")]
+    pub send_dt: Option<i64>,
+    #[sqlx(rename = "send_ip")]
+    pub send_ip: Option<String>,
+    #[sqlx(rename = "is_new")]
+    pub is_new: bool,
+    #[sqlx(rename = "from_username")]
+    pub from_username: Option<String>,
+    #[sqlx(rename = "from_nickname")]
+    pub from_nickname: Option<String>,
+    #[sqlx(rename = "to_username")]
+    pub to_username: Option<String>,
+    #[sqlx(rename = "to_nickname")]
+    pub to_nickname: Option<String>,
+}
+
+/// One row of `user_mail_watermark_load` (`login.c:107-168`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MailWatermarkRow {
+    #[sqlx(rename = "type")]
+    pub kind: String,
+    #[sqlx(rename = "MID")]
+    pub mid: i32,
+    #[sqlx(rename = "new")]
+    pub is_new: bool,
+    #[sqlx(rename = "deleted")]
+    pub deleted: bool,
+}
+
+/// One `upload_file` row of `load_article_attachments_from_db` (`section_list_loader.c:39-52`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AttachmentRow {
+    #[sqlx(rename = "AID")]
+    pub file_aid: i32,
+    #[sqlx(rename = "size")]
+    pub size: Option<i32>,
+    #[sqlx(rename = "filename")]
+    pub filename: Option<String>,
+}
+
+/// The same columns plus the article they hang off, from the batch query
+/// (`section_list_loader.c:112-115`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AttachmentBatchRow {
+    #[sqlx(rename = "ref_AID")]
+    pub ref_aid: i32,
+    #[sqlx(rename = "AID")]
+    pub file_aid: i32,
+    #[sqlx(rename = "size")]
+    pub size: Option<i32>,
+    #[sqlx(rename = "filename")]
+    pub filename: Option<String>,
+}
+
+/// `mail_compose_to`'s insert (`mail.c:1765-1772`): a letter arrives unread in the recipient's
+/// inbox and undeleted in both boxes. C escapes the three string values into the statement; the port
+/// binds them.
+pub async fn insert_letter(
+    db: &Db,
+    from_uid: i32,
+    to_uid: i32,
+    subject: &str,
+    content: &str,
+    ip: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO bbs_msg(type, fromUID, toUID, subject, content, send_dt, send_ip, new, deleted, s_deleted)
+         VALUES('private', ?, ?, ?, ?, NOW(), ?, 1, 0, 0)",
+    )
+    .bind(from_uid)
+    .bind(to_uid)
+    .bind(subject)
+    .bind(content)
+    .bind(ip)
+    .execute(db.pool())
+    .await
+    .map(|_| ())
+}
+
+/// `article_del`'s notice to the author (`article_del.c:191-220`): a removal by somebody else is
+/// announced as a `sysop` letter, the type the inbox lists beside a private one. The empty
+/// `subject` is C's `''`, which is why the row shows its content as its title.
+pub async fn insert_sysop_notice(
+    tx: &mut Transaction<'_, MySql>,
+    from_uid: i32,
+    to_uid: i32,
+    content: &str,
+    ip: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO bbs_msg(fromUID, toUID, subject, content, type, send_dt, send_ip)
+         VALUES(?, ?, '', ?, 'sysop', NOW(), ?)",
     )
     .bind(from_uid)
     .bind(to_uid)

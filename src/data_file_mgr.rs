@@ -1,26 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 //! 数据文件管理: the eight fixed texts of the site, picked by number and edited in place.
 //!
-//! Port of `src/data_file_mgr.c` — `data_file_mgr` (`:55-255`) — reached from the top menu's
+//! Port of `src/data_file_mgr.c` — `data_file_mgr` (`:58-258`) — reached from the top menu's
 //! `DATAMGR` item (`bbs_cmd.c:28`), the only menu action of C's that rewrites files under the
 //! site root.
 //!
 //! An edit lands on the packaged file and, beside it, on a copy with `.user` on the end: the
-//! comment at `data_file_mgr.c:207` says the second one exists so that the edit survives an upgrade. Neither
+//! comment at `data_file_mgr.c:210` says the second one exists so that the edit survives an upgrade. Neither
 //! is read back — the loader is [`crate::state::AppState::load_data_files`], run at startup and
-//! by `RELOADCONF`, which is what the closing lines of `:228-231` tells the reader.
+//! by `RELOADCONF`, which is what the closing lines of `:231-234` tells the reader.
 //!
 //! # Deviations from C
 //!
-//! * `fstat` + `mmap` + `close` + `munmap` (`:95-130`) is one read, and the 4 MB `malloc`
-//!   (`:132-137`) is only the length the save is checked against; none of C's error paths in
+//! * `fstat` + `mmap` + `close` + `munmap` (`:98-133`) is one read, and the 4 MB `malloc`
+//!   (`:135-140`) is only the length the save is checked against; none of C's error paths in
 //!   between — including its `OOM` — is a thing that can happen here.
 //! * [`editor::editor_display`]'s return code is dropped, as C drops the result of the call at
-//!   `:143`, and `editor_data_cleanup` (`:233-237`) is the [`EditorData`] going out of scope.
-//! * C's `atoi` of `:81` is [`crate::config::c_atoi`], and its `i < 0 || i >= data_file_cnt`
-//!   test at `:82` is one `try_from`: a negative number and a number past the list give the same answer.
+//!   `:146`, and `editor_data_cleanup` (`:236-240`) is the [`EditorData`] going out of scope.
+//! * C's `atoi` of `:84` is [`crate::config::c_atoi`], and its `i < 0 || i >= data_file_cnt`
+//!   test at `:85` is one `try_from`: a negative number and a number past the list give the same answer.
 //! * `DATA_FILE_MAX_LEN` is a `usize` rather than the single member of an `enum` (`:30-33`), and
-//!   `data_file_cnt` (`:53`) is that table's length.
+//!   `data_file_cnt` (`:56`) is that table's length.
 //! * C's one `write()` of the saved text is not a loop, so a short write would leave the tail of
 //!   the file out; `write_all` is the loop C would have needed. Its `close()` error has no
 //!   counterpart — the handle is closed when it goes out of scope.
@@ -34,8 +34,9 @@ use std::path::Path;
 use crate::config::c_atoi;
 use crate::editor::{self, EditorData};
 use crate::paths::{
-    CONF_BBSNET, CONF_BWF, DATA_ACTIVE_BOARD, DATA_EDITOR_HELP, DATA_GOODBYE, DATA_LOGIN_ERROR,
-    DATA_READ_HELP, DATA_WELCOME, MAX_USER_IDLE_TIME,
+    CONF_BBSNET, CONF_BWF, DATA_ACTIVE_BOARD, DATA_ARTICLE_HELP, DATA_EDITOR_HELP, DATA_GOODBYE,
+    DATA_LOGIN_ERROR, DATA_MAIL_HELP, DATA_READER_HELP, DATA_USER_HELP, DATA_WELCOME,
+    MAX_USER_IDLE_TIME,
 };
 use crate::screen;
 use crate::session::Session;
@@ -45,13 +46,16 @@ use crate::term::key::{KEY_NULL, KEY_TIMEOUT, to_upper};
 /// `DATA_FILE_MAX_LEN` (`:33`), the size of the buffer C saves the edited text into.
 const DATA_FILE_MAX_LEN: usize = 1024 * 1024 * 4;
 
-/// `data_file_list` (`:43-52`): the number the screen prints is the index plus one.
-const DATA_FILE_LIST: [(&str, &str); 8] = [
+/// `data_file_list` (`:data_file_mgr.c:42-54`): the number the screen prints is the index plus one.
+const DATA_FILE_LIST: [(&str, &str); 11] = [
     ("进站欢迎", DATA_WELCOME),
     ("离站告别", DATA_GOODBYE),
     ("登陆错误", DATA_LOGIN_ERROR),
     ("活动看板", DATA_ACTIVE_BOARD),
-    ("浏览帮助", DATA_READ_HELP),
+    ("浏览帮助", DATA_ARTICLE_HELP),
+    ("阅读帮助", DATA_READER_HELP),
+    ("用户帮助", DATA_USER_HELP),
+    ("信件帮助", DATA_MAIL_HELP),
     ("编辑帮助", DATA_EDITOR_HELP),
     ("敏感词表", CONF_BWF),
     ("穿梭配置", CONF_BBSNET),

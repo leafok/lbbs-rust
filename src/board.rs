@@ -49,7 +49,7 @@ pub enum BoardError {
     NotTopicHead,
 }
 
-/// `ARTICLE` (`include/section_list.h:34-55`).
+/// `ARTICLE` (`include/section_list.h:34-56`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Article {
     pub aid: i32,
@@ -57,6 +57,9 @@ pub struct Article {
     pub sid: i16,
     pub cid: i32,
     pub uid: i32,
+    /// `attachment_count` (`include/section_list.h:41`): how many live files the post carries,
+    /// maintained by the op-log letters `'C'`/`'M'` and drawn as the `@` marker.
+    pub attachment_count: i32,
     /// `p_prior` / `p_next`: the section list.
     pub prior: Artp,
     pub next: Artp,
@@ -75,7 +78,7 @@ pub struct Article {
 }
 
 impl Default for Article {
-    /// What the loader starts from (`section_list_loader.c:272` memsets the whole struct).
+    /// What the loader starts from (`section_list_loader.c:424` memsets the whole struct).
     /// The four links are placeholders: [`Section::append_article`] overwrites all of them
     /// before the article can be reached, so an unlinked article's links are never read.
     fn default() -> Self {
@@ -85,6 +88,7 @@ impl Default for Article {
             sid: 0,
             cid: 0,
             uid: 0,
+            attachment_count: 0,
             prior: 0,
             next: 0,
             topic_prior: 0,
@@ -110,7 +114,7 @@ impl Article {
     }
 
     /// `strncpy` into the pool's `username` / `nickname` / `title` buffers
-    /// (`section_list_loader.c:287-292`), which is where the 12 / 40 / 160-byte limits bite.
+    /// (`section_list_loader.c:440-445`), which is where the 12 / 40 / 160-byte limits bite.
     /// The C original feeds `strncpy` whatever the server returned, so a `NULL` column would
     /// crash it; the port reads an absent value as empty.
     pub fn set_labels(
@@ -139,7 +143,7 @@ pub fn trunc_bytes(value: &str, cap: usize) -> String {
     value[..end].to_owned()
 }
 
-/// `SECTION_LIST` (`include/section_list.h:57-81`).
+/// `SECTION_LIST` (`include/section_list.h:58-82`).
 #[derive(Debug, Clone)]
 pub struct Section {
     pub sid: i16,
@@ -163,9 +167,9 @@ pub struct Section {
     pub last_page_visible_article_count: i32,
     /// `p_ontop_articles`, ascending by `aid`.
     pub ontop: Vec<Artp>,
-    /// `MENU_SET ex_menu_set` (`section_list.h:78`): the board's digest menu, the parsed
-    /// `var/gen_ex/<sid>` that `section_list_loader.c:174-191` swaps in. C re-attached its shared
-    /// memory per reader (`section_list_display.c:1662-1671`); the port shares the parsed tree
+    /// `MENU_SET ex_menu_set` (`section_list.h:79`): the board's digest menu, the parsed
+    /// `var/gen_ex/<sid>` that `section_list_loader.c:322-339` swaps in. C re-attached its shared
+    /// memory per reader (`section_list_display.c:1757-1766`); the port shares the parsed tree
     /// behind an `Arc`. `None` with a non-zero [`Section::ex_menu_tm`] is a failed `load_menu`.
     pub ex_menu_set: Option<std::sync::Arc<crate::menu::MenuSet>>,
     pub ex_menu_tm: i64,
@@ -387,7 +391,7 @@ impl Section {
     }
 
     /// The flag assignment C took out of `section_list.c` in `c92c83c`; what is left of it in the
-    /// reference is the loader's `E`/`O` write (`section_list_loader.c:712-717`), the same test
+    /// reference is the loader's `E`/`O` write (`section_list_loader.c:949-954`), the same test
     /// without the audit trail. 1 if the flag changed, 0 if it was already set.
     pub fn set_article_excerption(
         &mut self,
@@ -781,7 +785,7 @@ pub struct Board {
     pub articles: Vec<Article>,
     pub sections: Vec<Section>,
     pub stats: UserStatMap,
-    /// `section_list_pool.last_article_op_log_mid` (`section_list.h:88`): how far the op log has
+    /// `section_list_pool.last_article_op_log_mid` (`section_list.h:89`): how far the op log has
     /// been replayed. It rides with the board data rather than with whichever loader is alive, so
     /// one that is relaunched continues at the last applied op instead of at the watermark the
     /// boot read — and it is zeroed with the pool, like `section_list.c:543`.
@@ -918,7 +922,7 @@ impl Board {
         self.sections[index].set_article_visible(&mut self.articles, aid, visible, &mut self.stats)
     }
 
-    /// `user_stat_update` (`user_list.c:1697`) and the map update it drives: widen the
+    /// `user_stat_update` (`user_list.c:1700`) and the map update it drives: widen the
     /// counters with the users the roster gained and fold in the articles the previous pass
     /// did not see.
     ///

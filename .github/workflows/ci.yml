@@ -105,10 +105,9 @@ jobs:
       shell: bash
       run: cargo build --all-targets --locked --target ${{ matrix.target }}
 
-    # the article-cache fixtures hold the bytes C's `strftime("%c %Z")` wrote on a China Standard
-    # Time host, so the byte-for-byte check needs that zone; a runner defaults to UTC. The fixtures
-    # are read by a Unix-only test, and the Windows cargo variables above are inert on the other
-    # two legs.
+    # the article-cache fixtures carry the UTC+08:00 offset they were cut under, so the
+    # byte-for-byte check needs that zone; a runner defaults to UTC. The fixtures are read by a
+    # Unix-only test, and the Windows cargo variables above are inert on the other two legs.
     - name: Test
       env:
         TZ: Asia/Shanghai

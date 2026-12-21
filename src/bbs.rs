@@ -25,6 +25,7 @@ use crate::browse;
 use crate::data_file_mgr;
 use crate::favorlist;
 use crate::login::{self, Login};
+use crate::mail;
 use crate::menu::{Action, Draw, MenuFlow, MenuNav, MenuReturn};
 use crate::paths::{
     DATA_ACTIVE_BOARD, DATA_COPYRIGHT, DATA_EULA, DATA_LICENSE, DATA_VERSION, DATA_WELCOME,
@@ -39,7 +40,7 @@ use crate::term::key::{CR, KEY_NULL, KEY_TIMEOUT};
 use crate::user_info_update;
 use crate::userlist;
 
-/// `ACTIVE_BOARD_HEIGHT` (`screen.c:35`): the rows of `data/active_board.txt` the
+/// `ACTIVE_BOARD_HEIGHT` (`screen.c:37`): the rows of `data/active_board.txt` the
 /// center menu keeps open below the header.
 pub const ACTIVE_BOARD_HEIGHT: usize = 8;
 
@@ -65,7 +66,7 @@ fn toupper(key: u32) -> u32 {
     }
 }
 
-/// `bbs_info` (`bbs_main.c:50-56`).
+/// `bbs_info` (`bbs_main.c:51-57`).
 pub async fn bbs_info(term: &mut Terminal, session: &Session) {
     term.print(&format!(
         "\r\n欢迎光临 \x1b[1;33m{} \x1b[32m[{}] \x1b[37m({})\x1b[m\r\n",
@@ -76,7 +77,7 @@ pub async fn bbs_info(term: &mut Terminal, session: &Session) {
     let _ = term.flush().await;
 }
 
-/// `bbs_welcome` (`bbs_main.c:58-104`): the logo file, then the counts line.
+/// `bbs_welcome` (`bbs_main.c:59-105`): the logo file, then the counts line.
 ///
 /// The online list is the loader's snapshot, which does not contain this connection yet; the
 /// `+1` for the caller and the conditional `+1` of the anonymous count are C's.
@@ -108,7 +109,7 @@ pub async fn bbs_welcome(term: &mut Terminal, session: &mut Session) {
     let _ = term.flush().await;
 }
 
-/// `bbs_charset_select` (`bbs_main.c:251-310`): five seconds for the charset, five for the
+/// `bbs_charset_select` (`bbs_main.c:258-317`): five seconds for the charset, five for the
 /// wide-character rule. A timeout, Enter or the default letter leaves UTF-8 variable-width in
 /// place, exactly as C's `break` out of the two loops did.
 ///
@@ -168,7 +169,7 @@ impl ActiveBoard {
     /// `None` covers both C failures: the file missing from `data/`, which makes
     /// `show_active_board()` return `KEY_NULL`, and an empty file.
     pub fn load(session: &Session, fixed: bool) -> Option<ActiveBoard> {
-        // `display_file_name` (`screen.c:996-1008`): a variable-width client is shown the `.eaw`
+        // `display_file_name` (`screen.c:1003-1015`): a variable-width client is shown the `.eaw`
         // sibling when one was installed.
         let mut name = DATA_ACTIVE_BOARD.to_string();
         if !fixed {
@@ -196,7 +197,7 @@ impl ActiveBoard {
         self
     }
 
-    /// `show_active_board` (`screen.c:1145-1209`). The return is the original's `KEY_NULL` for
+    /// `show_active_board` (`screen.c:1185-1249`). The return is the original's `KEY_NULL` for
     /// a file it could not map, which its caller ignores.
     pub fn show(&mut self, term: &mut Terminal) {
         if self.lines.is_empty() {
@@ -230,7 +231,7 @@ impl ActiveBoard {
     }
 }
 
-/// `bbs_main.c:179`'s `time(NULL) - t_last_action >= 10`: the gap between two panel rotations.
+/// `bbs_main.c:190`'s `time(NULL) - t_last_action >= 10`: the gap between two panel rotations.
 const PANEL_TICK_SECS: i64 = 10;
 
 /// `bbs_menu.choose_step == 0 && time(NULL) - t_last_action >= 10`. The rotation belongs to the
@@ -240,13 +241,17 @@ fn panel_due(depth: usize, since_last_tick: i64) -> bool {
     depth == 0 && since_last_tick >= PANEL_TICK_SECS
 }
 
-/// `bbs_center` (`bbs_main.c:153-249`), the menu loop a user lives in.
+/// `bbs_center` (`bbs_main.c:154-256`), the menu loop a user lives in.
 pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
     let menus = session.state.menus();
     let mut nav = MenuNav::new(&menus);
     let mut board = ActiveBoard::load(session, term.fixed_width());
     let mut last_action = session::now();
     session.last_access_tm = last_action;
+
+    if let Err(e) = session.online_update(Some("MENU")).await {
+        tracing::error!("user_online_update(MENU) error: {e}");
+    }
 
     redraw(term, session, &mut nav, board.as_mut()).await;
 
@@ -261,20 +266,27 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
             // tracing::debug!("Debug: BBS_last_access_tm is updated");
         }
 
+        if let Err(e) = session.online_update(Some("MENU")).await {
+            tracing::error!("user_online_update(MENU) error: {e}");
+        }
+
         if panel_due(nav.depth(), session::now() - last_action) {
             last_action = session::now();
             // `bbs_center` ignores the return, so a `data/active_board.txt` that cannot be
             // read leaves the panel rows empty rather than ending the session.
+            screen::show_top(
+                term,
+                "",
+                &session.config.bbs_name,
+                "",
+                session.mail_notify_flags,
+            );
             if let Some(board) = board.as_mut() {
                 board.show(term);
             }
             screen::show_bottom(term, "", &session.username, session.login_tm);
             nav.draw_cursor(term, true);
             let _ = term.flush().await;
-        }
-
-        if let Err(e) = session.online_update(Some("MENU")).await {
-            tracing::error!("user_online_update(MENU) error: {e}");
         }
 
         if key == KEY_TIMEOUT {
@@ -285,7 +297,7 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
             continue;
         }
 
-        // `bbs_main.c:208-222`: a window change repaints the whole center page at the grid the
+        // `bbs_main.c:215-229`: a window change repaints the whole center page at the grid the
         // key reader has already applied, and restarts the panel clock with it.
         if key == KEY_RESIZE {
             if screen::screen_wait_min_size(term).await < 0 {
@@ -306,7 +318,7 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
             MenuFlow::Run(action, param) => {
                 match bbs_do_choice(term, session, action, &param, false).await {
                     MenuReturn::ExitBbs | MenuReturn::ExitMenu => break,
-                    // `bbs_main.c:231-237`: the handler that finished a file or a list asks for
+                    // `bbs_main.c:238-244`: the handler that finished a file or a list asks for
                     // the whole screen, menu included.
                     MenuReturn::Redraw => {
                         last_action = session::now();
@@ -320,7 +332,7 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
     }
 }
 
-/// The `REDRAW` branch (`bbs_main.c:231-238`): header, panel, footer, menu.
+/// The `REDRAW` branch (`bbs_main.c:238-245`): header, panel, footer, menu.
 async fn redraw(
     term: &mut Terminal,
     session: &mut Session,
@@ -328,7 +340,13 @@ async fn redraw(
     board: Option<&mut ActiveBoard>,
 ) {
     screen::clearscr(term);
-    screen::show_top(term, "", &session.config.bbs_name, "");
+    screen::show_top(
+        term,
+        "",
+        &session.config.bbs_name,
+        "",
+        session.mail_notify_flags,
+    );
     if let Some(board) = board {
         board.show(term);
     }
@@ -337,7 +355,7 @@ async fn redraw(
     let _ = term.flush().await;
 }
 
-/// The `bbs_cmd_list` dispatch (`bbs_cmd.c:19-40`, looked up by `get_cmd_handler` at `:77-92`)
+/// The `bbs_cmd_list` dispatch (`bbs_cmd.c:19-44`, looked up by `get_cmd_handler` at `:bbs_cmd.c:81-96`)
 /// over the handlers the port has.
 ///
 /// C handed the handler's `menu_return_t` straight back out of `menu_control`, so the center
@@ -361,7 +379,7 @@ pub fn bbs_do_choice<'a>(
     Box::pin(async move {
         match action {
             Action::ExitBbs => MenuReturn::ExitBbs,
-            // `menu_proc.c:129-141`: EULA and License are read with `eof_exit` 0, so the pager
+            // `menu_proc.c:131-143`: EULA and License are read with `eof_exit` 0, so the pager
             // waits for `q` or Esc at the end instead of taking any key. The two below it are 1.
             Action::Eula => {
                 session.display_file(term, DATA_EULA, 0).await;
@@ -387,7 +405,7 @@ pub fn bbs_do_choice<'a>(
                 MenuReturn::Redraw
             }
             Action::ReloadConf => {
-                // `menu_proc.c:157-175`: the ask is announced on screen and paid for with a key
+                // `menu_proc.c:159-177`: the ask is announced on screen and paid for with a key
                 // press, because the reload lands under the menu the user is looking at.
                 screen::clearscr(term);
                 // C's `发送指令失败` branch is `kill(getppid(), SIGHUP) < 0`. Here the ask is a
@@ -402,14 +420,14 @@ pub fn bbs_do_choice<'a>(
                 MenuReturn::Redraw
             }
             Action::LocateArticle => {
-                // A parameter that is not `sname|aid` is `menu_proc.c:397-401`'s `NOREDRAW`: the top-ten
+                // A parameter that is not `sname|aid` is `menu_proc.c:415-419`'s `NOREDRAW`: the top-ten
                 // entry leaves the screen exactly as the list before it left it.
                 if !browse::locate_article_menu(term, session, param).await {
                     return MenuReturn::NoRedraw;
                 }
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:288-300`: the parameter is a board name. Only a board the pool does not
+            // `menu_proc.c:306-318`: the parameter is a board name. Only a board the pool does not
             // have answers `NOREDRAW`; a digest menu that failed to open still redraws.
             Action::ListExSection => {
                 if !browse::list_ex_section(term, session, param).await {
@@ -417,7 +435,7 @@ pub fn bbs_do_choice<'a>(
                 }
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:226-250`: an unknown `AID` or a missing cache is `NOREDRAW`, so the digest
+            // `menu_proc.c:230-254`: an unknown `AID` or a missing cache is `NOREDRAW`, so the digest
             // menu stays on screen exactly as the item left it.
             Action::ViewExArticle => {
                 if !browse::view_ex_article(term, session, param).await {
@@ -426,7 +444,7 @@ pub fn bbs_do_choice<'a>(
                 MenuReturn::Redraw
             }
             Action::Shutdown => {
-                // `shutdown_bbs` (`menu_proc.c:177-195`): a cleared screen, one character asked for
+                // `shutdown_bbs` (`menu_proc.c:179-197`): a cleared screen, one character asked for
                 // with a default of `N`, and the order to exit only when what stands in that
                 // character after Enter is a `Y`. Enter alone leaves the `N` there, Esc empties the
                 // answer, and a timeout keeps it — and C ignores `get_data`'s return code, so all
@@ -462,7 +480,7 @@ pub fn bbs_do_choice<'a>(
                 }
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:418-436`: the two rosters are the same call with the other flag, and
+            // `menu_proc.c:436-454`: the two rosters are the same call with the other flag, and
             // neither looks at the menu parameter. C turns a negative return into a `log_error`
             // and still redraws, which [`userlist::user_list_display`] does in place.
             Action::ListUser => {
@@ -473,28 +491,28 @@ pub fn bbs_do_choice<'a>(
                 userlist::user_list_display(term, session, true).await;
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:54-122`: the parameter carries the entry name after `@mod:`, so the item
+            // `menu_proc.c:56-124`: the parameter carries the entry name after `@mod:`, so the item
             // picks its own screen and every answer — including a shuttle that never connected —
             // redraws the menu it came from.
             Action::RunMbem => {
                 bbsnet::exec_mbem(term, session, param).await;
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:408-416`: the menu parameter is ignored, and C's `log_error` of a negative
+            // `menu_proc.c:426-434`: the menu parameter is ignored, and C's `log_error` of a negative
             // return is where [`favorlist::article_favor_display`] already reports each failed query
             // before it gives the list up. Either way the menu comes back.
             Action::FavorTopic => {
                 favorlist::article_favor_display(term, session).await;
                 MenuReturn::Redraw
             }
-            // `bbs_cmd.c:28` calls `data_file_mgr.c:55-255`, which ignores its menu parameter and
+            // `bbs_cmd.c:28` calls `data_file_mgr.c:58-258`, which ignores its menu parameter and
             // answers `REDRAW` whichever way it leaves: the number that was not a row, the file that
             // could not be opened, the key that timed out, the cancel, the shutdown, or the save.
             Action::DataMgr => {
                 data_file_mgr::data_file_mgr(term, session).await;
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:438-456`: the two profile editors ignore the menu parameter, answer a
+            // `menu_proc.c:456-474`: the two profile editors ignore the menu parameter, answer a
             // negative return with a `log_error` of their own and redraw the menu either way — the
             // cancel, the timeout and the failed query all look the same from here.
             Action::EditIntro => {
@@ -509,7 +527,33 @@ pub fn bbs_do_choice<'a>(
                 }
                 MenuReturn::Redraw
             }
-            // Of the twenty names `Action::TABLE` holds, only `M_FAVOR_SECTION` has no arm here: the menu
+            // `menu_proc.c:476-518`: each mail screen answers REDRAW whatever its own result,
+            // and the negative ones are logged under the view's name.
+            Action::MailInbox => {
+                if mail::inbox_view(term, session).await < 0 {
+                    tracing::error!("mail_inbox_view() error");
+                }
+                MenuReturn::Redraw
+            }
+            Action::MailSent => {
+                if mail::sent_view(term, session).await < 0 {
+                    tracing::error!("mail_sent_view() error");
+                }
+                MenuReturn::Redraw
+            }
+            Action::MailReplyArticles => {
+                if mail::reply_articles_view(term, session).await < 0 {
+                    tracing::error!("mail_reply_articles_view() error");
+                }
+                MenuReturn::Redraw
+            }
+            Action::MailCompose => {
+                if mail::compose_view(term, session).await < 0 {
+                    tracing::error!("mail_compose_view() error");
+                }
+                MenuReturn::Redraw
+            }
+            // Of the twenty-four names `Action::TABLE` holds, only `M_FAVOR_SECTION` has no arm here: the menu
             // asks it per row and `Session::filter_allows` answers, so it is never dispatched. The wildcard
             // keeps the match total and lets an unwired action report itself instead of looking like a hung key.
             _ => {
@@ -520,7 +564,7 @@ pub fn bbs_do_choice<'a>(
     })
 }
 
-/// `show_top10_menu` (`menu_proc.c:303-384`): a nested loop over the second tree, which the
+/// `show_top10_menu` (`menu_proc.c:321-402`): a nested loop over the second tree, which the
 /// daemon loaded with `allow_exit` precisely so this loop has a way out.
 ///
 /// Visible to [`crate::browse`] because `H` inside a board list opens it, as C's
@@ -531,9 +575,15 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
     nav.set_allow_exit(true);
 
     screen::clearscr(term);
-    screen::show_top(term, "", &session.config.bbs_name, "");
+    screen::show_top(
+        term,
+        "",
+        &session.config.bbs_name,
+        "",
+        session.mail_notify_flags,
+    );
     screen::show_bottom(term, "", &session.username, session.login_tm);
-    // `menu_proc.c:319`: `if (display_menu(&top10_menu) == 0)`. A menu with no selectable item
+    // `menu_proc.c:337`: `if (display_menu(&top10_menu) == 0)`. A menu with no selectable item
     // answers -1 after printing 没有可选项 and taking one key press, and C then returns without
     // opening the read loop — so that one press is the whole visit.
     if nav.draw(term, session).await != Draw::Show {
@@ -543,7 +593,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
     while !session.state.is_exiting() {
         let key = term.read_key(MENU_KEY_TIMEOUT).await;
 
-        // `menu_proc.c:326-329`: the nested loop keeps the same idle clock `bbs_center` does, so
+        // `menu_proc.c:344-347`: the nested loop keeps the same idle clock `bbs_center` does, so
         // a key typed here counts as activity for the whole session.
         if key != KEY_NULL && key != KEY_TIMEOUT {
             session.last_access_tm = session::now();
@@ -568,14 +618,20 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
             _ => {}
         }
 
-        // `menu_proc.c:350-360`: a resize repaints the top-ten page at the new grid; the center's
+        // `menu_proc.c:368-378`: a resize repaints the top-ten page at the new grid; the center's
         // active board is not part of it.
         if key == KEY_RESIZE {
             if screen::screen_wait_min_size(term).await < 0 {
                 break;
             }
             screen::clearscr(term);
-            screen::show_top(term, "", &session.config.bbs_name, "");
+            screen::show_top(
+                term,
+                "",
+                &session.config.bbs_name,
+                "",
+                session.mail_notify_flags,
+            );
             screen::show_bottom(term, "", &session.username, session.login_tm);
             nav.draw(term, session).await;
             let _ = term.flush().await;
@@ -584,7 +640,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
 
         match nav.control(term, session, key).await {
             MenuFlow::ExitBbs | MenuFlow::ExitMenu => break,
-            // `menu_proc.c:326-331`: the nested loop repaints itself — header excluded, which
+            // `menu_proc.c:344-349`: the nested loop repaints itself — header excluded, which
             // is what `show_top10_menu`'s `clearscr()`/`show_bottom("")`/`display_menu()` did —
             // and stays open, because a handler's `REDRAW` reaches this switch and not the one
             // in `bbs_center`.
@@ -610,7 +666,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
     }
 }
 
-/// `bbs_main` (`bbs_main.c:312-512`) from its `set_input_echo(0)` on: everything a transport owes
+/// `bbs_main` (`bbs_main.c:319-524`) from its `set_input_echo(0)` on: everything a transport owes
 /// a connection once its terminal and [`Session`] exist.
 ///
 /// What C does around this belongs elsewhere: the signal handlers and the `mprotect` calls to
@@ -622,7 +678,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     // the six bytes C's client would have read.
     screen::set_input_echo(term, false).await;
 
-    // `bbs_main.c:370-377`: apply the size the transport learned before the session loop, then
+    // `bbs_main.c:381-388`: apply the size the transport learned before the session loop, then
     // park on the "window too small" page until the client reports a usable one.
     let _ = term.screen().take();
     if screen::screen_wait_min_size(term).await < 0 {
@@ -643,7 +699,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     bbs_welcome(term, session).await;
 
     if session.is_ssh {
-        // `bbs_main.c:406-414` and `screen.c:115-124`: the transport authenticated the account, so
+        // `bbs_main.c:417-425` and `screen.c:117-126`: the transport authenticated the account, so
         // the login prompt is replaced by a greeting — and C hands that greeting to
         // `press_any_key_ex`, which parks the cursor on the bottom row and clears it first.
         // Printing it at wherever the pager left the cursor instead lets that clear erase it.
