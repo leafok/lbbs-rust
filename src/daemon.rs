@@ -148,7 +148,7 @@ pub fn app_info() -> String {
 
 /// `COPYRIGHT_INFO` (`common.c:31-35`), reproduced with the original author line kept.
 pub const COPYRIGHT_INFO: &str = concat!(
-    "Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>\n",
+    "Copyright (C) 2004-2026  Ling YE <leaflet@leafok.com>\n",
     "This program comes with ABSOLUTELY NO WARRANTY.\n",
     "This is free software, and you are welcome to redistribute it \n",
     "under certain conditions; see the GNU General Public License \n",

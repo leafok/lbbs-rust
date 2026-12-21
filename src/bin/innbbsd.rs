@@ -56,7 +56,7 @@ fn parse_args(args: &[String]) -> Result<Result<Opts, ExitCode>, ()> {
             }
             "-v" | "--version" => {
                 eprintln!("{}", app_info());
-                eprintln!("Copyright (C) 2004-2026  Leaflet <leaflet@leafok.com>");
+                eprintln!("Copyright (C) 2004-2026  Ling YE <leaflet@leafok.com>");
                 return Ok(Err(ExitCode::SUCCESS));
             }
             "--check" => {

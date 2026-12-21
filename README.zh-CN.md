@@ -5,7 +5,7 @@
 
 ## 这是什么
 
-LBBS（Leaflet BBS Daemon，C 语言，GPL-3.0-or-later，<leaflet@leafok.com>）是一个 telnet/SSH
+LBBS（LeafOK BBS Daemon，C 语言，GPL-3.0-or-later，<leaflet@leafok.com>）是一个 telnet/SSH
 论坛服务器。数据存放在 MySQL 和一组与配套网页版共用的文本文件里，因此 Rust 重写版保持**相同的
 数据库结构、配置格式和数据文件**，可以与网页版原样并存。C 参考源码：`../lbbs`（v1.14.1）。
 
