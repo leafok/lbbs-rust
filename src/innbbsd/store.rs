@@ -235,7 +235,7 @@ async fn cancel_article(
     let (tid, already_hidden) = match state {
         Some(r) => {
             let t: Option<i64> = r.try_get(0).ok();
-            let v: Option<i8> = r.try_get(1).ok();
+            let v: Option<u8> = r.try_get(1).ok();
             (t.unwrap_or(0), v == Some(0))
         }
         None => (0, false),
@@ -298,7 +298,7 @@ async fn collect_groups(
     let rows = qb.build().fetch_all(pool).await?;
     let mut out = Vec::new();
     for row in rows {
-        let id: i64 = row.try_get(0).unwrap_or(0);
+        let id: i64 = row.try_get::<Option<u32>, _>(0).ok().flatten().unwrap_or(0) as i64;
         let sid: i64 = row.try_get(1).unwrap_or(0);
         if id != 0 {
             out.push((id as i32, sid as i32));

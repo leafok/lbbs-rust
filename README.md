@@ -44,7 +44,7 @@ commit history, not here.
 
 ```bash
 cargo build --release
-cargo test                 # offline suite; the 14 database/file tests are #[ignore]
+cargo test                 # offline suite; database/file and E2E tests are #[ignore]
 cargo fmt                  # the tree is rustfmt-clean
 ```
 
@@ -69,6 +69,32 @@ cargo test -- --ignored
 ```
 
 Point that config at a test or backup database; the writing tests modify rows.
+
+The real-daemon E2E test (`tests/test_e2e_bbsd.rs`) starts `bbsd` from a temporary sandbox and
+drives telnet, SSH and WebSocket clients plus a fake station site. It needs a MySQL/MariaDB
+database whose name contains `test` (it creates and drops its tables):
+
+```bash
+LBBS_TEST_DB_HOST=127.0.0.1 LBBS_TEST_DB_USER=root LBBS_TEST_DB_PASSWORD=secret \
+LBBS_TEST_DB_DATABASE=lbbs_test cargo test --test test_e2e_bbsd -- --ignored --nocapture
+```
+
+The fuzz smoke runner drives the five Rust fuzz targets (LML, WebSocket frames, the telnet filter
+and GBK conversion, bad words, and text helpers) over the same seed corpus as C for the given
+seconds per target (60 by default; corpora and crash artifacts stay under `$OUT`):
+
+```bash
+sh tests/fuzz/run.sh 30
+```
+
+The INN regression (`tests/test_innbbsd_inn.sh`) needs a running INN with `nntpsend` configured
+for site `innbbsd`, a test database holding the `innd_*` tables plus a matching `innd_conf` /
+`innd_access` row, and a built `target/debug/innbbsd` (override with `INNBBSD_BIN` and
+`BBS_CONF` as needed):
+
+```bash
+BBS_CONF=/path/to/test/bbsd.conf bash tests/test_innbbsd_inn.sh
+```
 
 Install into a server root (creates directories, copies binaries, conf and data, renders the
 systemd units and the logrotate drop-in; leaves live `conf/`, `log/` and `var/` alone):

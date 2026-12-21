@@ -31,6 +31,12 @@ path = "src/bin/gen_ex_list.rs"
 name = "innbbsd"
 path = "src/bin/innbbsd.rs"
 
+# The real daemon E2E test lives in its own integration-test crate; the other tests/test_*.rs
+# files are module test blocks pulled into `src` with `#[path]`.
+[[test]]
+name = "test_e2e_bbsd"
+path = "tests/test_e2e_bbsd.rs"
+
 [dependencies]
 chrono = "0.4.45"
 encoding_rs = "0.8.44"

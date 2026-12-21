@@ -402,7 +402,7 @@ enum TelnetState {
 /// channel bytes went straight to `io_buf_conv`. The state is per session, which is what the
 /// file-scope statics were in a forked child.
 #[derive(Default)]
-struct TelnetFilter {
+pub(crate) struct TelnetFilter {
     state: Option<TelnetState>,
     option_cmd: u8,
     sb_option: u8,
@@ -416,7 +416,12 @@ impl TelnetFilter {
     }
 
     /// Filter `input` in place, returning the new length.
-    fn filter(&mut self, input: &mut [u8], size: &ScreenSize, term: &ClientTerm) -> usize {
+    pub(crate) fn filter(
+        &mut self,
+        input: &mut [u8],
+        size: &ScreenSize,
+        term: &ClientTerm,
+    ) -> usize {
         let mut out_len = 0;
         for i in 0..input.len() {
             let ch = input[i];
@@ -703,6 +708,14 @@ impl Terminal {
         self.clear_discard();
         self.pending_lead.clear();
         self.gbk = None;
+    }
+
+    /// Test-only driver for the stateful input transcoder, used by `tests/fuzz/run.sh`:
+    /// feed one chunk and return the UTF-8 bytes it decoded while keeping decoder state.
+    #[cfg(test)]
+    pub(crate) fn fuzz_push(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.push_input(bytes);
+        std::mem::take(&mut self.input)
     }
 
     /// Forgets the payload of an unknown sequence that was still being dropped.

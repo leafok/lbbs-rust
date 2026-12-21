@@ -133,7 +133,8 @@ async fn state_get_watermark(pool: &MySqlPool) -> i64 {
         .await
         .ok()
         .flatten()
-        .and_then(|r| r.try_get::<Option<i64>, _>(0).ok().flatten())
+        .and_then(|r| r.try_get::<Option<u32>, _>(0).ok().flatten())
+        .map(i64::from)
         .unwrap_or(0)
 }
 
@@ -180,13 +181,13 @@ async fn load_peers(pool: &MySqlPool, cfg: &BridgeConfig) -> Vec<PeerConf> {
         for row in rows {
             let server: Option<String> = row.try_get(0).ok().flatten();
             let ip: Option<String> = row.try_get(1).ok().flatten();
-            let port: Option<i32> = row.try_get(2).ok().flatten();
-            let use_post: Option<i32> = row.try_get(3).ok().flatten();
-            let use_ihave: Option<i32> = row.try_get(4).ok().flatten();
+            let port: Option<u16> = row.try_get(2).ok().flatten();
+            let use_post: Option<u8> = row.try_get(3).ok().flatten();
+            let use_ihave: Option<u8> = row.try_get(4).ok().flatten();
             out.push(PeerConf {
                 server: server.unwrap_or_default(),
                 ip: ip.unwrap_or_default(),
-                port: port.unwrap_or(0) as u16,
+                port: port.unwrap_or(0),
                 use_post: use_post.unwrap_or(0) != 0,
                 use_ihave: use_ihave.unwrap_or(0) != 0,
             });
@@ -220,17 +221,14 @@ async fn find_peer(pool: &MySqlPool, cfg: &BridgeConfig, server: &str) -> Option
     {
         let s: Option<String> = row.try_get(0).ok().flatten();
         let ip: Option<String> = row.try_get(1).ok().flatten();
-        let port: Option<i32> = row.try_get(2).ok().flatten();
-        let use_post: Option<i32> = row.try_get(3).ok().flatten();
-        let use_ihave: Option<i32> = row.try_get(4).ok().flatten();
-        let mut port = port.unwrap_or(0);
-        if port <= 0 {
-            port = cfg.news_port as i32;
-        }
+        let port: Option<u16> = row.try_get(2).ok().flatten();
+        let use_post: Option<u8> = row.try_get(3).ok().flatten();
+        let use_ihave: Option<u8> = row.try_get(4).ok().flatten();
+        let port = port.unwrap_or(0);
         return Some(PeerConf {
             server: s.unwrap_or_default(),
             ip: ip.unwrap_or_default(),
-            port: port as u16,
+            port: if port == 0 { cfg.news_port } else { port },
             use_post: use_post.unwrap_or(0) != 0,
             use_ihave: use_ihave.unwrap_or(0) != 0,
         });
@@ -304,7 +302,7 @@ async fn register_events(pool: &MySqlPool, env: &BridgeEnv, last: &mut i64) {
             {
                 let sid: Option<i64> = b.try_get(0).ok().flatten();
                 let uid: Option<i64> = b.try_get(1).ok().flatten();
-                let visible: Option<i64> = b.try_get(2).ok().flatten();
+                let visible: Option<u8> = b.try_get(2).ok().flatten();
                 let cid: Option<i64> = b.try_get(3).ok().flatten();
                 if let (Some(sid), Some(cid)) = (sid, cid)
                     && visible.map(|v| v != 0).unwrap_or(true)
@@ -407,7 +405,7 @@ async fn fetch_pending(pool: &MySqlPool, max: usize) -> Vec<Pending> {
     };
     let mut out = Vec::new();
     for row in rows {
-        let id: i32 = row.try_get::<Option<i32>, _>(0).ok().flatten().unwrap_or(0);
+        let id: i32 = row.try_get::<Option<u32>, _>(0).ok().flatten().unwrap_or(0) as i32;
         let msg_id: String = row
             .try_get::<Option<String>, _>(1)
             .ok()
@@ -496,7 +494,7 @@ async fn build_message(
     }
 
     let row = sqlx::query(
-        "SELECT b.title, b.username, b.nickname, UNIX_TIMESTAMP(b.sub_dt), c.content, b.sub_ip \
+        "SELECT b.title, b.username, b.nickname, CAST(UNIX_TIMESTAMP(b.sub_dt) AS SIGNED), c.content, b.sub_ip \
          FROM bbs b LEFT JOIN bbs_content c ON c.CID = b.CID WHERE b.AID = ?",
     )
     .bind(p.aid)
@@ -698,9 +696,9 @@ async fn pull_set(
     peer_server: &str,
 ) -> bool {
     for row in rows {
-        let conf_id: i64 = row.try_get::<Option<i64>, _>(0).ok().flatten().unwrap_or(0);
+        let conf_id: i64 = row.try_get::<Option<u32>, _>(0).ok().flatten().unwrap_or(0) as i64;
         let group: Option<String> = row.try_get(1).ok().flatten();
-        let last: i64 = row.try_get::<Option<i64>, _>(3).ok().flatten().unwrap_or(0);
+        let last: i64 = row.try_get::<Option<u32>, _>(3).ok().flatten().unwrap_or(0) as i64;
         let Some(group) = group else { continue };
         if conf_id == 0 {
             continue;

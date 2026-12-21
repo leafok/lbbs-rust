@@ -29,6 +29,28 @@ jobs:
     - name: Check the formatting
       run: cargo fmt --check
 
+  fuzz:
+
+    name: fuzz-smoke
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Run fuzz smoke
+      env:
+        OUT: ${{ runner.temp }}/lbbs-fuzz
+      run: sh tests/fuzz/run.sh 30
+
+    - name: Upload fuzz artifacts
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: fuzz-artifacts
+        path: |
+          ${{ runner.temp }}/lbbs-fuzz/crash-*
+        if-no-files-found: ignore
+
   build:
 
     name: ${{ matrix.name }}

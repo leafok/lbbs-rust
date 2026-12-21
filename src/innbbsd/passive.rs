@@ -112,7 +112,7 @@ async fn load_access(pool: &MySqlPool, ip: &str) -> Result<(String, bool), &'sta
                 .ok()
                 .flatten()
                 .unwrap_or_default();
-            let ihave: i32 = r.try_get::<Option<i32>, _>(1).ok().flatten().unwrap_or(0);
+            let ihave: u8 = r.try_get::<Option<u8>, _>(1).ok().flatten().unwrap_or(0);
             Ok((server, ihave != 0))
         }
     }
@@ -259,7 +259,7 @@ async fn handle_cmd(
             Ok(rows) => {
                 for row in rows {
                     let group: Option<String> = row.try_get(0).ok().flatten();
-                    let in_flag: Option<i32> = row.try_get(1).ok().flatten();
+                    let in_flag: Option<u8> = row.try_get(1).ok().flatten();
                     if let Some(group) = group {
                         let flag = if in_flag.unwrap_or(0) != 0 { 'y' } else { 'n' };
                         peer.queue_str(&format!("{group} 0 1 {flag}\r\n"));

@@ -53,3 +53,7 @@ pub mod userinfo;
 pub mod userlist;
 pub mod viewlog;
 pub mod ws;
+
+#[cfg(test)]
+#[path = "../tests/test_fuzz.rs"]
+mod fuzz_tests;

@@ -40,7 +40,7 @@ Cargo 包 `lbbs` 编译出的可执行文件：
 
 ```bash
 cargo build --release
-cargo test                 # 离线套件；另有 14 个依赖数据库/文件的测试标了 #[ignore]
+cargo test                 # 离线套件；依赖数据库/文件的测试与 E2E 测试标了 #[ignore]
 cargo fmt                  # 代码树通过 rustfmt 检查
 ```
 
@@ -65,6 +65,31 @@ cargo test -- --ignored
 ```
 
 请把这份配置指向测试库或备份库；其中写库的测试会修改数据行。
+
+真实进程 E2E 测试（`tests/test_e2e_bbsd.rs`）会在临时沙箱启动 `bbsd`，用 telnet、SSH、
+WebSocket 客户端和模拟站点外站走完整流程。它需要一个库名包含 `test` 的 MySQL/MariaDB
+数据库（测试会创建并删除自己的表）：
+
+```bash
+LBBS_TEST_DB_HOST=127.0.0.1 LBBS_TEST_DB_USER=root LBBS_TEST_DB_PASSWORD=secret \
+LBBS_TEST_DB_DATABASE=lbbs_test cargo test --test test_e2e_bbsd -- --ignored --nocapture
+```
+
+Fuzz 冒烟脚本会用与 C 相同的种子语料驱动五个 Rust fuzz 目标（LML、WebSocket 帧、telnet
+过滤与 GBK 转换、敏感词、文本辅助函数），每个目标运行指定秒数（默认 60 秒；语料与崩溃
+产物保存在 `$OUT` 下）：
+
+```bash
+sh tests/fuzz/run.sh 30
+```
+
+INN 回归测试（`tests/test_innbbsd_inn.sh`）需要运行中的 INN、已按站点 `innbbsd` 配置的
+`nntpsend`、一个包含 `innd_*` 表及对应 `innd_conf` / `innd_access` 行的测试数据库，以及
+已构建的 `target/debug/innbbsd`（可用 `INNBBSD_BIN`、`BBS_CONF` 覆盖）：
+
+```bash
+BBS_CONF=/path/to/test/bbsd.conf bash tests/test_innbbsd_inn.sh
+```
 
 安装到服务器根目录（创建目录，复制可执行文件、配置模板与数据，按前缀渲染 systemd unit 和
 logrotate 片段；不改动现用的 `conf/`、`log/` 与 `var/`）：

@@ -271,8 +271,14 @@ impl server::Handler for SshHandler {
 
     /// `auth_password` (`net_server.c:127-161`).
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        // libssh kept offering password after a denial; russh's `Auth::reject()` drops the
+        // method from the method set, so a client sees no methods left and stops after one try.
+        let reject = || Auth::Reject {
+            proceed_with_methods: Some((&[russh::MethodKind::Password][..]).into()),
+            partial_success: false,
+        };
         if self.refused {
-            return Ok(Auth::reject());
+            return Ok(reject());
         }
 
         let accepted = {
@@ -280,7 +286,7 @@ impl server::Handler for SshHandler {
             // authenticated into a session that has already started.
             let mut session = self.conn.session.lock().await;
             let Some(session) = session.as_mut() else {
-                return Ok(Auth::reject());
+                return Ok(reject());
             };
 
             let outcome = if user == "guest" {
@@ -315,7 +321,7 @@ impl server::Handler for SshHandler {
         };
 
         if !accepted {
-            return Ok(Auth::reject());
+            return Ok(reject());
         }
         tracing::info!("User [{user}] authenticated successfully");
         Ok(Auth::Accept)
