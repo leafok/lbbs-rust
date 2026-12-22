@@ -8,6 +8,7 @@
 /conf/bbsd.conf
 /conf/bbsnet.conf
 /conf/badwords.conf
+/conf/deny_reg.conf
 
 # Host keys belong to the machine. Generate your own with ssh-keygen.
 /conf/ssh_host_*

@@ -2042,6 +2042,340 @@ async fn e2e_bbsd() {
             }
         }
 
+        // SSH user "new" with any password enters the registration flow
+        match ssh_open(ssh_port, "new", "anything").await {
+            Ok(mut sc) => {
+                checks.that(true, "SSH new user authenticates with any password");
+                let (ok, _) = sc.wait_marker(b"[U]: ", 8000).await;
+                checks.that(ok, "SSH new user charset prompt");
+                sc.step(
+                    &mut checks,
+                    Some(b"U\r"),
+                    "[V]: ",
+                    5000,
+                    "SSH new user UTF-8 selection",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"F\r"),
+                    "ssh方式访问",
+                    8000,
+                    "SSH new user welcome notice",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b" "),
+                    "填写注册单前",
+                    5000,
+                    "SSH new user opens the registration EULA",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b" "),
+                    "(2025",
+                    5000,
+                    "SSH registration EULA text opens",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"\x1b[F"),
+                    "按任意键继续",
+                    5000,
+                    "SSH registration EULA text reaches its end",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b" "),
+                    "是否接受",
+                    5000,
+                    "SSH registration EULA accept prompt",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"A"),
+                    "新用户注册",
+                    5000,
+                    "SSH EULA acceptance opens the registration form",
+                )
+                .await;
+                sc.close().await;
+                sleep_ms(200);
+            }
+            Err(err) => {
+                println!("SSH new user open error: {err}");
+                checks.that(false, "SSH new user authenticates with any password");
+            }
+        }
+
+        // SSH registration success -> email temporary password -> new SSH login -> change password
+        match ssh_open(ssh_port, "new", "anything").await {
+            Ok(mut sc) => {
+                checks.that(true, "SSH registration user authenticates as new");
+                let (ok, _) = sc.wait_marker(b"[U]: ", 8000).await;
+                checks.that(ok, "SSH registration charset prompt");
+                sc.step(
+                    &mut checks,
+                    Some(b"U\r"),
+                    "[V]: ",
+                    5000,
+                    "SSH registration UTF-8 selection",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"F\r"),
+                    "ssh方式访问",
+                    8000,
+                    "SSH registration welcome notice",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b" "),
+                    "填写注册单前",
+                    5000,
+                    "SSH registration EULA intro",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b" "),
+                    "(2025",
+                    5000,
+                    "SSH registration EULA text opens",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"\x1b[F"),
+                    "按任意键继续",
+                    5000,
+                    "SSH registration EULA text ends",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b" "),
+                    "是否接受",
+                    5000,
+                    "SSH registration EULA accept prompt",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"A"),
+                    "新用户注册",
+                    5000,
+                    "SSH registration form opens",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"e2ereg2\r"),
+                    "昵称: ",
+                    5000,
+                    "SSH registration username",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"RegTwo\r"),
+                    "姓名: ",
+                    5000,
+                    "SSH registration nickname",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"RegTwo\r"),
+                    "性别(M-男/F-女): ",
+                    5000,
+                    "SSH registration realname",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"M\r"),
+                    "公开性别?(Y/n) ",
+                    5000,
+                    "SSH registration gender",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"Y\r"),
+                    "邮件地址: ",
+                    5000,
+                    "SSH registration public gender",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"e2ereg2@example.com\r"),
+                    "出生日期(YYYY-MM-DD): ",
+                    5000,
+                    "SSH registration email",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"2000-01-01\r"),
+                    "QQ号码(可留空): ",
+                    5000,
+                    "SSH registration birthday",
+                )
+                .await;
+                sc.step(
+                    &mut checks,
+                    Some(b"123456\r"),
+                    "注册成功",
+                    5000,
+                    "SSH registration succeeds",
+                )
+                .await;
+                sleep_ms(250);
+                sc.send_pause(b" ").await;
+                checks.that(
+                    sc.wait_eof(5000).await,
+                    "SSH registration session closes after success prompt",
+                );
+                sc.close().await;
+                sleep_ms(300);
+
+                let body = query_string(
+                    &pool,
+                    "SELECT body FROM email WHERE toemail = 'e2ereg2@example.com' ORDER BY ID DESC LIMIT 1",
+                )
+                .await
+                .unwrap_or_default();
+                let temp_password = extract_temp_password(&body).unwrap_or_default();
+                checks.that(
+                    !temp_password.is_empty(),
+                    "SSH registration email contains a 10-character temporary password",
+                );
+                checks.that(
+                    query_long(
+                        &pool,
+                        &format!(
+                            "SELECT COUNT(*) FROM user_list WHERE username = 'e2ereg2' \
+                             AND temp_password = SHA2('{temp_password}', 256) AND password = '' \
+                             AND verified = 0"
+                        ),
+                    )
+                    .await
+                        == 1,
+                    "SSH registration stores the emailed temporary password hashed",
+                );
+
+                match ssh_open(ssh_port, "e2ereg2", &temp_password).await {
+                    Ok(mut sc) => {
+                        checks.that(
+                            true,
+                            "SSH login with the emailed temporary password authenticates",
+                        );
+                        let (ok, _) = sc.wait_marker(b"[U]: ", 8000).await;
+                        checks.that(ok, "SSH temp login charset prompt");
+                        sc.step(
+                            &mut checks,
+                            Some(b"U\r"),
+                            "[V]: ",
+                            5000,
+                            "SSH temp login UTF-8 selection",
+                        )
+                        .await;
+                        sc.step(
+                            &mut checks,
+                            Some(b"F\r"),
+                            "ssh方式访问",
+                            8000,
+                            "SSH temp login welcome notice",
+                        )
+                        .await;
+                        sc.step(
+                            &mut checks,
+                            Some(b" "),
+                            "请输入新密码",
+                            5000,
+                            "SSH temporary password login opens password change",
+                        )
+                        .await;
+                        sc.step(
+                            &mut checks,
+                            Some(b"Xyzw9876\r"),
+                            "再次输入新密码",
+                            5000,
+                            "SSH new password is accepted for confirmation",
+                        )
+                        .await;
+                        sc.step(
+                            &mut checks,
+                            Some(b"Xyzw9876\r"),
+                            "密码修改成功",
+                            5000,
+                            "SSH password change succeeds",
+                        )
+                        .await;
+                        sleep_ms(250);
+                        sc.send_pause(b" ").await;
+                        checks.that(
+                            sc.wait_eof(5000).await,
+                            "SSH password change session closes afterwards",
+                        );
+                        sc.close().await;
+                    }
+                    Err(err) => {
+                        println!("SSH temp login error: {err}");
+                        checks.that(
+                            false,
+                            "SSH login with the emailed temporary password authenticates",
+                        );
+                    }
+                }
+
+                checks.that(
+                    query_long(
+                        &pool,
+                        "SELECT COUNT(*) FROM user_list WHERE username = 'e2ereg2' \
+                         AND password = SHA2('Xyzw9876', 256) AND temp_password = '' \
+                         AND verified = 1",
+                    )
+                    .await
+                        == 1,
+                    "SSH password change updates the permanent password",
+                );
+                checks.that(
+                    query_long(
+                        &pool,
+                        "SELECT COUNT(*) FROM user_pubinfo p JOIN user_list u ON u.UID = p.UID \
+                         WHERE u.username = 'e2ereg2' AND p.life >= 150",
+                    )
+                    .await
+                        == 1,
+                    "SSH password change raises life to at least 150",
+                );
+                checks.that(
+                    query_long(
+                        &pool,
+                        "SELECT COUNT(*) FROM user_login_log l JOIN user_list u ON u.UID = l.UID \
+                         WHERE u.username = 'e2ereg2'",
+                    )
+                    .await
+                        == 1,
+                    "SSH password change records a login log",
+                );
+            }
+            Err(err) => {
+                println!("SSH registration open error: {err}");
+                checks.that(false, "SSH registration user authenticates as new");
+            }
+        }
+
         // WebSocket handshake rejects malformed requests
         {
             let cases = [
