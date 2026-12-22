@@ -164,6 +164,8 @@ jobs:
         test "$(stat -c %a "${stage}/usr/local/lbbs/conf")" = 750
         test "$(stat -c %a "${stage}/usr/local/lbbs/var")" = 750
         test -d "${stage}/usr/local/lbbs/var/gen_ex"
+        test -f "${stage}/usr/local/lbbs/conf/deny_reg.conf.default"
+        test ! -e "${stage}/usr/local/lbbs/data/register.txt"
         test -f "${stage}/usr/local/lbbs/conf/lbbs.service"
         test -f "${stage}/usr/local/lbbs/conf/lbbs-innbbsd.service"
         test -f "${stage}/etc/systemd/system/lbbs.service"

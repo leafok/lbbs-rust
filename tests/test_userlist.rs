@@ -201,14 +201,19 @@ fn a_registered_row_is_the_pool_number_and_two_names_and_an_age() {
     // Ten minutes since the visit, a twelve-cell username column and a twenty-cell
     // nickname column.
     assert_eq!(
-        registered_line(&first, true, 10 * 60),
-        "       1  user01       nick1                10'00\""
+        registered_line(1, &first, false, "", true, 10 * 60),
+        "       1  user01       nick1                10'00\"           "
     );
     // The number is the pool slot, which is not the uid.
     let second = users.page(0, USER_LIMIT_PER_PAGE as i32).expect("page 0")[1].clone();
     assert_eq!(
-        registered_line(&second, true, 10 * 60),
-        "       2  user02       nick2                10'00\""
+        registered_line(2, &second, false, "", true, 10 * 60),
+        "       2  user02       nick2                10'00\"           "
+    );
+    // The friend marker is the column immediately after the number.
+    assert_eq!(
+        registered_line(1, &first, true, "阅读文章", true, 10 * 60),
+        "       1 @user01       nick1                10'00\"           阅读文章"
     );
 }
 
@@ -222,7 +227,7 @@ fn an_online_row_adds_the_two_durations_and_the_action() {
     // idle column six. The idle field is `tm_min` and `tm_sec`, so ninety minutes reads
     // as thirty — see `the_idle_field_wraps_past_the_hour`.
     assert_eq!(
-        online_line(session_row, true, 90 * 60),
+        online_line(session_row, false, true, 90 * 60),
         "       1  user01       nick1                1:30     30'0\"  阅读文章"
     );
 }

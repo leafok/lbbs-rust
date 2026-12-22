@@ -636,6 +636,8 @@ pub struct RowEnv<'a> {
     pub topic_tid: i32,
     pub fixed: bool,
     pub now: i64,
+    /// `SCREEN_COLS` of the row, which the C row pads out to after its reset sequence.
+    pub cols: usize,
 }
 
 /// One row of the list, from the two `prints` calls of `section_list_draw_items:179-215`: the
@@ -653,6 +655,12 @@ pub fn row_line(article: &Article, sticky: bool, env: &RowEnv) -> String {
     let favor = favor_column(article, env.favor);
     let flag = article_flag(article, env.uid, env.view_log);
     let time = row_time(article.sub_dt, env.now);
+    let tail = env.cols.saturating_sub(
+        14usize
+            + name_field(env.display_nickname) as usize
+            + text::display_width(time.as_bytes(), true, env.fixed)
+            + split.display_len,
+    );
     let att = if article.attachment_count > 0 {
         '@'
     } else {
@@ -661,15 +669,17 @@ pub fn row_line(article: &Article, sticky: bool, env: &RowEnv) -> String {
 
     if sticky {
         format!(
-            "   \x1b[1;33m[提示]\x1b[m{favor}{flag} {name}{:pad$} {time}{att}{color}{title}\x1b[m",
+            "   \x1b[1;33m[提示]\x1b[m{favor}{flag} {name}{:pad$} {time}{att}{color}{title}\x1b[m{}",
             "",
+            " ".repeat(tail),
             pad = pad,
         )
     } else {
         format!(
-            "  {color}{:>7}\x1b[m{favor}{flag} {name}{:pad$} {time}{att}{color}{title}\x1b[m",
+            "  {color}{:>7}\x1b[m{favor}{flag} {name}{:pad$} {time}{att}{color}{title}\x1b[m{}",
             article.aid,
             "",
+            " ".repeat(tail),
             pad = pad,
         )
     }
@@ -939,8 +949,6 @@ impl Listing {
     /// `section_list_draw_items` (`section_list_display.c:150`). The rows are composed under the board lock and
     /// written after it is released, because nothing here may hold a lock across a key.
     fn draw_items(&self, term: &mut Terminal, session: &Session) {
-        screen::clrline(term, FIRST_ROW, term.rows() - 1);
-
         let env = RowEnv {
             uid: session.privs.uid,
             view_log: &session.view_log,
@@ -949,6 +957,7 @@ impl Listing {
             topic_tid: self.topic_tid,
             fixed: term.fixed_width(),
             now: session::now(),
+            cols: term.cols(),
         };
 
         let board = session.state.board();
@@ -963,9 +972,16 @@ impl Listing {
             .collect();
         drop(board);
 
+        let lines_len = lines.len();
         for (index, line) in lines.into_iter().enumerate() {
             term.moveto(FIRST_ROW + index, 1);
             term.print(&line);
+        }
+        // The rows below the page are cleared one by one; the item rows above are
+        // full-width, so the key loop can rewrite only their cursor column.
+        for index in lines_len..term.list_rows() {
+            term.moveto(FIRST_ROW + index, 0);
+            term.clrtoeol();
         }
     }
 

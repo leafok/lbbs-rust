@@ -292,6 +292,9 @@ impl server::Handler for SshHandler {
             let outcome = if user == "guest" {
                 login::load_guest_info(session).await;
                 Ok(login::Auth::Success)
+            } else if user == "new" {
+                session.register_pending = true;
+                Ok(login::Auth::Success)
             } else {
                 // C printed `check_user`'s messages to the child's stdout, which was not yet the
                 // channel's: nothing the client could see, so the writes go to a closed pipe.
@@ -304,6 +307,7 @@ impl server::Handler for SshHandler {
                     session.update_eula = true;
                     true
                 }
+                Ok(login::Auth::TempPassword) => true,
                 // C counted `1` and `-1` the same way, and a database error is `-1`.
                 Ok(login::Auth::Failed) | Ok(login::Auth::Error) | Err(_) => {
                     self.tries += 1;

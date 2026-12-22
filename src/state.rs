@@ -35,6 +35,7 @@ use crate::board::Board;
 use crate::bwf::Badwords;
 use crate::config::Config;
 use crate::db::Db;
+use crate::deny_reg::DenyReg;
 use crate::mail_unread::MailUnreadMap;
 use crate::menu::MenuSet;
 use crate::paths::{DATA_FILES_STARTUP, MAX_CLIENT_LIMIT};
@@ -64,6 +65,8 @@ pub struct AppState {
     top10: RwLock<Arc<MenuSet>>,
     /// The compiled `conf/badwords.conf`.
     badwords: RwLock<Arc<Badwords>>,
+    /// The compiled `conf/deny_reg.conf`, which registration validates against.
+    deny_reg: RwLock<Arc<DenyReg>>,
     /// `BBS_eula_tm`: the mtime of `data/eula.txt` captured at startup and on reload.
     eula_tm: AtomicI64,
     /// `BBS_max_client`, which the accept loop compares the live session count against.
@@ -115,6 +118,7 @@ impl AppState {
             menus: RwLock::new(Arc::new(MenuSet::default())),
             top10: RwLock::new(Arc::new(MenuSet::default())),
             badwords: RwLock::new(Arc::new(Badwords::empty())),
+            deny_reg: RwLock::new(Arc::new(DenyReg::empty())),
             eula_tm: AtomicI64::new(0),
             exit: crate::term::ExitWatch::default(),
             reloading: AtomicBool::new(false),
@@ -249,6 +253,15 @@ impl AppState {
     /// `bwf_load()` replacing the compiled patterns.
     pub fn publish_badwords(&self, badwords: Badwords) {
         *write(&self.badwords) = Arc::new(badwords);
+    }
+
+    pub fn deny_reg(&self) -> Arc<DenyReg> {
+        Arc::clone(&read(&self.deny_reg))
+    }
+
+    /// `deny_reg_load()` + `deny_reg_compile()` after a reload.
+    pub fn publish_deny_reg(&self, deny_reg: DenyReg) {
+        *write(&self.deny_reg) = Arc::new(deny_reg);
     }
 
     /// `BBS_eula_tm`, the reference a user's `AgreementTime` is compared against.

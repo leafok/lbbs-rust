@@ -60,6 +60,8 @@ const PREVIEW_BUF_LEN: usize = 129 * 4 + 1;
 const TITLE_BUF_LEN: usize = SUBJECT_BUF_LEN + PREVIEW_BUF_LEN + "Re: ".len();
 /// The first row the drawer fills, inside `clrline(4, screen_rows - 1)` (`mail.c:593`).
 const FIRST_ROW: usize = 4;
+/// `MAIL_REFRESH_MIN_INTERVAL` (`mail.c:49`): the quiet period between two `F5` reloads.
+const REFRESH_MIN_INTERVAL: i64 = 10;
 /// The name column of the list row / the `char name[64]` row buffer (`mail.c:581`).
 const NAME_BUF_LEN: usize = 64;
 /// `MAIL_FOOTER_COLORS[]` (`mail.c:110-118`), indexed by `mid % 7` (`mail.c:1156`).
@@ -1123,6 +1125,7 @@ pub async fn list_display(term: &mut Terminal, session: &mut Session, mail_box: 
     };
 
     let mut view = View::new(items, term.list_rows() as i32);
+    let mut last_refresh_tm = 0i64;
     draw_screen(term, session, mail_box);
 
     while !session.state.is_exiting() {
@@ -1261,6 +1264,13 @@ pub async fn list_display(term: &mut Terminal, session: &mut Session, mail_box: 
                 }
             }
             Cmd::Refresh => {
+                // `mail.c:2058-2077`: a throttled F5 does nothing at all, and the stamp is
+                // armed before the reload, so a failed one also waits out the interval.
+                let now = session::now();
+                if now - last_refresh_tm < REFRESH_MIN_INTERVAL {
+                    continue;
+                }
+                last_refresh_tm = now;
                 match load(session, mail_box).await {
                     Ok(items) => view.items = items,
                     Err(e) => {

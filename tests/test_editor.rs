@@ -3728,6 +3728,39 @@ async fn a_marked_block_is_drawn_in_reverse_video() {
 }
 
 #[tokio::test]
+async fn a_marked_block_is_deleted_with_esc_d() {
+    let (mut term, mut session, mut client) = editor_pipe();
+    let mut data = doc("aaa\nbbb\nccc\n");
+    // Mark from the first character through the second row, with the caret on its last
+    // character, then delete the block.
+    keys(&client, b"\x1bh\x1b[B\x1b[B\x1bt\x1b[A\x1bd");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(saved(&data), b"ccc\n");
+    let wire = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert!(wire.contains("块已删除"), "{wire}");
+}
+
+#[tokio::test]
+async fn a_block_delete_can_remove_characters_inside_one_line() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("abcdef\n");
+    keys(&client, b"\x1b[C\x1bh\x1b[C\x1b[C\x1b[C\x1bt\x1bd");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(saved(&data), b"aef\n");
+}
+
+#[tokio::test]
+async fn a_block_delete_outside_the_marks_is_refused() {
+    let (mut term, mut session, mut client) = editor_pipe();
+    let mut data = doc("aaa\nbbb\nccc\n");
+    keys(&client, b"\x1bh\x1b[B\x1bt\x1b[B\x1bd");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(saved(&data), b"aaa\nbbb\nccc\n");
+    let wire = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert!(wire.contains("光标不在块内"), "{wire}");
+}
+
+#[tokio::test]
 async fn a_copied_block_is_typed_back_at_the_caret() {
     let (mut term, mut session, client) = editor_pipe();
     let mut data = doc("aaa\nbbb\nccc\n");

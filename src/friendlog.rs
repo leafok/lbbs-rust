@@ -1,0 +1,164 @@
+//! The accounts this reader marked as friends.
+//!
+//! Port of `src/user_friend.c` (v1.14.2), which is a thin view over [`crate::idlist::IdList`]:
+//! `friend_list(UID, fUID)` is the saved set, toggles buffer in the increment, and the table is
+//! written only when the increment is full or the session ends. A friend page resolves the
+//! merged uid list against the roster, queueing the removal of uids that no longer exist.
+
+use crate::db::Db;
+use crate::idlist::{IdList, MAX_BASE_CNT, MAX_INC_CNT, Marked};
+use crate::roster::{Roster, UserInfo};
+
+/// `MAX_FRIEND_UID_BASE_CNT` / `MAX_FRIEND_UID_INC_CNT` (`include/user_friend.h:69-73`).
+pub const MAX_FRIEND_UID_BASE_CNT: usize = MAX_BASE_CNT;
+pub const MAX_FRIEND_UID_INC_CNT: usize = MAX_INC_CNT;
+
+const TABLE: &str = "friend_list";
+const OWNER_COL: &str = "UID";
+const ID_COL: &str = "fUID";
+
+/// `USER_FRIEND BBS_user_friend;` — one account's saved friends plus this session's toggles.
+#[derive(Debug, Clone, Default)]
+pub struct FriendLog {
+    list: IdList,
+}
+
+impl FriendLog {
+    /// The zeroed global a guest starts with; `user_friend_load(0, …)` reads nothing.
+    pub fn anonymous() -> Self {
+        Self::default()
+    }
+
+    pub fn from_base(uid: i32, fuids: Vec<i32>) -> Self {
+        Self {
+            list: IdList::from_base(uid, fuids),
+        }
+    }
+
+    pub fn uid(&self) -> i32 {
+        self.list.uid()
+    }
+
+    pub fn base(&self) -> &[i32] {
+        self.list.base()
+    }
+
+    pub fn pending(&self) -> usize {
+        self.list.pending()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.list.is_full()
+    }
+
+    pub fn flushable(&self) -> bool {
+        self.list.flushable()
+    }
+
+    /// `user_friend_check` (`user_friend.c:92-104`).
+    pub fn is_friend(&self, fuid: i32) -> bool {
+        self.list.is_set(fuid)
+    }
+
+    /// `user_friend_set` (`:106-123`) without the flush. Adding oneself is refused, which is
+    /// the `return 0` at `:116-119`.
+    pub fn set(&mut self, fuid: i32, state: bool) -> Marked {
+        if state && fuid == self.uid() {
+            return Marked::Unchanged;
+        }
+        self.list.set(fuid, state)
+    }
+
+    /// `user_friend_merge_inc` (`:78-90`).
+    pub fn merge_inc(&mut self) {
+        self.list.merge_inc();
+    }
+
+    /// `user_friend_save_inc` (`:64-76`).
+    pub async fn save_inc(&self, db: &Db) -> Result<(u64, u64), sqlx::Error> {
+        self.list.save_inc(db, TABLE, OWNER_COL, ID_COL).await
+    }
+
+    /// A full increment flushes and merges before the new toggle, as C's xor engine does.
+    pub async fn mark(&mut self, db: &Db, fuid: i32, state: bool) -> Result<Marked, sqlx::Error> {
+        if state && fuid == self.uid() {
+            return Ok(Marked::Unchanged);
+        }
+        self.list
+            .mark(db, TABLE, OWNER_COL, ID_COL, fuid, state)
+            .await
+    }
+
+    /// `user_friend_load` (`:35-48`): the saved friends for a logged-in uid. Guest id 0 gets
+    /// no query.
+    pub async fn load(db: &Db, uid: i32) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            list: IdList::load(db, TABLE, OWNER_COL, ID_COL, uid).await?,
+        })
+    }
+
+    /// `query_friend_users` (`user_friend.c:125-220`): one window-sized page of friends.
+    /// A uid that is no longer in the roster is removed from the increment, and the scan
+    /// reaches one row further so the page stays full; the page count is then recomputed from
+    /// the shrunken list.
+    pub fn users_page(
+        &mut self,
+        page_id: i32,
+        page_size: i32,
+        roster: &Roster,
+    ) -> (Vec<UserInfo>, i32) {
+        let fuids = self.list.merged_ids();
+        let total = fuids.len() as i32;
+        let page_count = if page_size <= 0 {
+            0
+        } else {
+            (total + page_size - 1) / page_size
+        };
+        if page_size <= 0 || page_id < 0 || page_id >= page_count {
+            return (Vec::new(), page_count);
+        }
+
+        let offset = page_id * page_size;
+        let mut page_limit = (offset + page_size).min(total);
+        let mut scan = offset;
+        let mut users = Vec::new();
+        let mut skipped = 0;
+        while (users.len() as i32) < page_size && scan < page_limit {
+            let fuid = fuids[scan as usize];
+            scan += 1;
+            match roster.by_uid(fuid) {
+                Some(user) => users.push(user.clone()),
+                None => {
+                    tracing::error!("friend_list uid={fuid} not found");
+                    if !matches!(self.set(fuid, false), Marked::Unchanged) && page_limit < total {
+                        page_limit += 1;
+                    }
+                    skipped += 1;
+                }
+            }
+        }
+        if skipped > 0 {
+            tracing::info!(
+                "Skipped {skipped} unavailable friend users for uid={}",
+                self.uid()
+            );
+            let total = self.list.merged_ids().len() as i32;
+            let page_count = if page_size <= 0 {
+                0
+            } else {
+                (total + page_size - 1) / page_size
+            };
+            return (users, page_count);
+        }
+
+        (users, page_count)
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/test_friendlog.rs"]
+mod tests;

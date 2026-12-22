@@ -115,6 +115,7 @@ const ESC_BLOCK_BEGIN: u32 = 'H' as u32;
 const ESC_BLOCK_END: u32 = 'T' as u32;
 const ESC_BLOCK_CLEAR: u32 = 'K' as u32;
 const ESC_BLOCK_COPY: u32 = 'C' as u32;
+const ESC_BLOCK_DELETE: u32 = 'D' as u32;
 const ESC_BLOCK_PASTE: u32 = 'V' as u32;
 const ESC_ERR: u32 = 'E' as u32;
 
@@ -1036,6 +1037,7 @@ fn esc_command(key: u32, ins: &mut InsQueue) -> u32 {
         b't' => ESC_BLOCK_END,
         b'k' => ESC_BLOCK_CLEAR,
         b'c' => ESC_BLOCK_COPY,
+        b'd' => ESC_BLOCK_DELETE,
         b'v' => ESC_BLOCK_PASTE,
         // The remaining Firebird BBS editor ESC keys (block, clipboard, signature, search, ...)
         // have no counterpart in this editor (`1040-1044`).
@@ -1072,7 +1074,12 @@ fn esc_start(ctx: &mut EditorCtx, key: u32, st: &mut EscState, ins: &mut InsQueu
     }
     if matches!(
         st.cmd,
-        ESC_BLOCK_BEGIN | ESC_BLOCK_END | ESC_BLOCK_CLEAR | ESC_BLOCK_COPY | ESC_BLOCK_PASTE
+        ESC_BLOCK_BEGIN
+            | ESC_BLOCK_END
+            | ESC_BLOCK_CLEAR
+            | ESC_BLOCK_COPY
+            | ESC_BLOCK_DELETE
+            | ESC_BLOCK_PASTE
     ) {
         // Block commands run on this key too, and redraw the text area.
         return EscAction::RunBlock;
@@ -1814,10 +1821,12 @@ fn text_display_lines(text: &[u8], cols: i64, fixed: bool) -> i64 {
 /// clipboard; paste feeds them back through the keyboard queue, so the editor loop types them
 /// and they get the same splitting, scrolling and caret handling as a terminal paste. A paste
 /// that would cross the line cap is refused whole instead of meeting the silent walls.
+#[allow(clippy::too_many_arguments)]
 fn block_command(
     cmd: u32,
-    data: &EditorData,
-    view: &View,
+    data: &mut EditorData,
+    view: &mut View,
+    rows: i64,
     clip: &mut Vec<u8>,
     ins: &mut InsQueue,
     msg: &mut String,
@@ -1855,6 +1864,67 @@ fn block_command(
         ESC_BLOCK_CLEAR => {
             *begin = -1;
             *end = -1;
+        }
+        ESC_BLOCK_DELETE => {
+            if *begin < 0 || *end <= *begin {
+                tracing::debug!("Delete refused: no block marked");
+                return;
+            }
+            let (offset_in, _) = data.col_to_offset(line, view.col_pos);
+            let caret = abs_offset(data, line, offset_in as i64);
+            // The end is inclusive for this check, unlike the half-open copy/paste range.
+            if caret < *begin || caret > *end {
+                *msg = "| \x1b[31m光标不在块内\x1b[33m".to_string();
+                return;
+            }
+
+            let mut delete_line = 0i64;
+            let mut delete_prefix = 0i64;
+            while delete_line + 1 < data.total() as i64
+                && *begin >= delete_prefix + data.display_line_length(delete_line) as i64
+            {
+                delete_prefix += data.display_line_length(delete_line) as i64;
+                delete_line += 1;
+            }
+            let mut delete_offset = *begin - delete_prefix;
+            let mut remaining = *end - *begin;
+            let mut last_updated = 0i64;
+            while remaining > 0 {
+                let line_len = data.display_line_length(delete_line) as i64;
+                let whole_line = delete_offset == 0 && line_len > 0 && remaining >= line_len;
+                let deleted = data.delete(
+                    &mut delete_line,
+                    &mut delete_offset,
+                    &mut last_updated,
+                    whole_line,
+                    false,
+                );
+                if deleted <= 0 {
+                    break;
+                }
+                remaining -= deleted;
+            }
+            // A partially deleted block still loses its marks.
+            *begin = -1;
+            *end = -1;
+            if data.total() > 0 {
+                delete_line = delete_line.clamp(0, data.total() as i64 - 1);
+                view.col_pos = editor_col_at_byte(
+                    data.display_line(delete_line),
+                    delete_offset,
+                    data.display_line_width(delete_line),
+                    data.fixed,
+                );
+                view.place_line(
+                    rows - SCREEN_BEGIN_ROW,
+                    data.total() as i64,
+                    delete_line,
+                    rows,
+                );
+            }
+            if remaining <= 0 {
+                *msg = "| \x1b[32m块已删除\x1b[33m".to_string();
+            }
         }
         ESC_BLOCK_COPY => {
             if *begin < 0 || *end <= *begin {
@@ -2216,7 +2286,8 @@ pub async fn editor_display(
                         block_command(
                             esc.cmd,
                             data,
-                            &view,
+                            &mut view,
+                            rows,
                             &mut session.editor_clip,
                             &mut ins,
                             &mut ctx.msg,

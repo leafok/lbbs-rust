@@ -8,7 +8,7 @@
 LBBS (LeafOK BBS Daemon, C, GPL-3.0-or-later, <leaflet@leafok.com>) is a telnet/SSH bulletin
 board server. Its data lives in MySQL and in text files shared with a companion web board, so the
 Rust rewrite keeps the **same database schema, configuration format and data files** and can run
-beside the web application unchanged. Reference C source: `../lbbs` (v1.14.1).
+beside the web application unchanged. Reference C source: `../lbbs` (v1.14.2).
 
 The port keeps C's behaviour and screens, with one Rust module per C file; each module's header
 comment names the C file and line ranges it follows and lists any deliberate deviations.
@@ -25,8 +25,9 @@ Binaries built by the Cargo package `lbbs`:
 
 The server is complete: startup and signals, login, menus, board and article lists, the reader,
 the editor, post/reply/modify/delete, favourites, digest trees, rosters and profiles, private mail,
-the attachment/article link page, the chicken game, the loader and article cache, the three
-generators and the NNTP bridge. Everything listed
+the attachment/article link page, the friend list, terminal registration (with temporary
+passwords), the chicken game, the loader and article cache, the three generators and the NNTP
+bridge. Everything listed
 works and is covered by tests. Remaining work is Phase 2 polish: GBK corner cases and a final
 screen-by-screen comparison with C. Details of a round's changes live in the source comments and
 commit history, not here.
@@ -120,7 +121,7 @@ sudo make uninstall PREFIX=/usr/local/lbbs
 
 Layout of a server root:
 
-- `conf/` — `bbsd.conf`, `bbsnet.conf`, `badwords.conf`, `menu.conf`; each `.default` template
+- `conf/` — `bbsd.conf`, `bbsnet.conf`, `badwords.conf`, `deny_reg.conf`, `menu.conf`; each `.default` template
   ships, the live files belong to the machine.
 - `data/` — the site texts shown on screen (welcome, help, EULA and so on); a `.user` copy
   written by the data editor takes precedence, and some texts have `.eaw` siblings.

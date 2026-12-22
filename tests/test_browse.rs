@@ -702,12 +702,18 @@ fn a_pinned_row_replaces_the_number_with_the_notice_marker() {
         topic_tid: -1,
         fixed: false,
         now: NOW,
+        cols: 80,
     };
 
     let line = row_line(&article, false, &env);
     assert!(
         line.starts_with("    12345\x1b[m N user12345"),
         "an ordinary row shows its aid: {line}"
+    );
+    assert_eq!(
+        crate::text::display_width(line.as_bytes(), true, false),
+        80,
+        "a row fills the screen width without a pre-clear: {line}"
     );
 
     let line = row_line(&article, true, &env);
@@ -737,6 +743,7 @@ fn a_post_with_attachments_shows_an_at_marker_after_the_time() {
         topic_tid: -1,
         fixed: false,
         now: NOW,
+        cols: 80,
     };
     let plain = post(12345);
     let time = row_time(plain.sub_dt, env.now);
@@ -1010,6 +1017,7 @@ async fn live_pages_tile_the_list_and_render_it() {
         topic_tid: -1,
         fixed: false,
         now: session::now(),
+        cols: 80,
     };
 
     let mut listed = 0usize;

@@ -9,6 +9,7 @@ pub const CONF_MENU: &str = "var/menu_merged.conf";
 pub const CONF_MENU_SRC: &str = "conf/menu.conf";
 pub const CONF_BBSNET: &str = "conf/bbsnet.conf";
 pub const CONF_BWF: &str = "conf/badwords.conf";
+pub const CONF_DENY_REG: &str = "conf/deny_reg.conf";
 pub const CONF_TOP10_MENU: &str = "var/bbs_top_menu.conf";
 pub const CONF_CA_CERT: &str = "conf/ca_cert.pem";
 
@@ -21,7 +22,6 @@ pub const LOG_FILE_INFO: &str = "log/bbsd.log";
 pub const LOG_FILE_ERROR: &str = "log/error.log";
 
 pub const DATA_WELCOME: &str = "data/welcome.txt";
-pub const DATA_REGISTER: &str = "data/register.txt";
 pub const DATA_GOODBYE: &str = "data/goodbye.txt";
 pub const DATA_EULA: &str = "data/eula.txt";
 pub const DATA_LICENSE: &str = "data/license.txt";
@@ -54,9 +54,8 @@ pub const VAR_SECTION_AID_LOC_DIR: &str = "var/section_aid_loc";
 pub const VAR_CHICKEN_DIR: &str = "var/chicken";
 
 /// Files preloaded into memory at startup, in the C order (`common.c:84-99`).
-pub const DATA_FILES_STARTUP: [&str; 15] = [
+pub const DATA_FILES_STARTUP: [&str; 14] = [
     DATA_WELCOME,
-    DATA_REGISTER,
     DATA_GOODBYE,
     DATA_EULA,
     DATA_LICENSE,

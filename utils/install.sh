@@ -112,11 +112,11 @@ pkg_root=$destdir$prefix
 bins="bbsd gen_top gen_section_menu gen_ex_list innbbsd"
 # Named one by one, like the reference's dist_ lists: a glob would also take a file a
 # developer left in conf/ or data/, and the installed tree is meant to be reproducible.
-conf_files=(conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/menu.conf)
+conf_files=(conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/deny_reg.conf.default conf/menu.conf)
 data_files=(data/active_board.txt data/active_board.txt.eaw data/article_help.txt data/article_help.txt.eaw
 	data/copyright.txt data/editor_help.txt data/editor_help.txt.eaw data/eula.txt data/goodbye.txt data/license.txt
 	data/login_error.txt data/mail_help.txt data/mail_help.txt.eaw data/reader_help.txt
-	data/reader_help.txt.eaw data/register.txt data/user_help.txt data/user_help.txt.eaw
+	data/reader_help.txt.eaw data/user_help.txt data/user_help.txt.eaw
 	data/version.txt data/welcome.txt data/welcome.txt.eaw)
 
 if [ "$action" = uninstall ]; then

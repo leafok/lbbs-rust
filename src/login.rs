@@ -28,9 +28,7 @@ use std::time::UNIX_EPOCH;
 
 use crate::db::{self, Db};
 use crate::ipmask;
-use crate::paths::{
-    DATA_EULA, DATA_LOGIN_ERROR, DATA_REGISTER, MAX_USER_IDLE_TIME, USERNAME_MAX_LEN,
-};
+use crate::paths::{DATA_EULA, DATA_LOGIN_ERROR, MAX_USER_IDLE_TIME, USERNAME_MAX_LEN};
 use crate::privilege::{self, UserPriv};
 use crate::screen::{self, Echo};
 use crate::session::{Session, clamp_bytes, now};
@@ -84,6 +82,8 @@ pub enum Auth {
     Success,
     /// Credentials accepted, but the agreement has to be re-accepted first: C's `2`.
     Agreement,
+    /// The temporary password matched: C's `3`, which sends the session to the password form.
+    TempPassword,
     /// Refused or wrong (C's `1`).
     Failed,
     /// The database or the user data could not be read (C's `-1`).
@@ -176,7 +176,7 @@ pub async fn login(term: &mut Terminal, session: &mut Session) -> Login {
         }
 
         if username == "new" {
-            session.display_file(term, DATA_REGISTER, 1).await;
+            crate::user_register::user_register(term, session).await;
             return Login::Out;
         }
 
@@ -206,6 +206,10 @@ pub async fn login(term: &mut Terminal, session: &mut Session) -> Login {
         // means the credentials are good and the session is on the site, pending the text.
         if outcome == Auth::Agreement {
             session.update_eula = true;
+        }
+        if outcome == Auth::TempPassword {
+            crate::user_register::change_temp_password(term, session).await;
+            return Login::Out;
         }
         if outcome == Auth::Success || outcome == Auth::Agreement {
             tracing::info!("User [{username}] authenticated successfully");
@@ -271,6 +275,17 @@ pub async fn check_user(
         say(term, "\x1b[1;31m错误的用户名或密码...\x1b[m\r\n").await;
         return Ok(Auth::Failed);
     };
+
+    if account.temp_pass {
+        // `login.c:601-618`: a temporary password signs nobody in. The pending credentials
+        // are carried to the password screen by the caller; no login row or online row is
+        // written here.
+        tx.commit().await?;
+        session.temp_password_pending = true;
+        session.temp_password_username = username.to_string();
+        session.temp_password_old = password.to_string();
+        return Ok(Auth::TempPassword);
+    }
 
     db::record_login(&mut tx, account.uid, &session.hostaddr).await?;
     // `login.c:350` commits before it tests `p_login`, so a refused account still counts

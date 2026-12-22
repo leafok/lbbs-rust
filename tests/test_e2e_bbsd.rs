@@ -40,7 +40,7 @@ use e2e_support::*;
 use sqlx::MySqlPool;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 
-const DB_TABLES: [&str; 21] = [
+const DB_TABLES: [&str; 24] = [
     "admin_config",
     "article_favorite",
     "ban_user_list",
@@ -48,7 +48,9 @@ const DB_TABLES: [&str; 21] = [
     "bbs_article_op",
     "bbs_content",
     "bbs_msg",
+    "email",
     "ex_file",
+    "friend_list",
     "section_class",
     "section_config",
     "section_favorite",
@@ -57,6 +59,7 @@ const DB_TABLES: [&str; 21] = [
     "user_err_login_log",
     "user_list",
     "user_login_log",
+    "user_nickname",
     "user_online",
     "user_pubinfo",
     "user_reginfo",
@@ -157,6 +160,24 @@ async fn query_long(pool: &MySqlPool, sql: &str) -> i64 {
             -1
         }
     }
+}
+
+async fn query_string(pool: &MySqlPool, sql: &str) -> Option<String> {
+    sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(sql))
+        .fetch_one(pool)
+        .await
+        .ok()
+        .flatten()
+}
+
+fn extract_temp_password(body: &str) -> Option<String> {
+    let tail = body.split("临时密码是：").nth(1)?;
+    let password: String = tail
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(10)
+        .collect();
+    (password.len() == 10).then_some(password)
 }
 
 async fn seed_rows(pool: &MySqlPool) -> bool {
@@ -302,7 +323,6 @@ fn gen_ex_menu() -> &'static str {
 fn copy_data_files(sandbox: &Path) -> std::io::Result<()> {
     let data_files = [
         "welcome.txt",
-        "register.txt",
         "goodbye.txt",
         "eula.txt",
         "license.txt",
@@ -489,6 +509,7 @@ async fn e2e_bbsd() {
 
         // Configuration
         if write_text(&conf_dir.join("badwords.conf"), "e2etestbad\n").is_err()
+            || write_text(&conf_dir.join("deny_reg.conf"), "^admin\n^web\n").is_err()
             || write_text(&var_dir.join("menu_merged.conf"), &menu_config()).is_err()
             || write_text(&var_dir.join("bbs_top_menu.conf"), top10_menu_config()).is_err()
             || write_text(&var_dir.join("bbs_top.txt"), "e2e\n").is_err()
@@ -1472,17 +1493,247 @@ async fn e2e_bbsd() {
                 checks.step(
                     &mut client,
                     Some(b"new\r"),
-                    "该功能尚未完成",
+                    "填写注册单前",
                     5000,
-                    "new user points at web registration",
+                    "new user opens the registration EULA",
                 );
-                send_pause(&mut client, b" ");
-                checks.that(
-                    wait_eof(&mut client, 5000),
-                    "registration notice closes the session",
+                checks.step(
+                    &mut client,
+                    Some(b" "),
+                    "(2025",
+                    5000,
+                    "registration EULA text opens",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"\x1b[F"),
+                    "按任意键继续",
+                    5000,
+                    "registration EULA text reaches its end",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b" "),
+                    "是否接受",
+                    5000,
+                    "registration EULA prompt",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"A"),
+                    "新用户注册",
+                    5000,
+                    "EULA acceptance opens the registration form",
                 );
                 drop(client);
                 sleep_ms(200);
+            }
+
+            if let Some(mut client) = open_telnet_login(&mut checks, bbsd_port) {
+                checks.step(
+                    &mut client,
+                    Some(b"new\r"),
+                    "填写注册单前",
+                    5000,
+                    "telnet registration EULA intro",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b" "),
+                    "(2025",
+                    5000,
+                    "telnet registration EULA text",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"\x1b[F"),
+                    "按任意键继续",
+                    5000,
+                    "telnet registration EULA text ends",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b" "),
+                    "是否接受",
+                    5000,
+                    "telnet registration EULA prompt",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"A"),
+                    "新用户注册",
+                    5000,
+                    "telnet registration form opens",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"e2ereg1\r"),
+                    "昵称: ",
+                    5000,
+                    "telnet registration username",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"RegOne\r"),
+                    "姓名: ",
+                    5000,
+                    "telnet registration nickname",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"RegOne\r"),
+                    "性别(M-男/F-女): ",
+                    5000,
+                    "telnet registration realname",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"M\r"),
+                    "公开性别?(Y/n) ",
+                    5000,
+                    "telnet registration gender",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"Y\r"),
+                    "邮件地址: ",
+                    5000,
+                    "telnet registration public gender",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"e2ereg1@example.com\r"),
+                    "出生日期(YYYY-MM-DD): ",
+                    5000,
+                    "telnet registration email",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"2000-01-01\r"),
+                    "QQ号码(可留空): ",
+                    5000,
+                    "telnet registration birthday",
+                );
+                checks.step(
+                    &mut client,
+                    Some(b"123456\r"),
+                    "注册成功",
+                    5000,
+                    "telnet registration succeeds",
+                );
+                sleep_ms(250);
+                send_pause(&mut client, b" ");
+                checks.that(
+                    wait_eof(&mut client, 5000),
+                    "telnet registration session closes after success prompt",
+                );
+                drop(client);
+                sleep_ms(200);
+
+                let body = query_string(
+                    &pool,
+                    "SELECT body FROM email WHERE toemail = 'e2ereg1@example.com' ORDER BY ID DESC LIMIT 1",
+                )
+                .await
+                .unwrap_or_default();
+                let temp_password = extract_temp_password(&body).unwrap_or_default();
+                checks.that(
+                    !temp_password.is_empty(),
+                    "telnet registration email contains a 10-character temporary password",
+                );
+                checks.that(
+                    query_long(
+                        &pool,
+                        &format!(
+                            "SELECT COUNT(*) FROM user_list WHERE username = 'e2ereg1' \
+                             AND temp_password = SHA2('{temp_password}', 256) AND password = '' \
+                             AND verified = 0"
+                        ),
+                    )
+                    .await
+                        == 1,
+                    "telnet registration stores the emailed temporary password hashed",
+                );
+
+                if let Some(mut client) = open_telnet_login(&mut checks, bbsd_port) {
+                    checks.step(
+                        &mut client,
+                        Some(b"e2ereg1\r"),
+                        "请输入密码",
+                        5000,
+                        "telnet temp password username prompt",
+                    );
+                    checks.step(
+                        &mut client,
+                        Some(format!("{temp_password}\r").as_bytes()),
+                        "请输入新密码",
+                        5000,
+                        "telnet temporary password login opens password change",
+                    );
+                    checks.step(
+                        &mut client,
+                        Some(b"weak\r"),
+                        "新密码不符合格式或复杂性要求",
+                        5000,
+                        "telnet rejects a weak new password",
+                    );
+                    checks.step(
+                        &mut client,
+                        Some(b"Abcd1234\r"),
+                        "再次输入新密码",
+                        5000,
+                        "telnet new password is accepted for confirmation",
+                    );
+                    checks.step(
+                        &mut client,
+                        Some(b"Wrong1234\r"),
+                        "两次输入的密码不一致",
+                        5000,
+                        "telnet mismatched confirmation is rejected",
+                    );
+                    checks.step(
+                        &mut client,
+                        Some(b"Abcd1234\r"),
+                        "再次输入新密码",
+                        5000,
+                        "telnet mismatch restarts the new password field",
+                    );
+                    checks.step(
+                        &mut client,
+                        Some(b"Abcd1234\r"),
+                        "密码修改成功",
+                        5000,
+                        "telnet password change succeeds",
+                    );
+                    sleep_ms(250);
+                    send_pause(&mut client, b" ");
+                    checks.that(
+                        wait_eof(&mut client, 5000),
+                        "telnet temp password session closes after password change",
+                    );
+                }
+
+                checks.that(
+                    query_long(
+                        &pool,
+                        "SELECT COUNT(*) FROM user_list WHERE username = 'e2ereg1' \
+                         AND password = SHA2('Abcd1234', 256) AND temp_password = '' \
+                         AND verified = 1",
+                    )
+                    .await
+                        == 1,
+                    "telnet password change updates the permanent password",
+                );
+                checks.that(
+                    query_long(
+                        &pool,
+                        "SELECT COUNT(*) FROM user_pubinfo p JOIN user_list u ON u.UID = p.UID \
+                         WHERE u.username = 'e2ereg1' AND p.life >= 150",
+                    )
+                    .await
+                        == 1,
+                    "telnet password change raises life to at least 150",
+                );
             }
         }
 

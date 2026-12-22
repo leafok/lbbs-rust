@@ -572,6 +572,10 @@ pub struct AccountRow {
     pub username: String,
     #[sqlx(rename = "p_login")]
     pub p_login: bool,
+    #[sqlx(rename = "normal_pass")]
+    pub normal_pass: bool,
+    #[sqlx(rename = "temp_pass")]
+    pub temp_pass: bool,
 }
 
 /// Failures from any address in the same /24 within the throttle window (`:180`).
@@ -619,10 +623,18 @@ pub async fn find_account(
     password: &str,
 ) -> Result<Option<AccountRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT UID, username, p_login FROM user_list
-         WHERE username = ? AND password = SHA2(?, 256) AND enable",
+        "SELECT UID, username, p_login,
+                (password = SHA2(?, 256)) AS normal_pass,
+                (temp_password = SHA2(?, 256)) AS temp_pass
+         FROM user_list
+         WHERE username = ? AND enable
+           AND (password = SHA2(?, 256) OR temp_password = SHA2(?, 256))
+         FOR UPDATE",
     )
+    .bind(password)
+    .bind(password)
     .bind(username)
+    .bind(password)
     .bind(password)
     .fetch_optional(&mut **tx)
     .await
@@ -809,6 +821,66 @@ impl Db {
         }
 
         Ok(affected)
+    }
+
+    /// `xor_id_list_load` (`xor_id_list.c:122-128`): the saved ids of one owner, ascending.
+    /// The identifiers are constants at every call site, so naming them in the statement is
+    /// the same SQL the C `snprintf` builds.
+    pub async fn id_list_ids(
+        &self,
+        table: &str,
+        owner_col: &str,
+        id_col: &str,
+        uid: i32,
+    ) -> Result<Vec<i32>, sqlx::Error> {
+        let sql = format!("SELECT {id_col} FROM {table} WHERE {owner_col} = ? ORDER BY {id_col}");
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(uid)
+            .fetch_all(&self.pool)
+            .await
+            .map(|rows| {
+                rows.into_iter()
+                    .filter_map(|r| r.try_get::<i32, _>(0).ok())
+                    .filter(|id| *id > 0)
+                    .collect()
+            })
+    }
+
+    /// `xor_id_list_save_inc` (`xor_id_list.c:171-285`): `INSERT IGNORE` for the new ids and
+    /// `DELETE ... IN (...)` for the removed ones, batched like the C writer's 100-row pages.
+    pub async fn id_list_update(
+        &self,
+        uid: i32,
+        table: &str,
+        owner_col: &str,
+        id_col: &str,
+        add: &[i32],
+        remove: &[i32],
+    ) -> Result<(u64, u64), sqlx::Error> {
+        let mut inserted = 0;
+        for chunk in add.chunks(ROWS_PER_STATEMENT) {
+            let mut builder = QueryBuilder::<MySql>::new(format!(
+                "INSERT IGNORE INTO {table}({owner_col}, {id_col})"
+            ));
+            builder.push_values(chunk.iter().copied(), |mut row, id| {
+                row.push_bind(uid).push_bind(id);
+            });
+            inserted += builder.build().execute(&self.pool).await?.rows_affected() as u64;
+        }
+
+        let mut deleted = 0;
+        for chunk in remove.chunks(ROWS_PER_STATEMENT) {
+            let mut builder =
+                QueryBuilder::<MySql>::new(format!("DELETE FROM {table} WHERE {owner_col} = "));
+            builder.push_bind(uid).push(format!(" AND {id_col} IN ("));
+            let mut separated = builder.separated(", ");
+            for id in chunk.iter().copied() {
+                separated.push_bind(id);
+            }
+            separated.push_unseparated(")");
+            deleted += builder.build().execute(&self.pool).await?.rows_affected() as u64;
+        }
+        Ok((inserted, deleted))
     }
 
     /// `article_favor_load` (`article_favor.c:56-59`): the topic-root aids this account

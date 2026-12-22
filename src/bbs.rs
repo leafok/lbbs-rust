@@ -24,6 +24,7 @@ use crate::bbsnet;
 use crate::browse;
 use crate::data_file_mgr;
 use crate::favorlist;
+use crate::friendlist;
 use crate::login::{self, Login};
 use crate::mail;
 use crate::menu::{Action, Draw, MenuFlow, MenuNav, MenuReturn};
@@ -38,6 +39,7 @@ use crate::term::KEY_RESIZE;
 use crate::term::Terminal;
 use crate::term::key::{CR, KEY_NULL, KEY_TIMEOUT};
 use crate::user_info_update;
+use crate::userinfo;
 use crate::userlist;
 
 /// `ACTIVE_BOARD_HEIGHT` (`screen.c:37`): the rows of `data/active_board.txt` the
@@ -491,6 +493,16 @@ pub fn bbs_do_choice<'a>(
                 userlist::user_list_display(term, session, true).await;
                 MenuReturn::Redraw
             }
+            // `menu_proc.c:457-466`: the friend list and the search screen ignore the menu
+            // parameter and redraw whichever way they answer.
+            Action::ListFriend => {
+                friendlist::user_friend_display(term, session).await;
+                MenuReturn::Redraw
+            }
+            Action::SearchUser => {
+                userinfo::user_list_search(term, session).await;
+                MenuReturn::Redraw
+            }
             // `menu_proc.c:56-124`: the parameter carries the entry name after `@mod:`, so the item
             // picks its own screen and every answer — including a shuttle that never connected —
             // redraws the menu it came from.
@@ -711,6 +723,16 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
             return;
         }
     } else if login::login(term, session).await == Login::Out {
+        return;
+    }
+
+    if session.temp_password_pending {
+        crate::user_register::change_temp_password(term, session).await;
+        return;
+    }
+    if session.register_pending {
+        session.register_pending = false;
+        crate::user_register::user_register(term, session).await;
         return;
     }
 

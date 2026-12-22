@@ -29,6 +29,7 @@ use chrono::Local;
 
 use crate::db::SID_PREFIX;
 use crate::favorlog::FavorLog;
+use crate::friendlog::FriendLog;
 use crate::menu::{Action, MenuItem, MenuView, is_permitted};
 use crate::paths::{
     CURRENT_ACTION_MAX_LEN, DATA_GOODBYE, NICKNAME_MAX_LEN, USER_TZ_MAX_LEN, USERNAME_MAX_LEN,
@@ -100,6 +101,14 @@ pub struct Session {
     /// Set by the login path when the agreement was updated after this account last signed
     /// in; the session then runs the agreement exchange and ends.
     pub update_eula: bool,
+    /// `BBS_register_pending` (`user_register.c:78`): the SSH username `new` asked for the
+    /// registration form; the transport accepted any password.
+    pub register_pending: bool,
+    /// `temp_passwd_pending` (`login.c:42-44`): the account signed in with its temporary
+    /// password and must choose a new one before the session starts.
+    pub temp_password_pending: bool,
+    pub temp_password_username: String,
+    pub temp_password_old: String,
 
     pub login_tm: i64,
     pub last_access_tm: i64,
@@ -111,6 +120,9 @@ pub struct Session {
     pub view_log: ViewLog,
     /// `BBS_article_favor` (`article_favor.c:21`): the same shape for the starred threads.
     pub favor: FavorLog,
+    /// `BBS_user_friend` (`user_friend.c:19`): the saved friend uids plus this session's
+    /// toggles, loaded with the two logs above and flushed with them at logout.
+    pub friend: FriendLog,
     /// `section_aid_locations` (`section_list_display.c:46`): where this reader was last left
     /// in each board, keyed by `sid` instead of by the board's slot in the shared-memory pool.
     /// Loaded before the two tables above and written just after the goodbye file.
@@ -172,12 +184,17 @@ impl Session {
             user_tz: String::new(),
             privs: UserPriv::default(),
             update_eula: false,
+            register_pending: false,
+            temp_password_pending: false,
+            temp_password_username: String::new(),
+            temp_password_old: String::new(),
             login_tm: 0,
             last_access_tm: now(),
             current_action: String::new(),
             current_action_tm: 0,
             view_log: ViewLog::anonymous(),
             favor: FavorLog::anonymous(),
+            friend: FriendLog::anonymous(),
             aid_locations: HashMap::new(),
             display_nickname: false,
             display_sname: false,
@@ -461,7 +478,7 @@ impl Session {
         }
     }
 
-    /// `bbs_main.c:444` and `432`: the two per-user tables the reading and starring screens
+    /// `bbs_main.c:444` and `432`: the three per-user tables the reading, starring and friend screens
     /// key off. C's `article_view_log_load` / `article_favor_load` failures only aborted the
     /// child at the `goto cleanup`, so here a database that is briefly unreachable costs the
     /// reader its `n` marks and `@` stars for this session, not the session itself.
@@ -486,6 +503,14 @@ impl Session {
             Err(e) => {
                 tracing::error!("Query article_favorite error: {e}");
                 FavorLog::anonymous()
+            }
+        };
+
+        self.friend = match FriendLog::load(db, self.uid).await {
+            Ok(friend) => friend,
+            Err(e) => {
+                tracing::error!("Query friend_list error: {e}");
+                FriendLog::anonymous()
             }
         };
     }
@@ -520,6 +545,10 @@ impl Session {
 
         if let Err(e) = self.favor.save_inc(&self.state.db).await {
             tracing::error!("article_favor_save_inc() error: {e}");
+        }
+
+        if let Err(e) = self.friend.save_inc(&self.state.db).await {
+            tracing::error!("user_friend_save_inc() error: {e}");
         }
     }
 

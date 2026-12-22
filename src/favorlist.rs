@@ -183,22 +183,26 @@ impl View {
         // because the star itself is still real — `article_favor_set(aid, p_favor, 0)` at `:508`
         // runs for the aid that has left the pool alone.
         let offset = self.page_id * page_size;
+        let mut scan = offset;
+        let mut page_limit = (offset + page_size).min(aids.len() as i32);
         let mut skipped = 0;
         let mut unstar = Vec::new();
         {
             let board = session.state.board();
-            for i in 0..page_size {
-                if offset + i >= aids.len() as i32 {
-                    break;
-                }
-                let aid = aids[(offset + i) as usize];
+            while (self.rows.len() as i32) < page_size && scan < page_limit {
+                let aid = aids[scan as usize];
+                scan += 1;
                 let Some(article) = board.article_by_aid(aid) else {
                     tracing::error!(
-                        "article_block_find_by_aid(aid={aid}) error: page_id={}, i={i}",
+                        "article_block_find_by_aid(aid={aid}) error: page_id={}",
                         self.page_id
                     );
                     unstar.push(aid);
                     skipped += 1;
+                    if page_limit < aids.len() as i32 {
+                        // The removed favorite frees a slot for the next one.
+                        page_limit += 1;
+                    }
                     continue;
                 };
                 let Some(section) = board.section(article.sid) else {
@@ -230,6 +234,9 @@ impl View {
                 Err(e) => tracing::error!("article_favor_save_inc() error: {e}"),
                 Ok(_) => session.favor.merge_inc(),
             }
+            // Removed rows shortened the list; the page count the caller sees follows it.
+            let total = session.favor.favor_aids().len() as i32;
+            self.total_page = (total + page_size - 1) / page_size;
         }
 
         // `article_favor_display:410-418`: an empty page has nothing to select, and a removal
@@ -243,6 +250,21 @@ impl View {
         true
     }
 
+    /// `article_favor_query_page` (`article_favor_display.c:61-86`): a successful query that
+    /// removed favorites may shrink the page count, so an out-of-range page is clamped to the
+    /// last one and queried again. A page already out of range on entry still fails.
+    async fn query_page(&mut self, session: &mut Session) -> bool {
+        loop {
+            if !self.query(session).await {
+                return false;
+            }
+            if self.total_page <= 0 || self.page_id < self.total_page {
+                return true;
+            }
+            self.page_id = self.total_page - 1;
+        }
+    }
+
     /// The loop-top / redraw re-derivation of `article_favor_display` (`:385`, `:466`): keep
     /// the selected article at `pos = page_id * page_size + selected_index` in the new grid,
     /// then requery. `false` is the `-2` of a failed `query_favor_articles`.
@@ -251,7 +273,7 @@ impl View {
         self.page_id = pos / rows;
         self.selected = pos % rows;
         self.page_size = rows;
-        self.query(session).await
+        self.query_page(session).await
     }
 
     /// `article_favor_draw_items` (`:71`), which starts by wiping the rows it is about to write.
@@ -504,7 +526,7 @@ pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
 
     draw_screen(term, session);
 
-    if !view.query(session).await {
+    if !view.query_page(session).await {
         tracing::error!("query_favor_articles(page_id=0) error");
         return;
     }
@@ -548,13 +570,13 @@ pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
                         continue;
                     }
                 }
-                if !view.query(session).await {
+                if !view.query_page(session).await {
                     tracing::error!("query_favor_articles(page_id={}) error", view.page_id);
                     return;
                 }
             }
             FavorCmd::ChangePage => {
-                if !view.query(session).await {
+                if !view.query_page(session).await {
                     tracing::error!("query_favor_articles(page_id={}) error", view.page_id);
                     return;
                 }

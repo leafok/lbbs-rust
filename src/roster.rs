@@ -26,7 +26,7 @@ use crate::paths::{
 
 /// `USER_ACTION_MAP` (`user_list.c:100`): the code a session writes into
 /// `user_online.current_action` and the label the roster screens show for it.
-pub const USER_ACTIONS: [(&str, &str); 17] = [
+pub const USER_ACTIONS: [(&str, &str); 18] = [
     ("ARTICLE_FAVOR", "浏览收藏"),
     ("BBS_NET", "站点穿梭"),
     ("CHICKEN", "电子小鸡"),
@@ -38,6 +38,7 @@ pub const USER_ACTIONS: [(&str, &str); 17] = [
     ("REPLY_ARTICLE", "回复文章"),
     ("SEND_MAIL", "寄语信鸽"),
     ("TOP10_MENU", "十大热门"),
+    ("USER_FRIEND", "我的好友"),
     ("USER_LIST", "查花名册"),
     ("USER_ONLINE", "环顾四周"),
     ("VIEW_ARTICLE", "阅读文章"),

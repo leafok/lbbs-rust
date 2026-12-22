@@ -45,13 +45,14 @@ use lbbs::bwf::Badwords;
 use lbbs::config::{self, Config};
 use lbbs::daemon::{self, Args};
 use lbbs::db::Db;
+use lbbs::deny_reg::DenyReg;
 use lbbs::loader::{self, Loader};
 use lbbs::log::{self, LogSink};
 use lbbs::menu::MenuSet;
 use lbbs::net::{self, Front, Gateway};
 use lbbs::paths::{
-    CONF_BBSD, CONF_BWF, CONF_MENU, CONF_TOP10_MENU, DATA_EULA, VAR_ARTICLE_CACHE_DIR,
-    VAR_CHICKEN_DIR, VAR_EDIT_TEMP_DIR, VAR_SECTION_AID_LOC_DIR,
+    CONF_BBSD, CONF_BWF, CONF_DENY_REG, CONF_MENU, CONF_TOP10_MENU, DATA_EULA,
+    VAR_ARTICLE_CACHE_DIR, VAR_CHICKEN_DIR, VAR_EDIT_TEMP_DIR, VAR_SECTION_AID_LOC_DIR,
 };
 use lbbs::ssh;
 use lbbs::state::AppState;
@@ -175,6 +176,14 @@ fn main() -> ExitCode {
         }
     };
 
+    let deny_reg = match DenyReg::load(root.join(CONF_DENY_REG)) {
+        Ok(deny_reg) => deny_reg,
+        Err(err) => {
+            tracing::error!("deny_reg_load({CONF_DENY_REG}) error: {err}");
+            return code(EXIT_CONFIG);
+        }
+    };
+
     // main.c:281-316: the EULA timestamp and the directories the article cache uses. From here
     // on a failure goes through `refuse`, which is where C's `goto cleanup` leads.
     let eula_tm = match file_mtime(&root.join(DATA_EULA)) {
@@ -241,6 +250,7 @@ fn main() -> ExitCode {
         root,
         config,
         badwords,
+        deny_reg,
         eula_tm,
         sink,
     };
@@ -276,6 +286,7 @@ struct Startup {
     root: PathBuf,
     config: Config,
     badwords: Badwords,
+    deny_reg: DenyReg,
     eula_tm: i64,
     sink: LogSink,
 }
@@ -286,6 +297,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
         root,
         config,
         badwords,
+        deny_reg,
         eula_tm,
         sink,
     } = startup;
@@ -303,6 +315,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
 
     let state = AppState::new(config, db);
     state.publish_badwords(badwords);
+    state.publish_deny_reg(deny_reg);
     state.set_eula_tm(eula_tm);
 
     // main.c:359-369, then the reload path's copy of the same two loads.
@@ -455,6 +468,11 @@ async fn reload_configuration(state: &std::sync::Arc<AppState>, root: &Path, sin
     match Badwords::load(root.join(CONF_BWF)) {
         Ok(badwords) => state.publish_badwords(badwords),
         Err(err) => tracing::error!("Reload BWF conf failed: {err}"),
+    }
+
+    match DenyReg::load(root.join(CONF_DENY_REG)) {
+        Ok(deny_reg) => state.publish_deny_reg(deny_reg),
+        Err(err) => tracing::error!("Reload deny_reg conf failed: {err}"),
     }
 
     match file_mtime(&root.join(DATA_EULA)) {

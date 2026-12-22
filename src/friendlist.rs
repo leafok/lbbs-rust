@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+//! The friend list screen.
+//!
+//! Port of `src/user_friend_display.c` (v1.14.2): the shared user-list engine in
+//! [`crate::userlist`] with the `[我的好友]` title, the `ADD_BY_SEARCH` flag and the
+//! `USER_FRIEND` activity. A friend row opens the same profile screen as a roster row.
+
+use crate::session::Session;
+use crate::term::Terminal;
+
+/// `user_friend_display` (`user_friend_display.c:76-87`).
+pub async fn user_friend_display(term: &mut Terminal, session: &mut Session) {
+    crate::userlist::friend_list_display(term, session).await;
+}
+
+#[cfg(test)]
+#[path = "../tests/test_friendlist.rs"]
+mod tests;
