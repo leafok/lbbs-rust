@@ -68,6 +68,9 @@ struct Effective {
     pending: (usize, usize, bool),
     /// `screen_resize_pending`.
     resize_pending: bool,
+    /// `screen_resize_force`: a resize already applied during an input flush still has to be
+    /// reported to the next reader even when the pending size now equals the effective size.
+    resize_force: bool,
 }
 
 impl Default for ScreenSize {
@@ -89,6 +92,7 @@ impl ScreenSize {
                     too_small: false,
                     pending: (SCREEN_ROWS, SCREEN_COLS, false),
                     resize_pending: false,
+                    resize_force: false,
                 }),
             }),
         }
@@ -136,26 +140,30 @@ impl ScreenSize {
     /// one in effect, and say whether anything changed.
     pub fn take(&self) -> bool {
         let mut state = self.lock();
-        if !state.resize_pending {
+        if !state.resize_pending && !state.resize_force {
             return false;
         }
         state.resize_pending = false;
+        let mut changed = state.resize_force;
+        state.resize_force = false;
 
         let (rows, cols, too_small) = state.pending;
         if rows != state.rows || cols != state.cols || too_small != state.too_small {
             state.rows = rows;
             state.cols = cols;
             state.too_small = too_small;
-            true
-        } else {
-            false
+            changed = true;
         }
+        changed
     }
 
-    /// The `resize_seen` re-arm of `igetch_reset` (`io.c:2003-2007`): a resize taken while the
-    /// flush discarded input must still reach the next reader.
+    /// The `resize_seen` re-arm of `igetch_reset` (`io.c:2029-2032`): a resize taken while the
+    /// flush discarded input must still reach the next reader, even though the flush already
+    /// applied it and the pending size now equals the effective one.
     pub fn rearm(&self) {
-        self.lock().resize_pending = true;
+        let mut state = self.lock();
+        state.resize_pending = true;
+        state.resize_force = true;
     }
 
     pub fn rows(&self) -> usize {

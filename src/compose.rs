@@ -113,7 +113,7 @@ pub async fn editor_loop(
     data: &mut EditorData,
     send_prompt: &str,
 ) -> Outcome {
-    loop {
+    while !session.state.is_exiting() {
         editor::editor_display(term, session, data).await;
 
         screen::clearscr(term);
@@ -146,4 +146,6 @@ pub async fn editor_loop(
             }
         }
     }
+
+    Outcome::Abort
 }

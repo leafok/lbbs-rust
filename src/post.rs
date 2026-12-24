@@ -44,8 +44,8 @@ use crate::paths::{LINE_BUFFER_LEN, MAX_USER_IDLE_TIME};
 use crate::privilege::{S_GETEXP, S_POST};
 use crate::screen;
 use crate::session::Session;
-use crate::term::Terminal;
 use crate::term::key::{KEY_ESC, KEY_NULL, KEY_TIMEOUT};
+use crate::term::{KEY_RESIZE, Terminal};
 use crate::text;
 
 /// The four arena fields `article_del` reads (`:42`, `:153`, `:164-171`, `:189`, `:200`).
@@ -403,13 +403,17 @@ pub async fn article_post(
             if session.state.is_exiting() {
                 break;
             }
+            if ch == KEY_RESIZE {
+                ch = 0;
+                break;
+            }
 
             match upper(ch) {
                 KEY_NULL | KEY_TIMEOUT => return Ok(false),
                 KEY_CR => {}
                 KEY_T => {
                     let buf_len = TITLE_POST_BUF_LEN;
-                    let Some(typed) = screen::get_data(
+                    let (typed, resized) = screen::get_data_ex(
                         term,
                         rows as usize,
                         1,
@@ -419,14 +423,18 @@ pub async fn article_post(
                         TITLE_INPUT_MAX_LEN,
                         MAX_USER_IDLE_TIME as u64,
                     )
-                    .await
-                    else {
+                    .await;
+                    let Some(typed) = typed else {
                         // C carries on with `len = -1` and writes one byte before the buffer;
                         // the reader is gone either way.
                         tracing::debug!("get_data(title) timeout");
                         return Ok(false);
                     };
                     title_input = typed;
+                    if resized {
+                        ch = KEY_T;
+                        break;
+                    }
 
                     let start = title_input
                         .iter()
@@ -813,13 +821,17 @@ pub async fn article_reply(
             if session.state.is_exiting() {
                 break;
             }
+            if ch == KEY_RESIZE {
+                ch = 0;
+                break;
+            }
 
             match upper(ch) {
                 KEY_NULL | KEY_TIMEOUT => return Ok(false),
                 KEY_CR => {}
                 KEY_T => {
                     let buf_len = TITLE_REPLY_BUF_LEN;
-                    let Some(typed) = screen::get_data(
+                    let (typed, resized) = screen::get_data_ex(
                         term,
                         rows as usize,
                         1,
@@ -829,12 +841,16 @@ pub async fn article_reply(
                         TITLE_INPUT_MAX_LEN,
                         MAX_USER_IDLE_TIME as u64,
                     )
-                    .await
-                    else {
+                    .await;
+                    let Some(typed) = typed else {
                         tracing::debug!("get_data(title) timeout");
                         return Ok(false);
                     };
                     title_input = typed;
+                    if resized {
+                        ch = KEY_T;
+                        break;
+                    }
 
                     let start = title_input
                         .iter()

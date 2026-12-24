@@ -72,8 +72,7 @@ use crate::money::{self, Wallet};
 use crate::paths::MAX_USER_IDLE_TIME;
 use crate::screen;
 use crate::session::{self, Session};
-use crate::term::key::{CR, KEY_ESC, KEY_NULL, KEY_TIMEOUT, LF};
-use crate::term::{KEY_RESIZE, Terminal};
+use crate::term::Terminal;
 
 /// `CHICKEN_NAME_LEN` (`:30-31`), and the `+ 1` on every buffer that holds one.
 const CHICKEN_NAME_LEN: usize = 40;
@@ -499,41 +498,6 @@ fn picture(age: i32) -> Option<&'static str> {
     }
 }
 
-/// What one [`ask_command`] read produced.
-enum Command {
-    /// The printable byte the reader typed.
-    Key(u8),
-    /// `CR` or `ESC`: no command, the menu just redraws (`:477-480`).
-    None,
-    /// The window changed; the fixed layout has to be repainted at the new size (`:469-472`).
-    Resize,
-    /// An idle timeout or a gone client (`:473-476`).
-    Lost,
-}
-
-/// `ask_command` (`:459-496`): one key, echoed, with a window change handed back to the caller —
-/// unlike `get_data`, whose prompt cannot paint a layout at a new size.
-async fn ask_command(term: &mut Terminal) -> Command {
-    term.reset_input().await;
-
-    while !term.is_exiting() {
-        match term.read_key_wait(MAX_USER_IDLE_TIME.min(60)).await {
-            KEY_RESIZE => return Command::Resize,
-            KEY_TIMEOUT | KEY_NULL => return Command::Lost,
-            CR | KEY_ESC => return Command::None,
-            LF | 0 => continue,
-            ch if (0x20..=0xff).contains(&ch) && ch != 0x7f => {
-                term.print_bytes(&[ch as u8]);
-                iflush(term).await;
-                return Command::Key(ch as u8);
-            }
-            _ => {}
-        }
-    }
-
-    Command::Lost
-}
-
 /// `select_menu` (`:460-775`): the help bar, the question, and one action per answer.
 async fn select_menu(
     term: &mut Terminal,
@@ -558,29 +522,42 @@ async fn select_menu(
             show_chicken(term, session, path, chicken, wallet).await;
         }
 
-        // `:523-528`: the help bar, then the question with its line cleared first.
+        // `:523-542`: the help bar, then one editable line that must be confirmed with Enter;
+        // a resize redraws the fixed layout and resumes the same line with its typed text.
         term.moveto(23, 0);
         term.print("\x1b[0;46;31m  使用帮助  \x1b[0;47;34m c 改名字   k 杀鸡   t 消除非疲劳($50)   q 退出     \x1b[m");
-        term.moveto(22, 1);
-        term.clrtoeol();
-        term.print("要做些什么呢?: ");
-        iflush(term).await;
-
-        let answer = match ask_command(term).await {
-            Command::Resize => {
-                // `:532-542`: a narrower client would wrap the fixed layout.
-                if screen::screen_wait_min_size(term).await < 0 {
-                    return 0;
-                }
-                screen::clearscr(term);
-                show_chicken(term, session, path, chicken, wallet).await;
-                continue;
+        let mut inbuf: Vec<u8> = Vec::new();
+        loop {
+            let (typed, resized) = screen::get_data_ex(
+                term,
+                22,
+                1,
+                "要做些什么呢?: ",
+                &inbuf,
+                2,
+                1,
+                MAX_USER_IDLE_TIME,
+            )
+            .await;
+            let Some(typed) = typed else {
+                return 0; // input timeout or gone client
+            };
+            inbuf = typed;
+            if !resized {
+                break;
             }
-            // `:543-546`: a timeout leaves the menu with no save beyond the one `chicken_main` does.
-            Command::Lost => return 0,
-            Command::None => b'\0',
-            Command::Key(key) => key,
-        };
+            if screen::screen_wait_min_size(term).await < 0 {
+                return 0;
+            }
+            screen::clearscr(term);
+            show_chicken(term, session, path, chicken, wallet).await;
+            term.moveto(23, 0);
+            term.print("\x1b[0;46;31m  使用帮助  \x1b[0;47;34m c 改名字   k 杀鸡   t 消除非疲劳($50)   q 退出     \x1b[m");
+        }
+        if session.state.is_exiting() {
+            return 0;
+        }
+        let answer = inbuf.first().copied().unwrap_or(0);
 
         // `:548-554`: the access time, then the heartbeat that keeps `CHICKEN` as the action.
         session.last_access_tm = session::now();

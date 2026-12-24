@@ -97,7 +97,7 @@ pub async fn show(term: &mut Terminal, session: &mut Session, meta: &TextMeta) -
 
     let mut state = State::default();
     let mut line_start: i64 = 0;
-    loop {
+    while !session.state.is_exiting() {
         let ret = {
             let mut hooks = Hooks {
                 session: &mut *session,

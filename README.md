@@ -8,7 +8,7 @@
 LBBS (LeafOK BBS Daemon, C, GPL-3.0-or-later, <leaflet@leafok.com>) is a telnet/SSH bulletin
 board server. Its data lives in MySQL and in text files shared with a companion web board, so the
 Rust rewrite keeps the **same database schema, configuration format and data files** and can run
-beside the web application unchanged. Reference C source: `../lbbs` (v1.14.3).
+beside the web application unchanged. Reference C source: `../lbbs` (v1.14.4).
 
 The port keeps C's behaviour and screens, with one Rust module per C file; each module's header
 comment names the C file and line ranges it follows and lists any deliberate deviations.

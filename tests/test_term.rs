@@ -718,6 +718,21 @@ fn client_term_holds_the_name_the_record_fits() {
 
 /// The key reader reports a taken size before it decodes anything, and a change that arrives
 /// during a read reaches the caller even when the read itself came back empty.
+#[test]
+fn a_rearmed_resize_is_replayed_even_after_it_was_applied() {
+    let size = ScreenSize::new();
+    assert!(size.set(30, 100), "the first report is queued");
+    assert!(size.take(), "and applied");
+    assert!(!size.take(), "a normal resize is consumed once");
+
+    size.rearm();
+    assert!(
+        size.take(),
+        "a resize seen during an input flush is replayed once"
+    );
+    assert!(!size.take(), "and only once");
+}
+
 #[tokio::test]
 async fn read_key_reports_resizes() {
     let (client, server) = Pipe::new();

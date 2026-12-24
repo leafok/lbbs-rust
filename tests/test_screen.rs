@@ -488,3 +488,42 @@ async fn a_data_file_keeps_the_widest_cut_whatever_the_client_measures() {
         "and the rest of the run continues on row two"
     );
 }
+
+#[tokio::test]
+async fn get_data_ex_hands_the_buffer_back_on_a_resize() {
+    let (mut term, client) = pair();
+    let size = term.screen();
+    let task =
+        tokio::spawn(async move { get_data_ex(&mut term, 3, 0, "p: ", b"ab", 16, 10, 5).await });
+    tokio::time::sleep(AFTER_RESET).await;
+    client.push(b"c");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    size.set(30, 100);
+    let (result, resized) = tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("get_data_ex returns on resize")
+        .unwrap();
+    assert!(resized);
+    assert_eq!(result.unwrap(), b"abc".to_vec());
+}
+
+#[tokio::test]
+async fn get_data_moves_a_bottom_row_prompt_to_the_new_bottom() {
+    let (mut term, mut client) = pair();
+    let size = term.screen();
+    let task =
+        tokio::spawn(async move { get_data(&mut term, 24, 1, "p: ", b"abc", 16, 10, 5).await });
+    tokio::time::sleep(AFTER_RESET).await;
+    size.set(30, 100);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    client.push(b"x\r");
+    let result = tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("get_data ends on Enter")
+        .unwrap()
+        .unwrap();
+    assert_eq!(result, b"abcx".to_vec());
+    let out = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert!(out.contains("\x1b[24;1H\x1b[K"), "{out:?}");
+    assert!(out.contains("\x1b[30;1H"), "{out:?}");
+}

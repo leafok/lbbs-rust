@@ -807,7 +807,8 @@ async fn read_item(
         return -1;
     }
 
-    loop {
+    let mut result = 0;
+    while !session.state.is_exiting() {
         let mut moved = false;
         let mid = items[*idx].mid;
         let mut msg = match session
@@ -917,16 +918,19 @@ async fn read_item(
             }
         }
 
-        if moved && !session.state.is_exiting() {
+        if moved {
             continue;
         }
 
-        return if display_ret == KEY_LOWER_R || display_ret == KEY_UPPER_R {
+        result = if display_ret == KEY_LOWER_R || display_ret == KEY_UPPER_R {
             1
         } else {
             0
         };
+        break;
     }
+
+    result
 }
 
 /// `mail_scan_by_user` (`:1803`): the next row of the list — wrapping at both ends — whose other
@@ -1528,6 +1532,10 @@ pub async fn compose_to(
             if session.state.is_exiting() {
                 return 0;
             }
+            if ch == KEY_RESIZE {
+                ch = 0;
+                break;
+            }
 
             match to_upper(ch) {
                 KEY_NULL | KEY_TIMEOUT => return 0,
@@ -1536,7 +1544,7 @@ pub async fn compose_to(
                     return 0;
                 }
                 KEY_UPPER_T => {
-                    let Some(typed) = screen::get_data(
+                    let (typed, resized) = screen::get_data_ex(
                         term,
                         term.rows(),
                         1,
@@ -1546,12 +1554,17 @@ pub async fn compose_to(
                         TITLE_INPUT_MAX_LEN,
                         MAX_USER_IDLE_TIME,
                     )
-                    .await
-                    else {
+                    .await;
+                    let Some(typed) = typed else {
                         return 0;
                     };
+                    title_input = typed;
+                    if resized {
+                        ch = KEY_UPPER_T;
+                        break;
+                    }
 
-                    let mut typed = trim_spaces(&typed).to_vec();
+                    let mut typed = trim_spaces(&title_input).to_vec();
                     if typed.is_empty() {
                         subject.clear();
                     } else if session.state.badwords().mask(&mut typed, b'*') > 0 {

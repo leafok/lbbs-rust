@@ -86,25 +86,25 @@ pub fn clearscr(term: &mut Terminal) {
 /// `screen_wait_min_size` (`screen.c:118-138`): park the reader on the "window too small" page
 /// until the client reports a usable size. `-1` is C's disconnect or daemon shutdown.
 pub async fn screen_wait_min_size(term: &mut Terminal) -> i32 {
-    loop {
-        if term.is_exiting() {
-            return -1;
-        }
-        if !term.too_small() {
-            return 0;
-        }
-
+    while !term.is_exiting() && term.too_small() {
         clearscr(term);
         term.moveto(1, 0);
         term.print("\x1b[1;33m终端窗口过小\x1b[m\r\n请调整到至少 80x24，调整后按任意键继续...");
         let _ = term.flush().await;
 
-        // `igetch_t(60)`: a resize is taken at the top of the loop that follows, so the page is
-        // redrawn only while the reported size is still below the minimum.
-        if term.read_key_wait(60).await == KEY_NULL {
-            return -1;
+        // `igetch_t(60)`: resizes that leave the window too small keep waiting on the same
+        // notice; any other key returns to the outer condition, which repaints if still small.
+        loop {
+            let ch = term.read_key_wait(60).await;
+            if ch == KEY_NULL {
+                return -1;
+            }
+            if !(ch == KEY_RESIZE && term.too_small()) {
+                break;
+            }
         }
     }
+    if term.is_exiting() { -1 } else { 0 }
 }
 
 /// `press_any_key`.
@@ -794,8 +794,62 @@ pub async fn get_data(
     max_display_len: usize,
     idle_limit: u64,
 ) -> Option<Vec<u8>> {
+    get_data_impl(
+        term,
+        row,
+        col,
+        prompt,
+        initial,
+        buf_size,
+        max_display_len,
+        idle_limit,
+        false,
+    )
+    .await
+    .0
+}
+
+/// `get_data_ex` (`screen.c:365-731`): like [`get_data`], but on a window resize it returns the
+/// current buffer with `resized = true` instead of redrawing the input line internally, so a
+/// caller with a fixed layout can repaint the layout and call it again with the same buffer.
+pub async fn get_data_ex(
+    term: &mut Terminal,
+    row: usize,
+    col: usize,
+    prompt: &str,
+    initial: &[u8],
+    buf_size: usize,
+    max_display_len: usize,
+    idle_limit: u64,
+) -> (Option<Vec<u8>>, bool) {
+    get_data_impl(
+        term,
+        row,
+        col,
+        prompt,
+        initial,
+        buf_size,
+        max_display_len,
+        idle_limit,
+        true,
+    )
+    .await
+}
+
+async fn get_data_impl(
+    term: &mut Terminal,
+    mut row: usize,
+    col: usize,
+    prompt: &str,
+    initial: &[u8],
+    buf_size: usize,
+    max_display_len: usize,
+    idle_limit: u64,
+    return_resize: bool,
+) -> (Option<Vec<u8>>, bool) {
     let fixed = term.fixed_width();
     let limit = buf_size.saturating_sub(1);
+    let bottom_row = row == term.rows();
 
     let sp = text::split_line(initial, max_display_len, false, fixed);
     let mut bytes = initial[..sp.bytes.min(initial.len())].to_vec();
@@ -819,7 +873,7 @@ pub async fn get_data(
 
         match ch {
             CR => break,
-            KEY_TIMEOUT | KEY_NULL => return None,
+            KEY_TIMEOUT | KEY_NULL => return (None, false),
             key::LF | key::KEY_RETRY => continue,
             KEY_ESC => {
                 bytes.clear();
@@ -828,11 +882,28 @@ pub async fn get_data(
             KEY_RESIZE => {
                 // A narrower client would wrap this input line at its old column.
                 if screen_wait_min_size(term).await < 0 {
-                    return None;
+                    return (None, false);
+                }
+                // The caller has a fixed layout to redraw first; hand the buffer back.
+                if return_resize {
+                    return (Some(bytes), true);
+                }
+
+                let old_row = row;
+                if bottom_row {
+                    row = term.rows();
+                }
+                if row > term.rows() {
+                    row = term.rows();
+                }
+                if old_row != row && old_row >= 1 && old_row <= term.rows() {
+                    term.moveto(old_row, col);
+                    term.clrtoeol();
                 }
 
                 col_cur = col + prompt_cells + display_len;
                 term.moveto(row, col);
+                term.clrtoeol();
                 term.print(prompt);
                 term.print_bytes(&bytes);
                 term.print(&spaces(max_display_len as i64 - display_len as i64));
@@ -960,7 +1031,7 @@ pub async fn get_data(
         }
     }
 
-    Some(bytes)
+    (Some(bytes), false)
 }
 
 fn redraw(
