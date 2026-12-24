@@ -49,7 +49,7 @@ use chrono::TimeZone;
 
 use crate::board::{Article, Artp, Board, Section};
 use crate::cache::{self, Cached};
-use crate::favorlog::FavorLog;
+use crate::favorlog::{FavorLog, Marked as FavorMarked};
 use crate::menu::{Menu, MenuId, MenuItem, MenuSet};
 use crate::paths::{
     ARTICLE_LIMIT_PER_PAGE, ARTICLE_LIMIT_PER_SECTION, ARTICLE_TITLE_MAX_LEN, DATA_ARTICLE_HELP,
@@ -1313,8 +1313,21 @@ impl Listing {
                         article.tid
                     }
                 };
-                if let Err(e) = session.favor.mark(&session.state.db, target, set).await {
-                    tracing::error!("article_favor_set(aid={target}, {}) error: {e}", set as i32);
+                match session.favor.mark(&session.state.db, target, set).await {
+                    Ok(FavorMarked::Limited) => {
+                        screen::clearscr(term);
+                        term.print("收藏数量已达上限");
+                        let _ = term.flush().await;
+                        screen::press_any_key(term).await;
+                        return Ok(Flow::Redraw);
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::error!(
+                            "article_favor_set(aid={target}, {}) error: {e}",
+                            set as i32
+                        );
+                    }
                 }
                 Ok(Flow::Stay)
             }

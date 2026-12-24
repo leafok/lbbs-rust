@@ -17,12 +17,9 @@
 //!   `left` is whatever the membership search left behind — it happens to be the increment's
 //!   index only when the aid was found there. The port searches the increment for the aid
 //!   outright, which is the branch's stated intent.
-//! * The two arrays are fixed in C: `aid_base[MAX_FAVOR_AID_BASE_CNT]` and
-//!   `aid_inc[MAX_FAVOR_AID_INC_CNT]`, so loading a 10 001st star logs `Too many
-//!   article_favorite records for uid=%d` and drops it, and a merge logs `Too many base aids,
-//!   %d will be discarded`. Both grow here, so neither limit is reproduced; only the
-//!   increment's [`MAX_FAVOR_AID_INC_CNT`] flush threshold, which decides how often the
-//!   database is touched, carries over.
+//! * `MAX_FAVOR_AID_BASE_CNT` caps the effective star count (2000 since v1.14.3); loading
+//!   more logs `Too many article_favorite records for uid=%d` and drops the tail, and adding
+//!   past the cap returns [`Marked::Limited`] instead of growing an array past its C size.
 //! * The overflow path in C returns -2 and keeps appending past the end of the array when
 //!   the flush fails. The port propagates the error and leaves the arrays alone.
 
@@ -31,9 +28,8 @@ use crate::db::Db;
 /// `MAX_FAVOR_AID_INC_CNT` (`include/article_favor.h:18`): toggles buffered before a flush.
 pub const MAX_FAVOR_AID_INC_CNT: usize = 1000;
 
-/// `MAX_FAVOR_AID_BASE_CNT` (`include/article_favor.h:17`), recorded for the comment in
-/// [`FavorLog::merge_inc`] about why C's merge could discard aids.
-pub const MAX_FAVOR_AID_BASE_CNT: usize = 10000;
+/// `MAX_FAVOR_AID_BASE_CNT` (`include/article_favor.h:19`): the effective star cap.
+pub const MAX_FAVOR_AID_BASE_CNT: usize = 2000;
 
 /// What asking to star or unstar a thread did. C's `article_favor_set` returns 0, 1 or 2;
 /// 1 and 2 are distinguished here because they mean opposite things for the increment.
@@ -46,6 +42,9 @@ pub enum Marked {
     /// `return 2` (`:408`): the increment held the toggle, so dropping it restores the saved
     /// answer and nothing needs writing.
     Cancelled,
+    /// `return 3` (`ARTICLE_FAVOR_SET_LIMITED`): the effective star count already reached
+    /// [`MAX_FAVOR_AID_BASE_CNT`].
+    Limited,
 }
 
 /// The star state of one account: the saved aids, then this session's toggles.
@@ -68,9 +67,11 @@ impl FavorLog {
 
     /// A loaded log whose saved set is already in hand, which is also what the tests use.
     pub fn from_base(uid: i32, base: Vec<i32>) -> Self {
+        let mut base = sorted(base);
+        base.truncate(MAX_FAVOR_AID_BASE_CNT);
         Self {
             uid,
-            base: sorted(base),
+            base,
             inc: Vec::new(),
         }
     }
@@ -108,6 +109,16 @@ impl FavorLog {
     /// `article_favor_check` (`article_favor.c:293-342`): held by exactly one of the arrays.
     pub fn is_favor(&self, aid: i32) -> bool {
         self.base.binary_search(&aid).is_ok() ^ self.inc.binary_search(&aid).is_ok()
+    }
+
+    /// `article_favor_slots_used` (`article_favor.c:137-158`): the effective (XOR-merged)
+    /// count of starred threads; below the raw-array cap the sum is already exact.
+    pub fn slots_used(&self) -> usize {
+        let raw = self.base.len() + self.inc.len();
+        if raw < MAX_FAVOR_AID_BASE_CNT {
+            return raw;
+        }
+        self.favor_aids().len()
     }
 
     /// The aids [`save_inc`](Self::save_inc) would insert and delete, which is the two-pointer
@@ -156,8 +167,11 @@ impl FavorLog {
         if self.is_favor(aid) == state {
             return Marked::Unchanged;
         }
+        if state && self.slots_used() >= MAX_FAVOR_AID_BASE_CNT {
+            return Marked::Limited;
+        }
 
-        if let Some(at) = self.inc.binary_search(&aid).ok() {
+        if let Ok(at) = self.inc.binary_search(&aid) {
             // The toggle cancels itself: the saved set already says what state asks for.
             self.inc.remove(at);
             return Marked::Cancelled;
@@ -192,6 +206,9 @@ impl FavorLog {
     pub async fn mark(&mut self, db: &Db, aid: i32, state: bool) -> Result<Marked, sqlx::Error> {
         if self.is_favor(aid) == state {
             return Ok(Marked::Unchanged);
+        }
+        if state && self.slots_used() >= MAX_FAVOR_AID_BASE_CNT {
+            return Ok(Marked::Limited);
         }
 
         if self.is_full() {
@@ -247,14 +264,18 @@ impl FavorLog {
             return Ok(Self::anonymous());
         }
 
-        let base = db.favor_aids(uid).await?;
+        let mut base = sorted(db.favor_aids(uid).await?);
+        if base.len() >= MAX_FAVOR_AID_BASE_CNT {
+            tracing::error!("Too many article_favorite records for uid={uid}");
+        }
+        base.truncate(MAX_FAVOR_AID_BASE_CNT);
         let len = base.len();
 
         tracing::info!("Loaded {len} article_favorite records for uid={uid}");
 
         Ok(Self {
             uid,
-            base: sorted(base),
+            base,
             inc: Vec::new(),
         })
     }

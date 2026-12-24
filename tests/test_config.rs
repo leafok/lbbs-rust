@@ -116,3 +116,24 @@ fn truncation_does_not_split_a_utf8_char() {
     assert_eq!(c_trunc("中文", 1), "");
     assert_eq!(c_trunc("中文", 4), "中");
 }
+
+#[test]
+fn db_use_tls_is_off_by_default_and_only_accepts_zero_or_one() {
+    let (cfg, _) = parse("db_host localhost\n");
+    assert!(!cfg.db.use_tls);
+
+    let (cfg, warns) = parse("db_use_tls 1\n");
+    assert!(cfg.db.use_tls);
+    assert!(warns.0.is_empty(), "{warns:?}");
+
+    let (cfg, warns) = parse("db_use_tls 0\n");
+    assert!(!cfg.db.use_tls);
+    assert!(warns.0.is_empty(), "{warns:?}");
+
+    let (cfg, warns) = parse("db_use_tls 2\n");
+    assert!(!cfg.db.use_tls, "an invalid value falls back to off");
+    assert!(
+        warns.0.iter().any(|w| w.contains("db_use_tls")),
+        "{warns:?}"
+    );
+}

@@ -184,3 +184,19 @@ async fn live_flush_writes_both_directions() {
         .unwrap();
     assert_eq!(FavorLog::load(&db, uid).await.unwrap().len(), 0);
 }
+
+#[test]
+fn the_star_list_stops_at_its_baseline_cap() {
+    let mut favor = FavorLog::from_base(42, (1..=MAX_FAVOR_AID_BASE_CNT as i32).collect());
+    assert_eq!(favor.slots_used(), MAX_FAVOR_AID_BASE_CNT);
+    let extra = MAX_FAVOR_AID_BASE_CNT as i32 + 1;
+    assert_eq!(favor.set(extra, true), Marked::Limited);
+    assert!(!favor.is_favor(extra));
+
+    // Removing one frees a slot; the removed star cannot come back while the slot is filled.
+    assert_eq!(favor.set(1, false), Marked::Pending);
+    assert_eq!(favor.slots_used(), MAX_FAVOR_AID_BASE_CNT - 1);
+    assert_eq!(favor.set(extra, true), Marked::Pending);
+    assert_eq!(favor.slots_used(), MAX_FAVOR_AID_BASE_CNT);
+    assert_eq!(favor.set(1, true), Marked::Limited);
+}

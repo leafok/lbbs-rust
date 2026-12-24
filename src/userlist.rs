@@ -47,6 +47,7 @@
 use chrono::{Datelike, Timelike};
 
 use crate::browse::{self, padding};
+use crate::friendlog::MAX_FRIEND_UID_BASE_CNT;
 use crate::idlist::Marked;
 use crate::paths::{DATA_USER_HELP, MAX_USER_IDLE_TIME, NICKNAME_MAX_LEN, USERNAME_MAX_LEN};
 use crate::roster::{OnlineUser, UserInfo};
@@ -574,6 +575,13 @@ async fn display_mode(term: &mut Terminal, session: &mut Session, mode: ListMode
 /// `user_list_view.c:523-631`: add or remove the selected friend, or ask the username first
 /// on an empty friend page. The confirmation and notices are the view engine's.
 async fn change_friend(term: &mut Terminal, session: &mut Session, view: &mut View, add: bool) {
+    if add && session.friend.slots_used() >= MAX_FRIEND_UID_BASE_CNT {
+        let _ = show_notice(term, "好友数量已达上限").await;
+        draw_screen(term, session, view.mode);
+        view.query_page(session);
+        return;
+    }
+
     let use_search = add && view.mode.flags().add_by_search;
     let (uid, username) = if use_search {
         match crate::userinfo::search_select(term, session).await {
@@ -652,6 +660,9 @@ async fn change_friend(term: &mut Terminal, session: &mut Session, view: &mut Vi
                     },
                 )
                 .await;
+            }
+            Ok(Marked::Limited) => {
+                let _ = show_notice(term, "好友数量已达上限").await;
             }
             Ok(_) => {}
             Err(e) => tracing::error!("user_friend_set(uid={uid}, {add}) error: {e}"),

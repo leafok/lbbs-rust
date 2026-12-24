@@ -143,6 +143,7 @@ fn detached_session() -> Session {
         password: "not-a-real-secret".into(),
         database: "boarddb".into(),
         timezone: "+08:00".into(),
+        use_tls: false,
     };
     let config = Config {
         bbs_id: "test".into(),

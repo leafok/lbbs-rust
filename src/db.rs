@@ -92,7 +92,9 @@ impl Db {
             .pipes_as_concat(false)
             .no_engine_substitution(false);
 
-        if ca_cert.exists() {
+        if !db.use_tls {
+            options.ssl_mode(MySqlSslMode::Disabled)
+        } else if ca_cert.exists() {
             options.ssl_mode(MySqlSslMode::VerifyCa).ssl_ca(ca_cert)
         } else {
             options.ssl_mode(MySqlSslMode::Preferred)

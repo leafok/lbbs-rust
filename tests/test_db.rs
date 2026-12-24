@@ -7,6 +7,7 @@ fn db_config() -> DbConfig {
         password: "not-a-real-secret".into(),
         database: "boarddb".into(),
         timezone: "+08:00".into(),
+        use_tls: false,
     }
 }
 
@@ -21,10 +22,17 @@ fn the_session_reproduces_the_c_client_settings() {
     // for the charset applies; sqlx has to be kept off its utf8mb4 default to match.
     assert_eq!(options.get_charset(), WIRE_CHARSET);
     assert_eq!(options.get_collation(), None);
+    // `db_use_tls` defaults off, so the C client requests SSL_MODE_DISABLED regardless of
+    // whether a CA certificate file exists.
+    assert!(matches!(options.get_ssl_mode(), MySqlSslMode::Disabled));
+
+    let mut tls = db_config();
+    tls.use_tls = true;
+    let options = Db::options(&tls, &manifest.join("Cargo.toml"));
     assert!(matches!(options.get_ssl_mode(), MySqlSslMode::VerifyCa));
 
-    // No `conf/ca_cert.pem` is `SSL_MODE_PREFERRED`, which the C client falls back to.
-    let options = Db::options(&db_config(), &manifest.join("no-such-ca.pem"));
+    // With TLS on and no `conf/ca_cert.pem`, the C client falls back to SSL_MODE_PREFERRED.
+    let options = Db::options(&tls, &manifest.join("no-such-ca.pem"));
     assert!(matches!(options.get_ssl_mode(), MySqlSslMode::Preferred));
 }
 

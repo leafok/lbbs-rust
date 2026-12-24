@@ -652,6 +652,7 @@ pub(crate) fn offline_session() -> Session {
         password: String::new(),
         database: String::new(),
         timezone: String::new(),
+        use_tls: false,
     };
     let config = crate::config::Config {
         bbs_id: String::new(),

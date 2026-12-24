@@ -32,6 +32,7 @@ fn an_empty_bind_address_is_every_interface() {
             password: String::new(),
             database: String::new(),
             timezone: String::new(),
+            use_tls: false,
         },
     };
     assert_eq!(listener_addr(&cfg, cfg.telnet_port), "0.0.0.0:2323");

@@ -76,6 +76,9 @@ pub struct DbConfig {
     /// Sent as `SET time_zone = '...'` on every connection; all `NOW()` and
     /// `UNIX_TIMESTAMP()` arithmetic in the SQL depends on it.
     pub timezone: String,
+    /// `db_use_tls` (`init.c:302-317`): off by default because TLS over the DB connection
+    /// costs significant memory; turns the client's SSL mode to preferred/verify-ca.
+    pub use_tls: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -211,6 +214,7 @@ impl Default for Config {
                 password: String::new(),
                 database: "bbs".to_string(),
                 timezone: "SYSTEM".to_string(),
+                use_tls: false,
             },
         }
     }
@@ -419,6 +423,18 @@ pub fn parse(text: &str) -> (Config, ConfigWarnings) {
             }
             // `strncpy(DB_*, q, sizeof(DB_*) - 1)` over `char DB_*[<name>_max_len + 1]`
             // (`database.h:27-31`).
+            "db_use_tls" => {
+                if value == "0" {
+                    cfg.db.use_tls = false;
+                } else if value == "1" {
+                    cfg.db.use_tls = true;
+                } else {
+                    warnings.push(format!(
+                        "Ignore config db_use_tls with incorrect value {value}"
+                    ));
+                    cfg.db.use_tls = false;
+                }
+            }
             "db_host" => cfg.db.host = c_trunc(value, DB_HOST_MAX_LEN),
             "db_username" => cfg.db.username = c_trunc(value, DB_FIELD_MAX_LEN),
             "db_password" => cfg.db.password = c_trunc(value, DB_FIELD_MAX_LEN),

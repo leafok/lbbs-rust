@@ -7,7 +7,7 @@
 
 LBBS（LeafOK BBS Daemon，C 语言，GPL-3.0-or-later，<leaflet@leafok.com>）是一个 telnet/SSH
 论坛服务器。数据存放在 MySQL 和一组与配套网页版共用的文本文件里，因此 Rust 重写版保持**相同的
-数据库结构、配置格式和数据文件**，可以与网页版原样并存。C 参考源码：`../lbbs`（v1.14.2）。
+数据库结构、配置格式和数据文件**，可以与网页版原样并存。C 参考源码：`../lbbs`（v1.14.3）。
 
 移植版保持 C 的行为与屏幕，一个 Rust 模块对应一个 C 文件；每个模块开头的注释写明它照着哪个
 C 文件和行号范围，以及有意为之的差异。
@@ -110,7 +110,7 @@ sudo make uninstall PREFIX=/usr/local/lbbs
 | 分组 | 键 |
 | --- | --- |
 | 标识与监听 | `bbs_id`、`bbs_name`、`bbs_server`、`bbs_address`、`bbs_port`、`bbs_ssh_port`、`bbs_ws_port`（0 关闭）、`bbs_max_client`、`bbs_max_client_per_ip`、`bbs_start_dt`、`bbs_sys_id` |
-| 数据库 | `db_host`、`db_username`、`db_password`、`db_database`、`db_timezone` |
+| 数据库 | `db_host`、`db_username`、`db_password`、`db_database`、`db_timezone`、`db_use_tls`（默认 0；TLS 会增加内存开销） |
 | NNTP 桥 | `news_server`、`news_port`、`innd_port`、`innd_uid`、`innd_interval`、`innd_out_mode`、`innd_timeout`、`innd_peer_idle`、`innd_max_article` |
 
 服务器根目录的布局：
@@ -125,8 +125,8 @@ sudo make uninstall PREFIX=/usr/local/lbbs
 
 安全须知：`db_password` 以明文存在 `conf/bbsd.conf` 里，绝不能提交或打印。`user_err_login_log`
 里的登录失败记录同样包含尝试过的明文密码（为数据兼容保留了 C 的行为）。密码散列是 MySQL 的
-`SHA2(plain, 256)`，没有加盐，为与网页账号兼容保持不变。把 MySQL 的 CA 放进
-`conf/ca_cert.pem` 可校验服务器证书。
+`SHA2(plain, 256)`，没有加盐，为与网页账号兼容保持不变。`db_use_tls 0`（默认）关闭数据库 TLS；
+设为 `db_use_tls 1` 时，把 MySQL 的 CA 放进 `conf/ca_cert.pem` 可校验服务器证书。
 
 ## 阅读源码
 

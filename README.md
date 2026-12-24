@@ -8,7 +8,7 @@
 LBBS (LeafOK BBS Daemon, C, GPL-3.0-or-later, <leaflet@leafok.com>) is a telnet/SSH bulletin
 board server. Its data lives in MySQL and in text files shared with a companion web board, so the
 Rust rewrite keeps the **same database schema, configuration format and data files** and can run
-beside the web application unchanged. Reference C source: `../lbbs` (v1.14.2).
+beside the web application unchanged. Reference C source: `../lbbs` (v1.14.3).
 
 The port keeps C's behaviour and screens, with one Rust module per C file; each module's header
 comment names the C file and line ranges it follows and lists any deliberate deviations.
@@ -116,7 +116,7 @@ sudo make uninstall PREFIX=/usr/local/lbbs
 | Group | Keys |
 | --- | --- |
 | identity and listeners | `bbs_id`, `bbs_name`, `bbs_server`, `bbs_address`, `bbs_port`, `bbs_ssh_port`, `bbs_ws_port` (0 closes), `bbs_max_client`, `bbs_max_client_per_ip`, `bbs_start_dt`, `bbs_sys_id` |
-| database | `db_host`, `db_username`, `db_password`, `db_database`, `db_timezone` |
+| database | `db_host`, `db_username`, `db_password`, `db_database`, `db_timezone`, `db_use_tls` (default 0; TLS costs memory) |
 | NNTP bridge | `news_server`, `news_port`, `innd_port`, `innd_uid`, `innd_interval`, `innd_out_mode`, `innd_timeout`, `innd_peer_idle`, `innd_max_article` |
 
 Layout of a server root:
@@ -132,8 +132,8 @@ Layout of a server root:
 Security notes: `db_password` is plaintext in `conf/bbsd.conf`, which must never be committed or
 printed. Login failure rows in `user_err_login_log` also contain the attempted plaintext password
 (C behaviour kept for data compatibility). Password hashing is MySQL `SHA2(plain, 256)` without
-salt, unchanged so web accounts work. Put the MySQL CA in `conf/ca_cert.pem` to verify the server
-certificate.
+salt, unchanged so web accounts work. `db_use_tls 0` (the default) disables DB TLS; with
+`db_use_tls 1`, put the MySQL CA in `conf/ca_cert.pem` to verify the server certificate.
 
 ## Reading the source
 

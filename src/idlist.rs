@@ -13,7 +13,8 @@ pub const MAX_BASE_CNT: usize = 10000;
 /// `XOR_ID_LIST_MAX_INC_CNT` (`include/xor_id_list.h:18`): toggles buffered before a flush.
 pub const MAX_INC_CNT: usize = 1000;
 
-/// What asking to set or clear an id did, the three values `xor_id_list_set` returns.
+/// What asking to set or clear an id did, the values `xor_id_list_set` and the
+/// favor/friend wrappers return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Marked {
     /// `return 0`: the id already looked like the requested state.
@@ -22,6 +23,8 @@ pub enum Marked {
     Pending,
     /// `return 2`: the increment held the toggle, so removing it restored the saved answer.
     Cancelled,
+    /// `return 3`: the list is at its baseline cap and refused another entry.
+    Limited,
 }
 
 /// The saved and incremental arrays of one owner. The table is named at the call sites, as
@@ -35,10 +38,16 @@ pub struct IdList {
 
 impl IdList {
     pub fn from_base(uid: i32, base: Vec<i32>) -> Self {
+        Self::from_base_capped(uid, base, MAX_BASE_CNT)
+    }
+
+    /// The baseline load of a caller with its own smaller cap (`MAX_FAVOR_AID_BASE_CNT`
+    /// or `MAX_FRIEND_UID_BASE_CNT`).
+    pub fn from_base_capped(uid: i32, base: Vec<i32>, cap: usize) -> Self {
         let mut base = base;
         base.sort_unstable();
         base.dedup();
-        base.truncate(MAX_BASE_CNT);
+        base.truncate(cap);
         Self {
             uid,
             base,
@@ -56,6 +65,10 @@ impl IdList {
 
     pub fn pending_ids(&self) -> &[i32] {
         &self.inc
+    }
+
+    pub fn base_len(&self) -> usize {
+        self.base.len()
     }
 
     pub fn len(&self) -> usize {
@@ -90,10 +103,14 @@ impl IdList {
     /// `xor_id_list_merge_view` (`:287-329`): the base and increment folded with XOR, without
     /// changing the list.
     pub fn merged_ids(&self) -> Vec<i32> {
+        self.merged_ids_capped(MAX_BASE_CNT)
+    }
+
+    pub fn merged_ids_capped(&self, cap: usize) -> Vec<i32> {
         let mut out = Vec::with_capacity(self.len());
         let (mut i, mut j) = (0, 0);
         while i < self.base.len() || j < self.inc.len() {
-            if out.len() >= MAX_BASE_CNT {
+            if out.len() >= cap {
                 tracing::error!("Too many id list records for uid={}", self.uid);
                 break;
             }
@@ -144,10 +161,14 @@ impl IdList {
 
     /// `xor_id_list_merge_inc` (`:331-364`): fold the XOR view into the saved set.
     pub fn merge_inc(&mut self) {
+        self.merge_inc_capped(MAX_BASE_CNT);
+    }
+
+    pub fn merge_inc_capped(&mut self, cap: usize) {
         if self.inc.is_empty() {
             return;
         }
-        self.base = self.merged_ids();
+        self.base = self.merged_ids_capped(cap);
         self.inc.clear();
     }
 
@@ -159,12 +180,23 @@ impl IdList {
         id_col: &str,
         uid: i32,
     ) -> Result<Self, sqlx::Error> {
+        Self::load_capped(db, table, owner_col, id_col, uid, MAX_BASE_CNT).await
+    }
+
+    pub async fn load_capped(
+        db: &Db,
+        table: &str,
+        owner_col: &str,
+        id_col: &str,
+        uid: i32,
+        cap: usize,
+    ) -> Result<Self, sqlx::Error> {
         if uid == 0 {
             return Ok(Self::default());
         }
         let ids = db.id_list_ids(table, owner_col, id_col, uid).await?;
-        let mut list = Self::from_base(uid, ids);
-        if list.base.len() >= MAX_BASE_CNT {
+        let mut list = Self::from_base_capped(uid, ids, cap);
+        if list.base.len() >= cap {
             tracing::error!("Too many {table} records for uid={uid}");
         }
         tracing::info!("Loaded {} {table} records for uid={uid}", list.base.len());

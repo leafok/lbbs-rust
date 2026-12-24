@@ -81,3 +81,19 @@ fn pages_beyond_the_list_are_empty() {
     assert!(friend.users_page(1, 2, &roster()).0.is_empty());
     assert_eq!(friend.users_page(0, 0, &roster()), (Vec::new(), 0));
 }
+
+#[test]
+fn the_friend_list_stops_at_its_baseline_cap() {
+    let mut friend =
+        FriendLog::from_base(1, (10..=10 + MAX_FRIEND_UID_BASE_CNT as i32 - 1).collect());
+    assert_eq!(friend.slots_used(), MAX_FRIEND_UID_BASE_CNT);
+    let extra = 10 + MAX_FRIEND_UID_BASE_CNT as i32;
+    assert_eq!(friend.set(extra, true), Marked::Limited);
+    assert!(!friend.is_friend(extra));
+
+    assert_eq!(friend.set(10, false), Marked::Pending);
+    assert_eq!(friend.slots_used(), MAX_FRIEND_UID_BASE_CNT - 1);
+    assert_eq!(friend.set(extra, true), Marked::Pending);
+    assert_eq!(friend.slots_used(), MAX_FRIEND_UID_BASE_CNT);
+    assert_eq!(friend.set(10, true), Marked::Limited);
+}

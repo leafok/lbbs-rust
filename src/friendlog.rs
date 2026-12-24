@@ -6,11 +6,11 @@
 //! merged uid list against the roster, queueing the removal of uids that no longer exist.
 
 use crate::db::Db;
-use crate::idlist::{IdList, MAX_BASE_CNT, MAX_INC_CNT, Marked};
+use crate::idlist::{IdList, MAX_INC_CNT, Marked};
 use crate::roster::{Roster, UserInfo};
 
-/// `MAX_FRIEND_UID_BASE_CNT` / `MAX_FRIEND_UID_INC_CNT` (`include/user_friend.h:69-73`).
-pub const MAX_FRIEND_UID_BASE_CNT: usize = MAX_BASE_CNT;
+/// `MAX_FRIEND_UID_BASE_CNT` / `MAX_FRIEND_UID_INC_CNT` (`include/user_friend.h:18-19`).
+pub const MAX_FRIEND_UID_BASE_CNT: usize = 1000;
 pub const MAX_FRIEND_UID_INC_CNT: usize = MAX_INC_CNT;
 
 const TABLE: &str = "friend_list";
@@ -31,7 +31,7 @@ impl FriendLog {
 
     pub fn from_base(uid: i32, fuids: Vec<i32>) -> Self {
         Self {
-            list: IdList::from_base(uid, fuids),
+            list: IdList::from_base_capped(uid, fuids, MAX_FRIEND_UID_BASE_CNT),
         }
     }
 
@@ -64,18 +64,36 @@ impl FriendLog {
         self.list.is_set(fuid)
     }
 
-    /// `user_friend_set` (`:106-123`) without the flush. Adding oneself is refused, which is
-    /// the `return 0` at `:116-119`.
+    /// `user_friend_slots_used` (`user_friend.c:106-132`): the effective (XOR-merged)
+    /// friend count; below the raw-array cap the sum is already exact.
+    pub fn slots_used(&self) -> usize {
+        let raw = self.list.base_len() + self.list.pending();
+        if raw < MAX_FRIEND_UID_BASE_CNT {
+            return raw;
+        }
+        self.list.merged_ids_capped(MAX_FRIEND_UID_BASE_CNT).len()
+    }
+
+    /// `user_friend_set` (`user_friend.c:134-190`) without the flush. Adding oneself is
+    /// refused, and a list already at [`MAX_FRIEND_UID_BASE_CNT`] refuses another friend.
     pub fn set(&mut self, fuid: i32, state: bool) -> Marked {
         if state && fuid == self.uid() {
             return Marked::Unchanged;
+        }
+        if state {
+            if self.is_friend(fuid) {
+                return Marked::Unchanged;
+            }
+            if self.slots_used() >= MAX_FRIEND_UID_BASE_CNT {
+                return Marked::Limited;
+            }
         }
         self.list.set(fuid, state)
     }
 
     /// `user_friend_merge_inc` (`:78-90`).
     pub fn merge_inc(&mut self) {
-        self.list.merge_inc();
+        self.list.merge_inc_capped(MAX_FRIEND_UID_BASE_CNT);
     }
 
     /// `user_friend_save_inc` (`:64-76`).
@@ -88,6 +106,14 @@ impl FriendLog {
         if state && fuid == self.uid() {
             return Ok(Marked::Unchanged);
         }
+        if state {
+            if self.is_friend(fuid) {
+                return Ok(Marked::Unchanged);
+            }
+            if self.slots_used() >= MAX_FRIEND_UID_BASE_CNT {
+                return Ok(Marked::Limited);
+            }
+        }
         self.list
             .mark(db, TABLE, OWNER_COL, ID_COL, fuid, state)
             .await
@@ -97,7 +123,8 @@ impl FriendLog {
     /// no query.
     pub async fn load(db: &Db, uid: i32) -> Result<Self, sqlx::Error> {
         Ok(Self {
-            list: IdList::load(db, TABLE, OWNER_COL, ID_COL, uid).await?,
+            list: IdList::load_capped(db, TABLE, OWNER_COL, ID_COL, uid, MAX_FRIEND_UID_BASE_CNT)
+                .await?,
         })
     }
 
@@ -111,7 +138,7 @@ impl FriendLog {
         page_size: i32,
         roster: &Roster,
     ) -> (Vec<UserInfo>, i32) {
-        let fuids = self.list.merged_ids();
+        let fuids = self.list.merged_ids_capped(MAX_FRIEND_UID_BASE_CNT);
         let total = fuids.len() as i32;
         let page_count = if page_size <= 0 {
             0
@@ -146,7 +173,7 @@ impl FriendLog {
                 "Skipped {skipped} unavailable friend users for uid={}",
                 self.uid()
             );
-            let total = self.list.merged_ids().len() as i32;
+            let total = self.list.merged_ids_capped(MAX_FRIEND_UID_BASE_CNT).len() as i32;
             let page_count = if page_size <= 0 {
                 0
             } else {

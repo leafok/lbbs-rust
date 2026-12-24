@@ -570,10 +570,6 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
     // is cut with the widest measure because every reader may show it; its `.eaw` sibling only
     // ever reaches variable-width clients, so it is cut with the measure they use (`c94eedb`).
     let lines = text::split_data_lines(data, SCREEN_COLS, true, fixed, MAX_SPLIT_FILE_LINES - 1);
-    // `text_meta_extract_articles(&meta, (const char *)p_data)` (`screen.c:1043-1044`): the links
-    // of the whole text, so the link page lists every `[article N]` the file mentions.
-    let mut meta = TextMeta::new();
-    meta.extract_articles(data);
     let mut line_start: i64 = 0;
     loop {
         let mut ret = display_data_ex(
@@ -588,6 +584,10 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
         )
         .await;
         if ret == KEY_CTRL_A {
+            // v1.14.3 builds the link metadata only when Ctrl-A asks for it, so a pager that
+            // never opens the link page pays nothing for the text scan.
+            let mut meta = TextMeta::new();
+            meta.extract_articles(data);
             if let Some(top) = hooks.link_page(term, &meta).await {
                 line_start = top;
             }
