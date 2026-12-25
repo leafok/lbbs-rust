@@ -115,7 +115,7 @@ pub async fn data_file_mgr(term: &mut Terminal, session: &mut Session) {
             }
         },
     };
-    let mut data = EditorData::load(&content, term.fixed_width(), term.cols());
+    let mut data = EditorData::load(&content, term.width_mode(), term.cols());
 
     // `for (ch = 'E'; ...)`: the first round is the editor, and the key that leaves it is the
     // one the prompt below the editor is answered with. The preview step is gone (`167e72a`):

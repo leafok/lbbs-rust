@@ -262,13 +262,19 @@ fn expand(fmt: &str, param: &[u8]) -> Vec<u8> {
 // C's append macro bumps the running line width, and the wrap sites then reset it to 0,
 // which the port keeps verbatim.
 #[allow(unused_assignments)]
-pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed: bool) -> Vec<u8> {
+pub fn render(
+    input: &[u8],
+    buf_len: usize,
+    width: i64,
+    quote_mode: bool,
+    mode: impl Into<text::WidthMode>,
+) -> Vec<u8> {
     render_impl(
         input,
         buf_len,
         width,
         quote_mode,
-        fixed,
+        mode.into(),
         true,
         &mut Vec::new(),
         0,
@@ -281,7 +287,16 @@ pub fn render(input: &[u8], buf_len: usize, width: i64, quote_mode: bool, fixed:
 /// tags, which is where C's collector stops before the dedup.
 pub fn extract_article_links(input: &[u8], capacity: usize) -> Vec<i32> {
     let mut aids: Vec<i32> = Vec::new();
-    render_impl(input, 0, i64::MAX, false, true, false, &mut aids, capacity);
+    render_impl(
+        input,
+        0,
+        i64::MAX,
+        false,
+        text::WidthMode::Fixed,
+        false,
+        &mut aids,
+        capacity,
+    );
 
     if aids.len() > 1 {
         aids.sort_unstable();
@@ -296,7 +311,7 @@ fn render_impl(
     buf_len: usize,
     width: i64,
     quote_mode: bool,
-    fixed: bool,
+    fixed: text::WidthMode,
     emit_out: bool,
     collect: &mut Vec<i32>,
     capacity: usize,

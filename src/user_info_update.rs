@@ -100,7 +100,7 @@ pub async fn user_intro_edit(term: &mut Terminal, session: &mut Session) -> i32 
             return -2;
         }
     };
-    let mut data = EditorData::load(stored.as_bytes(), term.fixed_width(), term.cols());
+    let mut data = EditorData::load(stored.as_bytes(), term.width_mode(), term.cols());
 
     let saved = match edit_round(
         term,
@@ -179,7 +179,7 @@ pub async fn user_sign_edit(term: &mut Terminal, session: &mut Session) -> i32 {
             return -2;
         }
     };
-    let mut data = EditorData::load(stored.as_bytes(), term.fixed_width(), term.cols());
+    let mut data = EditorData::load(stored.as_bytes(), term.width_mode(), term.cols());
 
     let saved = match edit_round(
         term,
@@ -268,14 +268,14 @@ async fn edit_round(
                     max_len * 2 + 1,
                     SCREEN_COLS as i64,
                     false,
-                    term.fixed_width(),
+                    term.width_mode(),
                 );
 
                 if text::split_data_lines(
                     &rendered,
                     SCREEN_COLS + 1,
                     true,
-                    term.fixed_width(),
+                    term.width_mode(),
                     max_lines + 2,
                 )
                 .count()

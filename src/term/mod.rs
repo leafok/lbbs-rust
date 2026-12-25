@@ -196,6 +196,35 @@ const KEY_SEQ_WAIT: Duration = Duration::from_millis(100);
 /// The hundred milliseconds `igetch_reset` and `igetch_t` poll with (`io.c:1974`, `1991`).
 const POLL_MS: Duration = Duration::from_millis(100);
 
+/// The legacy GBK output mapping of `io_buf_conv_legacy_gbk_map` (`io.c:2065-2095`):
+/// U+30FB becomes U+00B7 (GBK A1 A4) and U+2015 becomes U+2014 (GBK A1 AA). A
+/// `KEY_CONTROL` byte and the byte behind it are copied unscanned, and an incomplete
+/// sequence at the end is left unchanged.
+pub(crate) fn legacy_gbk_bytes(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < input.len() {
+        if input[i] == 0xff {
+            out.push(input[i]);
+            i += 1;
+            if i < input.len() {
+                out.push(input[i]);
+                i += 1;
+            }
+        } else if input[i..].starts_with(&[0xe3, 0x83, 0xbb]) {
+            out.extend_from_slice(&[0xc2, 0xb7]);
+            i += 3;
+        } else if input[i..].starts_with(&[0xe2, 0x80, 0x95]) {
+            out.extend_from_slice(&[0xe2, 0x80, 0x94]);
+            i += 3;
+        } else {
+            out.push(input[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
 /// Client character set, chosen by the `(U)UTF-8/(G)GBK` prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Charset {
@@ -759,6 +788,12 @@ impl Terminal {
         self.fixed_width = fixed;
     }
 
+    /// The width mode this session measures with: fixed width, UTF-8 variable width, or
+    /// GBK variable width (where the legacy-mapped middle dot is one column).
+    pub fn width_mode(&self) -> text::WidthMode {
+        text::WidthMode::new(self.fixed_width, self.charset == Charset::Gbk)
+    }
+
     pub fn is_closed(&self) -> bool {
         self.closed
     }
@@ -770,7 +805,7 @@ impl Terminal {
 
     /// Display width in terminal cells, using this session's width mode.
     pub fn width(&self, buf: &[u8], skip_ctrl_seq: bool) -> usize {
-        text::display_width(buf, skip_ctrl_seq, self.fixed_width)
+        text::display_width(buf, skip_ctrl_seq, self.width_mode())
     }
 
     /// Line wrapping in this session's width mode.
@@ -785,7 +820,7 @@ impl Terminal {
             buf,
             max_display_len,
             skip_ctrl_seq,
-            self.fixed_width,
+            self.width_mode(),
             max_lines,
         )
     }
@@ -837,13 +872,24 @@ impl Terminal {
         if self.output.is_empty() {
             return Ok(());
         }
-        let pending = std::mem::take(&mut self.output);
+        let mut pending = std::mem::take(&mut self.output);
         let wire: Vec<u8> = match self.charset {
             Charset::Utf8 => pending,
             // The original pipes the buffer through `iconv UTF-8→GBK//TRANSLIT`, which
             // replaces what it cannot map; a lossy decode then encode is the same thing.
             Charset::Gbk => {
-                let text = String::from_utf8_lossy(&pending);
+                // `io_buf_conv` leaves an incomplete UTF-8 sequence at the end of the
+                // buffer unconsumed for the next call; hold the same tail here.
+                let tail = incomplete_utf8_len(&pending);
+                if tail > 0 {
+                    let complete = pending.split_off(pending.len() - tail);
+                    self.output = complete;
+                }
+                if pending.is_empty() {
+                    return Ok(());
+                }
+                let mapped = legacy_gbk_bytes(&pending);
+                let text = String::from_utf8_lossy(&mapped);
                 GBK.encode(&text).0.into_owned()
             }
         };
@@ -1338,16 +1384,18 @@ pub enum RawRead {
 }
 
 /// Cut a string to at most `cells` display columns.
-pub fn truncate_cells(s: &str, cells: usize, fixed: bool) -> &str {
+pub fn truncate_cells(s: &str, cells: usize, width: impl Into<text::WidthMode>) -> &str {
+    let width = width.into();
     let bytes = s.as_bytes();
-    let split = text::split_line(bytes, cells, true, fixed);
+    let split = text::split_line(bytes, cells, true, width);
     std::str::from_utf8(&bytes[..split.bytes.min(bytes.len())]).unwrap_or("")
 }
 
 /// `printf("%-*s")`: pad or truncate to exactly `cells` columns.
-pub fn pad_field(s: &str, cells: usize, fixed: bool) -> String {
-    let shown = truncate_cells(s, cells, fixed);
-    let used = text::display_width(shown.as_bytes(), true, fixed);
+pub fn pad_field(s: &str, cells: usize, width: impl Into<text::WidthMode>) -> String {
+    let width = width.into();
+    let shown = truncate_cells(s, cells, width);
+    let used = text::display_width(shown.as_bytes(), true, width);
     let mut out = shown.to_string();
     for _ in used..cells {
         out.push(' ');

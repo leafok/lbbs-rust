@@ -38,13 +38,56 @@ pub fn seq_len(lead: u8) -> usize {
 /// refusal has nothing to check.
 pub const WIDTH_MODE_WIDEST: bool = true;
 
+/// How display columns are measured. `Variable` is the UTF-8 variable-width mode;
+/// `GbkVariable` is that same mode for a GBK session, where U+30FB is emitted as the
+/// narrow mapped dot and therefore measures one column. Fixed mode ignores the output
+/// charset, as `str_char_width` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidthMode {
+    Fixed,
+    Variable,
+    GbkVariable,
+}
+
+impl WidthMode {
+    /// `WidthMode` from C's two globals: `utf8_fixed_width` and `UTF8_gbk_output`.
+    pub const fn new(fixed: bool, gbk_output: bool) -> Self {
+        if fixed {
+            WidthMode::Fixed
+        } else if gbk_output {
+            WidthMode::GbkVariable
+        } else {
+            WidthMode::Variable
+        }
+    }
+
+    pub const fn is_fixed(self) -> bool {
+        matches!(self, WidthMode::Fixed)
+    }
+}
+
+impl From<bool> for WidthMode {
+    /// A bare bool is the UTF-8 mode: `true` fixed, `false` variable.
+    fn from(fixed: bool) -> Self {
+        if fixed {
+            WidthMode::Fixed
+        } else {
+            WidthMode::Variable
+        }
+    }
+}
+
 /// Width in cells of the multi-byte sequence `buf[..n]`, or the fixed-mode fallback.
-pub fn multibyte_width(buf: &[u8], n: usize, fixed: bool) -> usize {
-    if fixed {
+pub fn multibyte_width(buf: &[u8], n: usize, width: impl Into<WidthMode>) -> usize {
+    let width = width.into();
+    if width.is_fixed() {
         return 2;
     }
     match std::str::from_utf8(&buf[..n]) {
         Ok(s) => match s.chars().next() {
+            // `str_char_width` (`str_process.c:118`): in GBK variable-width output U+30FB is
+            // emitted as the narrow mapped middle dot, so it takes one column instead of two.
+            Some(c) if width == WidthMode::GbkVariable && c == '\u{30fb}' => 1,
             // `wcwidth` reports -1 for control characters; the C pager treated those as
             // invisible, so clamp to 0 instead of letting the column count go negative.
             Some(c) => unicode_width::UnicodeWidthChar::width(c)
@@ -59,7 +102,8 @@ pub fn multibyte_width(buf: &[u8], n: usize, fixed: bool) -> usize {
 
 /// `str_length_mode` (`str_process.c:128`), the body behind the `str_length` wrapper the rest of
 /// C calls (`:455`).
-pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
+pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, width: impl Into<WidthMode>) -> usize {
+    let width = width.into();
     let mut total = 0usize;
     let mut i = 0usize;
     while i < buf.len() {
@@ -88,7 +132,7 @@ pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
         if c & 0x80 != 0 {
             let want = seq_len(c);
             let n = want.min(buf.len() - i).max(1);
-            total += multibyte_width(&buf[i..i + n], n, fixed);
+            total += multibyte_width(&buf[i..i + n], n, width);
             i += n;
         } else {
             total += 1;
@@ -101,7 +145,13 @@ pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, fixed: bool) -> usize {
 /// `split_line_mode` (`str_process.c:208`), behind the `split_line` wrapper (`:460`). Returns the
 /// largest prefix whose display
 /// width fits `max_display_len`, plus one extra byte when the prefix ends in `\n`.
-pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed: bool) -> Split {
+pub fn split_line(
+    buf: &[u8],
+    max_display_len: usize,
+    skip_ctrl_seq: bool,
+    width: impl Into<WidthMode>,
+) -> Split {
+    let width = width.into();
     // A byte bound on top of the cell budget, so a run of invisible characters cannot grow
     // the line without limit (`131`). Four bytes is the widest a UTF-8 character gets.
     let max_line_bytes = max_display_len.saturating_mul(4).saturating_add(4);
@@ -143,7 +193,7 @@ pub fn split_line(buf: &[u8], max_display_len: usize, skip_ctrl_seq: bool, fixed
         if c & 0x80 != 0 {
             let want = seq_len(c);
             let n = want.min(buf.len() - i).max(1);
-            let w = multibyte_width(&buf[i..i + n], n, fixed);
+            let w = multibyte_width(&buf[i..i + n], n, width);
             if display_len + w > max_display_len {
                 break;
             }
@@ -203,16 +253,17 @@ pub fn split_data_lines(
     buf: &[u8],
     max_display_len: usize,
     skip_ctrl_seq: bool,
-    fixed: bool,
+    width: impl Into<WidthMode>,
     max_lines: usize,
 ) -> Wrapped {
+    let width = width.into();
     let mut offsets: Vec<u64> = vec![0];
     let mut widths: Vec<u32> = Vec::new();
     let mut pos = 0usize;
 
     loop {
         let rest = &buf[pos..];
-        let split = split_line(rest, max_display_len, skip_ctrl_seq, fixed);
+        let split = split_line(rest, max_display_len, skip_ctrl_seq, width);
         widths.push(split.display_len as u32);
 
         // `max_lines` counts display lines, `offsets` one more entry than that; the saturating
@@ -311,7 +362,8 @@ impl Default for Sgr {
 /// SGR sequences strictly before the atom that holds it. `None` is C's 0 — the text uses something
 /// outside the modelled subset (reset, bold and its off form, the eight foreground and background
 /// colours) or holds a truncated character — and the caller then writes the whole row.
-pub fn sgr_scan(text: &[u8], byte_pos: usize, fixed: bool) -> Option<Sgr> {
+pub fn sgr_scan(text: &[u8], byte_pos: usize, width: impl Into<WidthMode>) -> Option<Sgr> {
+    let width = width.into();
     let mut sgr = Sgr::default();
     let mut i = 0usize;
 
@@ -413,8 +465,8 @@ pub fn sgr_scan(text: &[u8], byte_pos: usize, fixed: bool) -> Option<Sgr> {
             if text[i + 1..i + atom].iter().any(|&b| b & 0xc0 != 0x80) {
                 return None;
             }
-            let width = multibyte_width(&text[i..], atom, fixed);
-            if !(1..=2).contains(&width) {
+            let w = multibyte_width(&text[i..], atom, width);
+            if !(1..=2).contains(&w) {
                 return None;
             }
         }
@@ -451,15 +503,16 @@ pub fn sgr_prefix(sgr: &Sgr) -> Vec<u8> {
 }
 
 /// Truncate to at most `max_display_len` cells without splitting a wide character.
-pub fn truncate_display(buf: &[u8], max_display_len: usize, fixed: bool) -> &[u8] {
-    let split = split_line(buf, max_display_len, false, fixed);
+pub fn truncate_display(buf: &[u8], max_display_len: usize, width: impl Into<WidthMode>) -> &[u8] {
+    let split = split_line(buf, max_display_len, false, width);
     &buf[..split.bytes]
 }
 
 /// Pad or truncate `text` to exactly `cells` display columns.
-pub fn fit_display(text: &[u8], cells: usize, fixed: bool) -> Vec<u8> {
-    let mut out = truncate_display(text, cells, fixed).to_vec();
-    let used = display_width(&out, false, fixed);
+pub fn fit_display(text: &[u8], cells: usize, width: impl Into<WidthMode>) -> Vec<u8> {
+    let width = width.into();
+    let mut out = truncate_display(text, cells, width).to_vec();
+    let used = display_width(&out, false, width);
     for _ in used..cells {
         out.push(b' ');
     }

@@ -3971,3 +3971,170 @@ async fn ctrl_a_in_the_preview_opens_the_link_page() {
     assert!(wire.contains("没有附件或文章跳转"), "{wire}");
     assert_eq!(saved(&data), b"[article 1]x\n");
 }
+
+// ---- v1.14.5 editor fixes ----
+
+/// Two different UTF-8 characters can share a leading byte; switching `[插入]` to `[替换]`
+/// must not begin a partial status-row redraw inside the shared lead byte.
+#[tokio::test]
+async fn switching_the_mode_repaints_the_status_row_from_a_character_boundary() {
+    let (mut term, mut session, mut client) = editor_pipe();
+    keys(&client, b"\x1b[2~");
+    let mut data = doc("abcd");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    let wire = client.take_available();
+    let rows = screen(&wire);
+    let status = rows.last().expect("the status row");
+    assert!(
+        status.starts_with("[替换]"),
+        "the overwrite mode field is redrawn as whole characters: {status:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_later_block_command_clears_the_previous_refusal() {
+    let (mut term, mut session, mut client) = editor_pipe();
+    let mut data = doc("aaa\nbbb\nccc\n");
+    // Mark the first two rows, try to delete from outside, then copy successfully.
+    keys(&client, b"\x1bh\x1b[B\x1bt\x1b[B\x1bd\x1bc");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    let wire = client.take_available();
+    let rows = screen(&wire);
+    let status = rows.last().expect("the status row");
+    assert!(
+        !status.contains("光标不在块内"),
+        "a successful block command clears the previous refusal: {status:?}"
+    );
+    assert!(
+        status.contains("Ctrl-X"),
+        "the status bar returns to the normal hint: {status:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_pasted_multi_byte_block_reads_its_continuation_bytes_from_the_paste_queue() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("卡车ab\n测试cd\n");
+    keys(&client, b"\x1bh\x1b[B\x1bt\x1bc\x1bd\x1bv");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&data),
+        "卡车ab\n测试cd\n".as_bytes(),
+        "the multi-byte block is pasted back unchanged"
+    );
+}
+
+#[tokio::test]
+async fn copying_an_empty_block_clears_the_clipboard() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("abc");
+    // Copy 'a', then make a zero-length selection at the caret and copy it; the paste does nothing.
+    keys(&client, b"\x1bh\x1b[C\x1bt\x1bc\x1bh\x1bt\x1bc\x1bv");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&data),
+        b"abc",
+        "copying an empty block clears the previous clipboard"
+    );
+}
+
+#[tokio::test]
+async fn queued_insertions_before_a_block_move_the_marks_by_their_total_length() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("aaa\nbbb\nccc\n");
+    keys(&client, b"\x1b[B\x1bh\x1b[B\x1bt\x1b[HXYZ\x1bc\x1b[F\x1bv");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&data),
+        b"XYZaaa\nbbb\nccc\nbbb\n",
+        "the queued insertions before the block move the marks by their total length"
+    );
+}
+
+#[tokio::test]
+async fn pasting_inside_a_marked_block_grows_the_selection() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("abcdef");
+    keys(
+        &client,
+        b"\x1b[C\x1bh\x1b[C\x1b[C\x1b[C\x1bt\x1bc\x1b[D\x1bv\x1bd",
+    );
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&data),
+        b"aef",
+        "pasting inside a block grows the selection to include the pasted text"
+    );
+}
+
+#[tokio::test]
+async fn a_line_feed_in_a_pasted_block_counts_as_one_byte() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("aaa\nbbb\nccc\n");
+    keys(
+        &client,
+        b"\x1b[B\x1bh\x1b[B\x1bt\x1bc\x1b[A\x1b[C\x1bv\x1bd",
+    );
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&data),
+        b"aaa\nccc\n",
+        "pasting lines inside a block grows the selection by the pasted bytes"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_insertion_is_flushed_before_a_delete() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("abcdef");
+    keys(
+        &client,
+        b"\x1b[C\x1b[C\x1bh\x1b[C\x1b[C\x1bt\x1b[DX\x08\x1bd",
+    );
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(
+        saved(&data),
+        b"abef",
+        "the deletion sees the block shifted by the pending insertion"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_insertion_is_flushed_before_a_movement_repaint() {
+    let (mut term, mut session, mut client) = editor_pipe();
+    let mut data = doc("abc");
+    keys(&client, b"\x1bh\x1b[C\x1b[C\x1bt\x1b[DX\x1b[C");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(saved(&data), b"aXbc");
+    let wire = client.take_available();
+    assert!(
+        wire.windows(12).any(|w| w == b"\x1b[7maXb\x1b[27m"),
+        "the repaint after the movement highlights the grown block"
+    );
+}
+
+#[tokio::test]
+async fn overwriting_mode_still_adjusts_the_block_immediately() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc("abcd");
+    keys(
+        &client,
+        b"\x1b[C\x1bh\x1b[C\x1b[C\x1bt\x1b[D\x1b[2~X\x1bc\x1b[F\x1bv",
+    );
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(saved(&data), b"abXdbX");
+}
+
+#[tokio::test]
+async fn a_refused_insertion_does_not_grow_the_marked_block() {
+    let (mut term, mut session, client) = editor_pipe();
+    let mut data = doc(&cap_doc(0, "ab"));
+    keys(&client, b"\x1bh\x1b[C\x1b[C\x1bt\x1b[D\r\x1bd");
+    assert_eq!(edit(&mut term, &mut session, &mut data).await, ctrl(b'W'));
+    assert_eq!(data.total(), MAX_EDITOR_DATA_LINES);
+    assert_eq!(
+        data.display_line(0),
+        b"\n",
+        "the block deletion after a refused insertion removes only the marked text"
+    );
+}

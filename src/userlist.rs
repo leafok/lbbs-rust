@@ -60,6 +60,7 @@ use crate::term::key::{
     CR, KEY_DOWN, KEY_END, KEY_ESC, KEY_F5, KEY_HOME, KEY_LEFT, KEY_NULL, KEY_PGDN, KEY_PGUP,
     KEY_RIGHT, KEY_TIMEOUT, KEY_UP,
 };
+use crate::text;
 
 /// The rows the two drawers fill: `moveto(4 + i, 1)` under `clrline(4, screen_rows - 1)`
 /// (`:71`, `:131`).
@@ -304,7 +305,7 @@ impl View {
     /// the friend mark and the last activity in their columns.
     fn draw_items(&self, term: &mut Terminal, session: &Session) {
         screen::clrline(term, FIRST_ROW, term.rows() - 1);
-        let fixed = term.fixed_width();
+        let fixed = term.width_mode();
         let now = session::now();
         match &self.rows {
             Rows::Registered(users) | Rows::Friends(users) => {
@@ -680,8 +681,9 @@ async fn show_notice(term: &mut Terminal, msg: &str) -> u32 {
 }
 
 /// `%s%*s` of `str_length(s, 1)`: the text, then the room the column has left.
-fn field(text: &str, cells: usize, fixed: bool) -> String {
-    let used = crate::text::display_width(text.as_bytes(), true, fixed) as i64;
+fn field(text: &str, cells: usize, mode: impl Into<text::WidthMode>) -> String {
+    let mode = mode.into();
+    let used = crate::text::display_width(text.as_bytes(), true, mode) as i64;
     format!("{text}{}", " ".repeat(padding(cells as i64 - used)))
 }
 
@@ -740,7 +742,8 @@ fn since_activity(duration: i64) -> String {
 
 /// The last activity of a registered user (`user_list_view.c:119-137`): the first online
 /// session's action title, clipped to twenty cells.
-fn last_activity(state: &AppState, uid: i32, fixed: bool) -> String {
+fn last_activity(state: &AppState, uid: i32, mode: impl Into<text::WidthMode>) -> String {
+    let mode = mode.into();
     let online = state.online();
     let sessions = online.sessions_of(uid, 0, 1);
     let Some(session) = sessions.first() else {
@@ -750,7 +753,7 @@ fn last_activity(state: &AppState, uid: i32, fixed: bool) -> String {
         Some(title) => title,
         None => session.current_action.as_str(),
     };
-    let split = crate::text::split_line(action.as_bytes(), 20, true, fixed);
+    let split = crate::text::split_line(action.as_bytes(), 20, true, mode);
     String::from_utf8_lossy(&action.as_bytes()[..split.bytes]).into_owned()
 }
 
@@ -761,22 +764,29 @@ fn registered_line(
     user: &UserInfo,
     is_friend: bool,
     activity: &str,
-    fixed: bool,
+    mode: impl Into<text::WidthMode>,
     now: i64,
 ) -> String {
+    let mode = mode.into();
     format!(
         "  {:>6} {}{} {} {} {activity}",
         number,
         if is_friend { '@' } else { ' ' },
-        field(&user.username, USERNAME_MAX_LEN, fixed),
-        field(&user.nickname, NICKNAME_MAX_LEN / 2, fixed),
-        field(&since_visit(now - user.last_login_dt), 16, fixed),
+        field(&user.username, USERNAME_MAX_LEN, mode),
+        field(&user.nickname, NICKNAME_MAX_LEN / 2, mode),
+        field(&since_visit(now - user.last_login_dt), 16, mode),
     )
 }
 
 /// One session: the same three fields, then the two durations and what the session says it is
 /// doing (`:183-197`). The number is `user_online`'s slot, not the user's.
-fn online_line(user: &OnlineUser, is_friend: bool, fixed: bool, now: i64) -> String {
+fn online_line(
+    user: &OnlineUser,
+    is_friend: bool,
+    mode: impl Into<text::WidthMode>,
+    now: i64,
+) -> String {
+    let mode = mode.into();
     // `p_action_title` (`:177-179`): the label of a known action, the raw code of one the
     // dictionary does not know. [`crate::roster::OnlineList::load`] keeps no such row, so in
     // the port the second arm is only the empty action, whose title `load` stores as `""`.
@@ -790,10 +800,10 @@ fn online_line(user: &OnlineUser, is_friend: bool, fixed: bool, now: i64) -> Str
         "  {:>6} {}{} {} {} {} {title}",
         user.id + 1,
         if is_friend { '@' } else { ' ' },
-        field(&user.user.username, USERNAME_MAX_LEN, fixed),
-        field(&user.user.nickname, NICKNAME_MAX_LEN / 2, fixed),
-        field(&login, 8, fixed),
-        field(&idle, 6, fixed),
+        field(&user.user.username, USERNAME_MAX_LEN, mode),
+        field(&user.user.nickname, NICKNAME_MAX_LEN / 2, mode),
+        field(&login, 8, mode),
+        field(&idle, 6, mode),
     )
 }
 

@@ -742,3 +742,36 @@ async fn an_empty_table_still_offers_the_zeroed_station() {
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A GBK station receives the legacy-mapped middle dot: U+30FB in the UTF-8 session
+/// stream is sent as GBK A1 A4 rather than glibc's `?` or a raw transliteration.
+#[tokio::test]
+async fn the_relay_applies_the_legacy_gbk_mapping_toward_a_gbk_station() {
+    let root = std::env::temp_dir().join(format!("lbbs-bbsnet-legacy-{}", std::process::id()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let station_read = Arc::new(Mutex::new(Vec::new()));
+    let read_log = station_read.clone();
+    let echo = tokio::spawn(async move {
+        let (mut peer, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 64];
+        let n = peer.read(&mut buf).await.unwrap();
+        read_log.lock().unwrap().extend_from_slice(&buf[..n]);
+        peer.shutdown().await.unwrap();
+    });
+
+    let (mut term, client) = pair();
+    let mut session = shuttle_session(&root, false);
+    let station = station("127.0.0.1", port, Tunnel::Telnet, "GBK");
+    let (code, _seen) = tokio::join! {
+        connect(&mut term, &mut session, &station),
+        async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            client.push("A・B".as_bytes());
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    };
+    assert_eq!(code, 1);
+    echo.await.unwrap();
+    assert_eq!(*station_read.lock().unwrap(), &[b'A', 0xa1, 0xa4, b'B']);
+}

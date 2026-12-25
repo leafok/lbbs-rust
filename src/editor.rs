@@ -171,8 +171,8 @@ pub struct EditorData {
     /// The width the display lines are wrapped at: `screen_cols` when the document was
     /// loaded or last re-split.
     cols: usize,
-    /// `UTF8_fixed_width`, decided by the session's `(V)变宽/(F)定宽` answer.
-    fixed: bool,
+    /// The session's width mode (`UTF8_fixed_width` and `UTF8_gbk_output` in C).
+    width: text::WidthMode,
     /// The data lines, `'\n'` included at the end of every line but the last.
     lines: Vec<Vec<u8>>,
     /// The display rows, in document order and sorted by data line: C's flat
@@ -199,12 +199,13 @@ impl EditorData {
     /// buffer ending in a newline gets one more, empty, data line — the display line the C
     /// `do/while` produces after the last `'\n'` becomes its data line during packing
     /// (`134-164`).
-    pub fn load(data: &[u8], fixed: bool, cols: usize) -> EditorData {
+    pub fn load(data: &[u8], width: impl Into<text::WidthMode>, cols: usize) -> EditorData {
+        let width = width.into();
         // `:103, :89`: the wrap is computed into an array of [`MAX_EDITOR_DATA_LINES`] display
         // lines and only what fits in it is packed into data lines (`128-192`), so the text
         // past the cap is not merely hidden — it is not in the editor, and a `'\n'` left as the
         // array's last byte is trimmed off it (`183-190`).
-        let wrapped = text::split_data_lines(data, cols, false, fixed, MAX_EDITOR_DATA_LINES);
+        let wrapped = text::split_data_lines(data, cols, false, width, MAX_EDITOR_DATA_LINES);
         let rows = wrapped.count();
         let mut end = wrapped.offsets[rows] as usize;
         // C's `183-190` trims the `'\n'` off the array's last display line, which only bites
@@ -241,11 +242,11 @@ impl EditorData {
         // feed behind in the data line it is finishing. Only up to the last row that already ends
         // on one: the tail of a buffer that has no line feed of its own keeps its boundaries
         // empty. The injected bytes are part of the document from then on, saved with it.
-        let lines = break_over_long_lines(lines, cols, fixed);
+        let lines = break_over_long_lines(lines, cols, width);
 
         let mut this = EditorData {
             cols,
-            fixed,
+            width,
             lines,
             rows: Vec::new(),
             reach_report: None,
@@ -274,7 +275,7 @@ impl EditorData {
             return false;
         };
 
-        *self = EditorData::load(&data, self.fixed, cols);
+        *self = EditorData::load(&data, self.width, cols);
         true
     }
 
@@ -327,7 +328,7 @@ impl EditorData {
     pub fn col_to_offset(&self, index: i64, col: i64) -> (usize, usize) {
         let bytes = self.display_line(index);
         let max = (col - 1).max(0) as usize;
-        let split = text::split_line(bytes, max, false, self.fixed);
+        let split = text::split_line(bytes, max, false, self.width);
         (split.bytes, split.display_len)
     }
 
@@ -626,7 +627,7 @@ impl EditorData {
     fn cells_of(&self, bytes: &[u8]) -> usize {
         let lead = bytes.first().copied().unwrap_or(0);
         let n = text::seq_len(lead).min(bytes.len()).max(1);
-        text::multibyte_width(bytes, n, self.fixed)
+        text::multibyte_width(bytes, n, self.width)
     }
 
     /// `p_display_lines[index]`, `display_line_lengths[index]` and `display_line_widths[index]`
@@ -714,7 +715,7 @@ impl EditorData {
     /// which is the same bytes measured from a non-zero offset.
     fn wrap_span(&self, line: usize, from_byte: usize, budget: usize, out: &mut Vec<Row>) {
         let bytes = &self.lines[line][from_byte..];
-        let wrapped = text::split_data_lines(bytes, self.cols, false, self.fixed, budget);
+        let wrapped = text::split_data_lines(bytes, self.cols, false, self.width, budget);
         let before = out.len();
         out.extend((0..wrapped.count()).map(|index| Row {
             line,
@@ -789,7 +790,7 @@ impl EditorData {
             &self.lines[line][row.start..end],
             self.cols - 1,
             false,
-            self.fixed,
+            self.width,
         );
         self.lines[line].truncate(row.start + cut.bytes);
         self.lines[line].push(b'\n');
@@ -824,7 +825,7 @@ impl EditorData {
             &self.lines[line][segment.start..segment.start + segment.len],
             self.cols - 1,
             false,
-            self.fixed,
+            self.width,
         );
         // `editor.c:762-778` (`2f1a58b`): a byte clamped off the last row is a third event of the
         // cap with a clock of its own. Only the loss is named, so a session that sits at the limit
@@ -859,7 +860,12 @@ impl EditorData {
 
 /// `:113-124, :115-126` (`dd5b5d1`): the line feeds that the loader's block packing leaves
 /// behind where it cuts a text line that has a line feed of its own.
-fn break_over_long_lines(lines: Vec<Vec<u8>>, cols: usize, fixed: bool) -> Vec<Vec<u8>> {
+fn break_over_long_lines(
+    lines: Vec<Vec<u8>>,
+    cols: usize,
+    width: impl Into<text::WidthMode>,
+) -> Vec<Vec<u8>> {
+    let width = width.into();
     let mut out = Vec::with_capacity(lines.len());
     for line in lines {
         // A line that fits a block with the two bytes the packing keeps free never crosses a
@@ -869,7 +875,7 @@ fn break_over_long_lines(lines: Vec<Vec<u8>>, cols: usize, fixed: bool) -> Vec<V
             continue;
         }
 
-        let wrapped = text::split_data_lines(&line, cols, false, fixed, usize::MAX);
+        let wrapped = text::split_data_lines(&line, cols, false, width, usize::MAX);
         let rows = wrapped.count();
         let mut piece = 0usize;
         let mut current = 0usize;
@@ -1463,7 +1469,11 @@ fn status_row(
     // measured under the mode the document's own display lines were split with.
     let hint = format!(
         "| 退出[\x1b[32mCtrl-X\x1b[33m] | [\x1b[32m{}\x1b[33m]",
-        if data.fixed { "定宽" } else { "变宽" }
+        if data.width.is_fixed() {
+            "定宽"
+        } else {
+            "变宽"
+        }
     );
     let msg = if ctx.msg.is_empty() { &hint } else { &ctx.msg };
 
@@ -1483,8 +1493,8 @@ fn status_row(
     // `:1045, :1052`: each half is measured over its own buffer, whose size caps the count at two
     // message lengths.
     let measure = 2 * screen::MSG_EXT_MAX_LEN;
-    let left_cols = text::split_line(left.as_bytes(), measure, true, data.fixed).display_len;
-    let right_cols = text::split_line(right.as_bytes(), measure, true, data.fixed).display_len;
+    let left_cols = text::split_line(left.as_bytes(), measure, true, data.width).display_len;
+    let right_cols = text::split_line(right.as_bytes(), measure, true, data.width).display_len;
     let fill = cols.saturating_sub(left_cols + right_cols);
 
     let mut buffer = Vec::with_capacity(left.len() + right.len() + fill);
@@ -1493,7 +1503,7 @@ fn status_row(
     buffer.extend_from_slice(right.as_bytes());
 
     // `:1124-1125`: cut where the grid ends, both in bytes and in cells.
-    let split = text::split_line(&buffer, cols, true, data.fixed);
+    let split = text::split_line(&buffer, cols, true, data.width);
     buffer.truncate(split.bytes);
     (buffer, split.display_len)
 }
@@ -1522,11 +1532,18 @@ async fn draw_status(
     let mut partial = false;
 
     if ctx.status_width > 0 {
-        let first_diff = buffer
+        let mut first_diff = buffer
             .iter()
             .zip(ctx.status_text.iter())
             .position(|(new, old)| new != old)
             .unwrap_or(buffer.len().min(ctx.status_text.len()));
+
+        // Two different UTF-8 characters can share a leading byte, leaving the first
+        // difference inside the character. Back up to its lead byte so a partial redraw
+        // never starts a row with a continuation byte.
+        while first_diff > 0 && first_diff < buffer.len() && (buffer[first_diff] & 0xc0) == 0x80 {
+            first_diff -= 1;
+        }
 
         if first_diff == buffer.len() && first_diff == ctx.status_text.len() {
             // `:1137-1144`: nothing on the row changed, but the caller still expects the caret put
@@ -1538,9 +1555,9 @@ async fn draw_status(
 
         let pad = ctx.status_width.saturating_sub(display_len);
         let prefix_cells =
-            text::split_line(&buffer[..first_diff], cols, true, data.fixed).display_len;
+            text::split_line(&buffer[..first_diff], cols, true, data.width).display_len;
 
-        match text::sgr_scan(&buffer, first_diff, data.fixed) {
+        match text::sgr_scan(&buffer, first_diff, data.width) {
             Some(sgr) => {
                 paint = text::sgr_prefix(&sgr);
                 paint.extend_from_slice(&buffer[first_diff..]);
@@ -1580,7 +1597,13 @@ async fn draw_status(
 /// inside one display line. `split_line` gives the byte offset of a display prefix, so the
 /// widest prefix not past `byte_pos` is found by bisection; a `byte_pos` past the row's last
 /// prefix is one column past `width`.
-fn editor_col_at_byte(line: &[u8], byte_pos: i64, width: usize, fixed: bool) -> i64 {
+fn editor_col_at_byte(
+    line: &[u8],
+    byte_pos: i64,
+    width: usize,
+    mode: impl Into<text::WidthMode>,
+) -> i64 {
+    let mode = mode.into();
     if byte_pos <= 0 {
         return 1;
     }
@@ -1588,7 +1611,7 @@ fn editor_col_at_byte(line: &[u8], byte_pos: i64, width: usize, fixed: bool) -> 
     let (mut lo, mut hi) = (0usize, width);
     while lo < hi {
         let mid = (lo + hi + 1) / 2;
-        let offset = text::split_line(line, mid, false, fixed).bytes as i64;
+        let offset = text::split_line(line, mid, false, mode).bytes as i64;
         if offset <= byte_pos {
             lo = mid;
         } else {
@@ -1596,7 +1619,7 @@ fn editor_col_at_byte(line: &[u8], byte_pos: i64, width: usize, fixed: bool) -> 
         }
     }
 
-    let offset = text::split_line(line, lo, false, fixed).bytes as i64;
+    let offset = text::split_line(line, lo, false, mode).bytes as i64;
     if offset >= byte_pos {
         lo as i64 + 1
     } else {
@@ -1787,14 +1810,30 @@ fn block_adjust(begin: &mut i64, end: &mut i64, at_offset: i64, delta: i64) {
     }
 }
 
+/// Apply a run of contiguous insertions once before the block range is read or painted.
+/// A pending offset is -1 when there is no run waiting to be applied.
+fn block_pending_flush(
+    begin: &mut i64,
+    end: &mut i64,
+    pending_at: &mut i64,
+    pending_delta: &mut i64,
+) {
+    if *pending_at >= 0 {
+        block_adjust(begin, end, *pending_at, *pending_delta);
+        *pending_at = -1;
+        *pending_delta = 0;
+    }
+}
+
 /// Display lines a stretch of text occupies once it is split the way the insert splits a data
 /// line (`9705c33`). A line feed at the very end closes the data line it ends, so the empty line
 /// it would open in the next data line is not counted.
-fn text_display_lines(text: &[u8], cols: i64, fixed: bool) -> i64 {
+fn text_display_lines(text: &[u8], cols: i64, mode: impl Into<text::WidthMode>) -> i64 {
+    let mode = mode.into();
     let mut lines = 0i64;
     let mut rest = text;
     loop {
-        let split = text::split_line(rest, cols.max(1) as usize, false, fixed);
+        let split = text::split_line(rest, cols.max(1) as usize, false, mode);
         if split.bytes == 0 {
             lines += 1;
             break;
@@ -1832,6 +1871,8 @@ fn block_command(
     msg: &mut String,
     block: &mut (i64, i64),
 ) {
+    // A command starts a new message; only a refusal or a completed delete writes one.
+    msg.clear();
     let (begin, end) = block;
     let mut line = view.cursor_line();
     if line < 0 {
@@ -1913,7 +1954,7 @@ fn block_command(
                     data.display_line(delete_line),
                     delete_offset,
                     data.display_line_width(delete_line),
-                    data.fixed,
+                    data.width,
                 );
                 view.place_line(
                     rows - SCREEN_BEGIN_ROW,
@@ -1927,7 +1968,7 @@ fn block_command(
             }
         }
         ESC_BLOCK_COPY => {
-            if *begin < 0 || *end <= *begin {
+            if *begin < 0 || *end < *begin {
                 tracing::debug!("Copy refused: no block marked");
                 return;
             }
@@ -1994,8 +2035,8 @@ fn block_command(
             joined.extend_from_slice(clip);
             joined.extend_from_slice(&old_doc[at..]);
 
-            let old_lines = text_display_lines(&old_doc, data.cols as i64, data.fixed);
-            let new_lines = text_display_lines(&joined, data.cols as i64, data.fixed);
+            let old_lines = text_display_lines(&old_doc, data.cols as i64, data.width);
+            let new_lines = text_display_lines(&joined, data.cols as i64, data.width);
 
             // Each cut the insert makes at a data line boundary can add one display line of its own
             let lines = (new_lines - old_lines).max(0)
@@ -2186,7 +2227,7 @@ pub async fn editor_display(
         && data.display_line_length(0) == 0
         && let Some(text) = recovery_offer(term, session).await
     {
-        *data = EditorData::load(&text, data.fixed, data.cols);
+        *data = EditorData::load(&text, data.width, data.cols);
     }
     let mut ctx = EditorCtx::default();
     let mut key_insert = true;
@@ -2207,6 +2248,8 @@ pub async fn editor_display(
     // The marked block's byte range (`b13046e`); both ends negative when nothing is marked.
     let mut block_begin: i64 = -1;
     let mut block_end: i64 = -1;
+    let mut block_pending_at: i64 = -1;
+    let mut block_pending_delta: i64 = 0;
     let mut paint_block_offset: i64 = 0;
     let mut paint_block_line: i64 = -1;
     // `edited` (`6980d0c`): whether this session changed the document, which is what a recovery
@@ -2282,6 +2325,12 @@ pub async fn editor_display(
                         ch = KEY_F5;
                     }
                     EscAction::RunBlock => {
+                        block_pending_flush(
+                            &mut block_begin,
+                            &mut block_end,
+                            &mut block_pending_at,
+                            &mut block_pending_delta,
+                        );
                         let mut block = (block_begin, block_end);
                         block_command(
                             esc.cmd,
@@ -2330,7 +2379,7 @@ pub async fn editor_display(
                         if c & 0x80 == 0 {
                             break;
                         }
-                        ch = term.read_key(Duration::from_millis(100)).await;
+                        ch = igetch(term, &mut ins, Duration::from_millis(100)).await;
                         if ch == KEY_NULL || ch == KEY_TIMEOUT {
                             tracing::debug!(
                                 "Ignore {} bytes of incomplete UTF8 character",
@@ -2364,6 +2413,12 @@ pub async fn editor_display(
                     let mut display_line_out = display_line_in;
                     let mut offset_out = offset_in;
                     view.last_updated_line = display_line_in;
+
+                    let block_at = if block_begin >= 0 && key_insert && block_pending_at < 0 {
+                        abs_offset(data, display_line_in, offset_in)
+                    } else {
+                        0
+                    };
 
                     let mut overwritten = 0i64;
                     if !key_insert {
@@ -2405,13 +2460,20 @@ pub async fn editor_display(
                         }
                     } else {
                         if block_begin >= 0 {
-                            let block_at = abs_offset(data, display_line_in, offset_in);
-                            block_adjust(
-                                &mut block_begin,
-                                &mut block_end,
-                                block_at,
-                                input.len() as i64 - overwritten,
-                            );
+                            if key_insert {
+                                if block_pending_at < 0 {
+                                    block_pending_at = block_at;
+                                }
+                                block_pending_delta += input.len() as i64 - overwritten;
+                            } else {
+                                let at = abs_offset(data, display_line_in, offset_in);
+                                block_adjust(
+                                    &mut block_begin,
+                                    &mut block_end,
+                                    at,
+                                    input.len() as i64 - overwritten,
+                                );
+                            }
                         }
                         edited = true;
                         view.paint_end_row = (rows - 1)
@@ -2536,6 +2598,12 @@ pub async fn editor_display(
 
                     // A block command's notice is one key old (`fdc858f`).
                     msg_reset(&mut ctx);
+                    block_pending_flush(
+                        &mut block_begin,
+                        &mut block_end,
+                        &mut block_pending_at,
+                        &mut block_pending_delta,
+                    );
                     let str_len = data.delete(
                         &mut display_line_out,
                         &mut offset_out,
@@ -2752,7 +2820,7 @@ pub async fn editor_display(
                             data.display_line(i),
                             byte_pos - prefix,
                             data.display_line_width(i),
-                            data.fixed,
+                            data.width,
                         );
 
                         view.paint_line = (i - (view.row_pos - SCREEN_BEGIN_ROW)).max(0);
@@ -2806,6 +2874,13 @@ pub async fn editor_display(
 
                 ch = igetch_t(term, &mut ins, MAX_USER_IDLE_TIME).await;
             }
+
+            block_pending_flush(
+                &mut block_begin,
+                &mut block_end,
+                &mut block_pending_at,
+                &mut block_pending_delta,
+            );
 
             if view_bulk == 1 {
                 // `editor.c:2480-2488` (`5da34eb`): the client went quiet, so the window is put back

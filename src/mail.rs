@@ -217,8 +217,9 @@ fn user_label(username: &str, nickname: &str) -> String {
 /// `mail_prepare_preview` (`:154`): the body's leading lines as one flat row. Rendered through LML
 /// at the caller's width, stripped of control sequences, then every newline and tab becomes a space,
 /// because the row it fills is one line tall.
-fn prepare_preview(preview: &str, width: i64, fixed: bool) -> String {
-    let mut bytes = lml::render(preview.as_bytes(), PREVIEW_BUF_LEN * 4, width, false, fixed);
+fn prepare_preview(preview: &str, width: i64, mode: impl Into<text::WidthMode>) -> String {
+    let mode = mode.into();
+    let mut bytes = lml::render(preview.as_bytes(), PREVIEW_BUF_LEN * 4, width, false, mode);
     // `snprintf(dst, dst_size, "%s", rendered)` (`:181`).
     bytes.truncate(PREVIEW_BUF_LEN - 1);
     text::str_filter(&mut bytes, true);
@@ -239,21 +240,27 @@ fn prepare_preview(preview: &str, width: i64, fixed: bool) -> String {
 /// character is never halved. The ellipsis goes in when the source still has bytes past the cut and
 /// still fits the row (`:252`); the row buffer is `char title_f[LINE_BUFFER_LEN]`, wide enough that
 /// the second half of that test always holds.
-fn format_title(subject: &str, preview: &str, max_width: i64, fixed: bool) -> String {
+fn format_title(
+    subject: &str,
+    preview: &str,
+    max_width: i64,
+    mode: impl Into<text::WidthMode>,
+) -> String {
+    let mode = mode.into();
     let raw = if !subject.is_empty() {
         let mut bytes = subject.as_bytes().to_vec();
         bytes.truncate(PREVIEW_BUF_LEN - 1);
         text::str_filter(&mut bytes, true);
         String::from_utf8_lossy(&bytes).into_owned()
     } else {
-        prepare_preview(preview, max_width, fixed)
+        prepare_preview(preview, max_width, mode)
     };
     let text = format!("● {raw}");
 
-    let ellipsis_width = text::display_width("……".as_bytes(), false, fixed) as i64;
+    let ellipsis_width = text::display_width("……".as_bytes(), false, mode) as i64;
     let avail_width = (max_width - ellipsis_width).max(0) as usize;
 
-    let split = text::split_line(text.as_bytes(), avail_width, false, fixed);
+    let split = text::split_line(text.as_bytes(), avail_width, false, mode);
     let len = split.bytes.min(text.len());
     let mut out = text[..len].to_string();
     if len < text.len() {
@@ -421,7 +428,7 @@ impl View {
             return;
         }
 
-        let fixed = term.fixed_width();
+        let fixed = term.width_mode();
         let now = session::now();
         let name_width = browse::name_field(session.display_nickname);
         let title_width = 59 - name_width;
@@ -620,9 +627,10 @@ fn row_line(
     display_nickname: bool,
     name_width: i64,
     title_width: i64,
-    fixed: bool,
+    mode: impl Into<text::WidthMode>,
     now: i64,
 ) -> String {
+    let mode = mode.into();
     // `:612-626`: a letter with no send time shows no date at all rather than the epoch.
     let str_time = if item.send_dt > 0 {
         browse::row_time(item.send_dt, now)
@@ -649,10 +657,9 @@ fn row_line(
         _ => None,
     }
     .unwrap_or_else(|| trunc_bytes(&item.subject, SUBJECT_BUF_LEN - 1));
-    let title = format_title(&display_subject, &item.preview, title_width, fixed);
+    let title = format_title(&display_subject, &item.preview, title_width, mode);
 
-    let pad =
-        browse::padding(name_width - text::display_width(name.as_bytes(), true, fixed) as i64);
+    let pad = browse::padding(name_width - text::display_width(name.as_bytes(), true, mode) as i64);
 
     format!(
         "  {seq:>7}\x1b[m {} {name}{} {str_time} {title}\x1b[m",
@@ -735,8 +742,9 @@ fn render_message(
     msg: &Message,
     session: &Session,
     cols: i64,
-    fixed: bool,
+    mode: impl Into<text::WidthMode>,
 ) -> Option<(Vec<u8>, text::Wrapped)> {
+    let mode = mode.into();
     let from_label = user_label(&msg.from_username, &msg.from_nickname);
     let to_label = user_label(&msg.to_username, &msg.to_nickname);
     let str_dt = if msg.send_dt > 0 {
@@ -771,7 +779,7 @@ fn render_message(
         lml::ARTICLE_CONTENT_MAX_LEN,
         cols,
         false,
-        fixed,
+        mode,
     );
 
     let mut buf = Vec::with_capacity(header.len() + rendered.len() + footer.len());
@@ -783,7 +791,7 @@ fn render_message(
         &buf,
         cols.max(0) as usize,
         true,
-        fixed,
+        mode,
         MAX_SPLIT_FILE_LINES + 1,
     );
     if lines.count() == 0 {
@@ -855,7 +863,7 @@ async fn read_item(
         let mut display_ret;
 
         loop {
-            let fixed = term.fixed_width();
+            let fixed = term.width_mode();
             let Some((buf, lines)) = render_message(&msg, session, term.cols() as i64, fixed)
             else {
                 tracing::error!("mail_render_message(mid={}) error", msg.mid);
@@ -1432,7 +1440,7 @@ pub async fn compose_to(
 
     let recipient_label = user_label(&to_username, &to_nickname);
 
-    let fixed = term.fixed_width();
+    let fixed = term.width_mode();
     let cols = term.cols() as i64;
     let mut subject = String::new();
     let mut title_input: Vec<u8> = Vec::new();

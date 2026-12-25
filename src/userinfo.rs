@@ -293,7 +293,7 @@ fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8
         USER_INTRO_MAX_LEN + 1,
         term.cols() as i64,
         false,
-        term.fixed_width(),
+        term.width_mode(),
     );
 
     let mut buf: Vec<u8> = Vec::with_capacity(USER_INFO_MAX_LEN);

@@ -478,13 +478,14 @@ impl std::fmt::Debug for Cached {
 
 impl Cached {
     /// The offset index in the shape [`text::Wrapped`] wants, for `screen::display_data`.
-    pub fn wrapped(&self, fixed: bool) -> text::Wrapped {
+    pub fn wrapped(&self, width: impl Into<text::WidthMode>) -> text::Wrapped {
+        let width = width.into();
         let offsets: Vec<u64> = self.line_offsets.iter().map(|&o| o as u64).collect();
         let widths = (0..self.line_total)
             .map(|i| {
                 let start = (self.line_offsets[i] as usize).min(self.data.len());
                 let end = (self.line_offsets[i + 1] as usize).min(self.data.len());
-                text::display_width(&self.data[start..end], true, fixed) as u32
+                text::display_width(&self.data[start..end], true, width) as u32
             })
             .collect();
         text::Wrapped { offsets, widths }

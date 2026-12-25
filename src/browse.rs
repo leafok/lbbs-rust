@@ -513,18 +513,23 @@ fn scan(
 
 /// The name column, `section_list_draw_items:182-187`: the nickname at half its field width,
 /// or the username at full width.
-pub fn name_column(article: &Article, display_nickname: bool) -> (&str, i64) {
+pub fn name_column(
+    article: &Article,
+    display_nickname: bool,
+    width: impl Into<text::WidthMode>,
+) -> (&str, i64) {
+    let width = width.into();
     if display_nickname {
         let field = NICKNAME_MAX_LEN as i64 / 2;
         (
             &article.nickname,
-            field - text::display_width(article.nickname.as_bytes(), true, false) as i64,
+            field - text::display_width(article.nickname.as_bytes(), true, width) as i64,
         )
     } else {
         (
             &article.username,
             USERNAME_MAX_LEN as i64
-                - text::display_width(article.username.as_bytes(), true, false) as i64,
+                - text::display_width(article.username.as_bytes(), true, width) as i64,
         )
     }
 }
@@ -634,7 +639,7 @@ pub struct RowEnv<'a> {
     pub favor: &'a FavorLog,
     pub display_nickname: bool,
     pub topic_tid: i32,
-    pub fixed: bool,
+    pub width: text::WidthMode,
     pub now: i64,
     /// `SCREEN_COLS` of the row, which the C row pads out to after its reset sequence.
     pub cols: usize,
@@ -645,11 +650,11 @@ pub struct RowEnv<'a> {
 pub fn row_line(article: &Article, sticky: bool, env: &RowEnv) -> String {
     let title = row_title(article);
     let cells = (59 - name_field(env.display_nickname)).max(0) as usize;
-    let split = text::split_line(title.as_bytes(), cells, true, env.fixed);
+    let split = text::split_line(title.as_bytes(), cells, true, env.width);
     let cut = split.bytes.min(title.len());
     let title = String::from_utf8_lossy(&title.as_bytes()[..cut]).into_owned();
 
-    let (name, budget) = name_column(article, env.display_nickname);
+    let (name, budget) = name_column(article, env.display_nickname, env.width);
     let pad = padding(budget);
     let color = topic_color(article, env.topic_tid);
     let favor = favor_column(article, env.favor);
@@ -658,7 +663,7 @@ pub fn row_line(article: &Article, sticky: bool, env: &RowEnv) -> String {
     let tail = env.cols.saturating_sub(
         14usize
             + name_field(env.display_nickname) as usize
-            + text::display_width(time.as_bytes(), true, env.fixed)
+            + text::display_width(time.as_bytes(), true, env.width)
             + split.display_len,
     );
     let att = if article.attachment_count > 0 {
@@ -955,7 +960,7 @@ impl Listing {
             favor: &session.favor,
             display_nickname: session.display_nickname,
             topic_tid: self.topic_tid,
-            fixed: term.fixed_width(),
+            width: term.width_mode(),
             now: session::now(),
             cols: term.cols(),
         };
@@ -2072,7 +2077,7 @@ impl Listing {
             }
 
             let ret = {
-                let lines = cached.wrapped(term.fixed_width());
+                let lines = cached.wrapped(term.width_mode());
                 let mut hooks = ReaderHooks {
                     session: &mut *session,
                     topic_mode: &mut self.topic_mode,
@@ -2133,7 +2138,7 @@ impl Listing {
         cache: &Cached,
         line_start: &mut i64,
     ) -> u32 {
-        let lines = cache.wrapped(term.fixed_width());
+        let lines = cache.wrapped(term.width_mode());
         let mut hooks = ReaderHooks {
             session,
             topic_mode: &mut self.topic_mode,
@@ -2381,7 +2386,7 @@ fn ex_dir_draw_page(
     let page_start = page_id * page_size;
     let page_end = menu.items.len().min(page_start + page_size);
     let title_width = SCREEN_COLS - 22;
-    let fixed = term.fixed_width();
+    let width = term.width_mode();
 
     screen::clrline(term, 4, term.rows().saturating_sub(1));
 
@@ -2426,7 +2431,7 @@ fn ex_dir_draw_page(
             term.print(&format!("{cursor} {:>7}  ", ""));
         }
 
-        let split = text::split_line(title_src.as_bytes(), title_width, true, fixed);
+        let split = text::split_line(title_src.as_bytes(), title_width, true, width);
         let cut = split.bytes.min(title_src.len());
         let title_cut = String::from_utf8_lossy(&title_src.as_bytes()[..cut]);
         let pad = title_width.saturating_sub(split.display_len);
@@ -2483,7 +2488,7 @@ fn ex_dir_draw_screen(
         .filter(|title| !title.is_empty())
         .unwrap_or("精华区");
     let title_width = SCREEN_COLS - 22;
-    let fixed = term.fixed_width();
+    let width = term.width_mode();
 
     screen::clearscr(term);
     screen::show_top(
@@ -2502,7 +2507,7 @@ fn ex_dir_draw_screen(
     );
 
     term.moveto(3, 0);
-    let header_title_len = text::display_width("文章标题".as_bytes(), true, fixed);
+    let header_title_len = text::display_width("文章标题".as_bytes(), true, width);
     term.print("\x1b[44;37m  \x1b[1;37m编  号\x1b[37m   \x1b[1;37m文章标题\x1b[37m");
     term.print(&" ".repeat(title_width.saturating_sub(header_title_len)));
     term.print(" \x1b[1;37m  日  期  \x1b[m");
@@ -2599,7 +2604,7 @@ async fn ex_article_display_once(
         line_start = line_start.min((cached.line_total as i64 - 1).max(0));
     }
 
-    let lines = cached.wrapped(term.fixed_width());
+    let lines = cached.wrapped(term.width_mode());
     let mut hooks = ExDirArticleHooks {
         session: &mut *session,
     };
@@ -3021,7 +3026,7 @@ pub async fn view_ex_article(term: &mut Terminal, session: &mut Session, param: 
             line_start = line_start.min((cache.line_total as i64 - 1).max(0));
         }
 
-        let lines = cache.wrapped(term.fixed_width());
+        let lines = cache.wrapped(term.width_mode());
         let mut hooks = ExArticleHooks { session };
         let mut ret = screen::display_data_ex(
             term,

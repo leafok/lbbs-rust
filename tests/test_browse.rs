@@ -680,11 +680,11 @@ fn the_name_column_is_the_nickname_at_half_its_width() {
     assert_eq!(name_field(false), USERNAME_MAX_LEN as i64);
     assert_eq!(name_field(true), (NICKNAME_MAX_LEN / 2) as i64);
 
-    let (name, budget) = name_column(&article, false);
+    let (name, budget) = name_column(&article, false, false);
     assert_eq!(name, "user100");
     assert_eq!(budget, USERNAME_MAX_LEN as i64 - 7);
 
-    let (name, budget) = name_column(&article, true);
+    let (name, budget) = name_column(&article, true, false);
     assert_eq!(name, "nick100");
     assert_eq!(budget, (NICKNAME_MAX_LEN / 2) as i64 - 7);
 }
@@ -700,7 +700,7 @@ fn a_pinned_row_replaces_the_number_with_the_notice_marker() {
         favor: &favor,
         display_nickname: false,
         topic_tid: -1,
-        fixed: false,
+        width: crate::text::WidthMode::Variable,
         now: NOW,
         cols: 80,
     };
@@ -741,7 +741,7 @@ fn a_post_with_attachments_shows_an_at_marker_after_the_time() {
         favor: &favor,
         display_nickname: false,
         topic_tid: -1,
-        fixed: false,
+        width: crate::text::WidthMode::Variable,
         now: NOW,
         cols: 80,
     };
@@ -1015,7 +1015,7 @@ async fn live_pages_tile_the_list_and_render_it() {
         favor: &favor,
         display_nickname: true,
         topic_tid: -1,
-        fixed: false,
+        width: crate::text::WidthMode::Variable,
         now: session::now(),
         cols: 80,
     };
@@ -2015,5 +2015,52 @@ async fn a_saved_position_whose_post_is_gone_is_forgotten() {
         session.aid_locations.get(&1),
         Some(&0),
         "the unreachable post is dropped from the saved positions"
+    );
+}
+
+/// C's #11: in a GBK session U+30FB is delivered as the narrow mapped dot, so the row that
+/// names a nickname carrying it shifts the title one column left compared with UTF-8 and two
+/// compared with the fixed-width measure.
+#[test]
+fn a_gbk_middle_dot_in_a_nickname_changes_the_title_column() {
+    let mut article = post(10);
+    article.username = "me".into();
+    article.nickname = "Leaf・重出江湖".into();
+    article.title = "Root Title".into();
+    let view_log = ViewLog::anonymous();
+    let favor = FavorLog::anonymous();
+    let mut env = RowEnv {
+        uid: 2,
+        view_log: &view_log,
+        favor: &favor,
+        display_nickname: true,
+        topic_tid: -1,
+        width: text::WidthMode::GbkVariable,
+        now: NOW,
+        cols: 80,
+    };
+
+    let line = row_line(&article, false, &env);
+    let title_at = line.find("Root Title").expect("title is drawn");
+    let prefix = &line[..title_at];
+    assert_eq!(
+        text::display_width(prefix.as_bytes(), true, text::WidthMode::GbkVariable),
+        43,
+        "the GBK middle-dot row puts the title after the two-column bullet: {line:?}"
+    );
+    assert_eq!(
+        text::display_width(prefix.as_bytes(), true, text::WidthMode::Fixed),
+        45,
+        "the narrow mapped glyph leaves one extra pad column over fixed-width measure"
+    );
+
+    env.width = text::WidthMode::Variable;
+    let utf8_line = row_line(&article, false, &env);
+    let utf8_at = utf8_line.find("Root Title").expect("title is drawn");
+    let utf8_prefix = &utf8_line[..utf8_at];
+    assert_eq!(
+        text::display_width(utf8_prefix.as_bytes(), true, text::WidthMode::Variable),
+        43,
+        "UTF-8 has one less pad column and counts the unmapped dot as two columns: {utf8_line:?}"
     );
 }

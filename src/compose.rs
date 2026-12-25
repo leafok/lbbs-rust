@@ -43,13 +43,14 @@ pub enum Outcome {
 /// `compose_quote_render` (`:25`): the body as a reader would have seen it in quote mode, with
 /// the ANSI stripped back off. C's `-1` is its `lml_render` failure, which a `Vec` return cannot
 /// reproduce (`crate::lml::render` documents the collapse).
-pub fn quote_render(content: &[u8], out_len: usize, fixed: bool) -> Vec<u8> {
+pub fn quote_render(content: &[u8], out_len: usize, mode: impl Into<text::WidthMode>) -> Vec<u8> {
+    let mode = mode.into();
     let mut out = lml::render(
         content,
         out_len,
         (MAX_EDITOR_DATA_LINE_LENGTH - 3) as i64,
         true,
-        fixed,
+        mode,
     );
     text::str_filter(&mut out, false);
 
@@ -63,8 +64,9 @@ pub fn quote_build(
     author_label: &str,
     full_quote: bool,
     out_len: usize,
-    fixed: bool,
+    mode: impl Into<text::WidthMode>,
 ) -> Option<Vec<u8>> {
+    let mode = mode.into();
     let mut out: Vec<u8> = format!("\n\n【 在 {author_label} 的大作中提到: 】\n").into_bytes();
     if out.len() >= out_len {
         tracing::error!("Format quote header error");
@@ -80,7 +82,7 @@ pub fn quote_build(
         quote_source,
         MAX_EDITOR_DATA_LINE_LENGTH - 2,
         false,
-        fixed,
+        mode,
         max_lines,
     );
     for index in 0..wrapped.count() {

@@ -144,7 +144,7 @@ pub async fn press_any_key_no_prompt(term: &mut Terminal, sec: u64) -> u32 {
 /// replaces the middle field with a blinking notice, whatever the screen had wanted to print there
 /// (`screen.c:1083-1100`).
 pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str, mail_notify: u32) {
-    let fixed = term.fixed_width();
+    let width = term.width_mode();
     let cols = term.cols() as i64;
 
     let mut middle_prefix = "";
@@ -166,12 +166,12 @@ pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str, mail
     // The left and middle widths are measured on the copy that gets printed — `strncpy`'d into the
     // field buffer and then cut to half of it — while the right one is still measured on the raw
     // string (`screen.c:1102-1116`), so an over-long date mis-pads the row.
-    let left_printed = truncate_cells(left, TOP_LEFT_CELLS, fixed);
-    let left_len = text::display_width(left_printed.as_bytes(), true, fixed) as i64;
-    let middle_printed = truncate_cells(middle_src, TOP_MIDDLE_CELLS, fixed);
-    let middle_len = text::display_width(middle_printed.as_bytes(), true, fixed) as i64;
-    let right_printed = truncate_cells(right, TOP_RIGHT_CELLS, fixed);
-    let right_len = text::display_width(right.as_bytes(), true, fixed) as i64;
+    let left_printed = truncate_cells(left, TOP_LEFT_CELLS, width);
+    let left_len = text::display_width(left_printed.as_bytes(), true, width) as i64;
+    let middle_printed = truncate_cells(middle_src, TOP_MIDDLE_CELLS, width);
+    let middle_len = text::display_width(middle_printed.as_bytes(), true, width) as i64;
+    let right_printed = truncate_cells(right, TOP_RIGHT_CELLS, width);
+    let right_len = text::display_width(right.as_bytes(), true, width) as i64;
 
     // At 80 columns the left half keeps its classic 44 columns and the right half the rest;
     // wider terminals scale the split so the date on the right stays near the edge
@@ -195,19 +195,19 @@ pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str, mail
 
 /// `show_bottom`: clock, message, user name and online time.
 pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64) {
-    let fixed = term.fixed_width();
+    let width = term.width_mode();
     let cols = term.cols() as i64;
 
     let now = chrono::Local::now();
     let str_time = now.format("%m/%d %H:%M %Z").to_string();
-    let len_str_time = text::display_width(str_time.as_bytes(), true, fixed);
+    let len_str_time = text::display_width(str_time.as_bytes(), true, width);
 
     // The message window scales with the terminal; at 80 columns it is the classic 23.
     let msg_cells = (23 * cols / 80).max(1) as usize;
-    let msg_printed = truncate_cells(msg, msg_cells, fixed);
-    let len_msg = text::display_width(msg.as_bytes(), true, fixed);
+    let msg_printed = truncate_cells(msg, msg_cells, width);
+    let len_msg = text::display_width(msg.as_bytes(), true, width);
 
-    let len_username = text::display_width(username.as_bytes(), true, fixed);
+    let len_username = text::display_width(username.as_bytes(), true, width);
 
     let uptime = chrono::DateTime::from_timestamp(now.timestamp() - login_tm, 0)
         .map(|dt| dt.naive_utc())
@@ -226,7 +226,7 @@ pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64
             uptime.minute()
         )
     };
-    let len_online = text::display_width(str_online.as_bytes(), true, fixed);
+    let len_online = text::display_width(str_online.as_bytes(), true, width);
 
     // The fixed decorations take 15 display columns: 时间[ ] 用户[ ][ ]. The gap is
     // `MAX(0, …)` in C (`screen.c:1179`), like the one in `show_top`.
@@ -387,7 +387,7 @@ pub async fn display_data_ex<H: PagerHooks + ?Sized>(
             );
             let mut buffer: Vec<u8> = raw.as_bytes().to_vec();
             buffer.truncate(LINE_BUFFER_LEN - 1);
-            let sp = text::split_line(&buffer, term.cols(), true, term.fixed_width());
+            let sp = text::split_line(&buffer, term.cols(), true, term.width_mode());
             let end = sp.bytes.min(buffer.len());
             let mut status = buffer[..end].to_vec();
             for _ in sp.display_len..term.cols() {
@@ -563,13 +563,14 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
     hooks: &mut H,
     data: &[u8],
     eof_exit: i32,
-    fixed: bool,
+    width: impl Into<text::WidthMode>,
 ) -> u32 {
+    let width = width.into();
     // The text is split at the classic width, as the shared-memory files were; a resize only
     // redraws the same lines from the one that was on top (`screen.c:1046-1059`). The base file
     // is cut with the widest measure because every reader may show it; its `.eaw` sibling only
     // ever reaches variable-width clients, so it is cut with the measure they use (`c94eedb`).
-    let lines = text::split_data_lines(data, SCREEN_COLS, true, fixed, MAX_SPLIT_FILE_LINES - 1);
+    let lines = text::split_data_lines(data, SCREEN_COLS, true, width, MAX_SPLIT_FILE_LINES - 1);
     let mut line_start: i64 = 0;
     loop {
         let mut ret = display_data_ex(
@@ -611,19 +612,8 @@ fn iscntrl(ch: u32) -> bool {
 }
 
 /// Cells charged for a multi-byte sequence: 2 in fixed mode, `wcwidth` otherwise.
-fn multibyte_cells(seq: &[u8], fixed: bool) -> usize {
-    if fixed {
-        return 2;
-    }
-    std::str::from_utf8(seq)
-        .ok()
-        .and_then(|s| s.chars().next())
-        .map(|c| {
-            unicode_width::UnicodeWidthChar::width(c)
-                .unwrap_or(0)
-                .max(0) as usize
-        })
-        .unwrap_or(1)
+fn multibyte_cells(seq: &[u8], width: text::WidthMode) -> usize {
+    text::multibyte_width(seq, seq.len(), width)
 }
 
 /// Read a multi-byte character continuing from a lead byte, as `igetch(100)` does.
@@ -690,13 +680,13 @@ pub async fn str_input_ex(
     echo: Echo,
     idle_limit: u64,
 ) -> Option<Vec<u8>> {
-    let fixed = term.fixed_width();
+    let width = term.width_mode();
     // `str_input` passes the byte size as the display budget, so cells and bytes share
     // one limit here just as they do in the original.
     let max_display_len = buf_size;
     let limit = buf_size.saturating_sub(1);
 
-    let sp = text::split_line(initial, max_display_len, false, fixed);
+    let sp = text::split_line(initial, max_display_len, false, width);
     let mut buffer = initial[..sp.bytes.min(initial.len())].to_vec();
     let mut offset = buffer.len();
     let mut display_len = sp.display_len;
@@ -738,7 +728,7 @@ pub async fn str_input_ex(
                 let Some(seq) = read_multibyte(term, ch).await else {
                     continue;
                 };
-                let wc_len = multibyte_cells(&seq, fixed);
+                let wc_len = multibyte_cells(&seq, width);
                 if offset + seq.len() > limit || display_len + wc_len > max_display_len {
                     term.bell();
                     let _ = term.flush().await;
@@ -847,17 +837,17 @@ async fn get_data_impl(
     idle_limit: u64,
     return_resize: bool,
 ) -> (Option<Vec<u8>>, bool) {
-    let fixed = term.fixed_width();
+    let width = term.width_mode();
     let limit = buf_size.saturating_sub(1);
     let bottom_row = row == term.rows();
 
-    let sp = text::split_line(initial, max_display_len, false, fixed);
+    let sp = text::split_line(initial, max_display_len, false, width);
     let mut bytes = initial[..sp.bytes.min(initial.len())].to_vec();
     bytes.truncate(limit);
     let mut cursor = sp.bytes.min(bytes.len());
     let mut len = bytes.len();
-    let mut display_len = text::display_width(&bytes, false, fixed);
-    let prompt_cells = text::display_width(prompt.as_bytes(), true, fixed);
+    let mut display_len = text::display_width(&bytes, false, width);
+    let prompt_cells = text::display_width(prompt.as_bytes(), true, width);
     let mut col_cur = col + prompt_cells + display_len;
 
     term.moveto(row, col);
@@ -918,7 +908,7 @@ async fn get_data_impl(
                         str_len += 1;
                         cursor -= 1;
                     }
-                    if multibyte_cells(&bytes[cursor..cursor + str_len], fixed) == 2 {
+                    if multibyte_cells(&bytes[cursor..cursor + str_len], width) == 2 {
                         display_len = display_len.saturating_sub(1);
                         col_cur = col_cur.saturating_sub(1);
                     }
@@ -960,7 +950,7 @@ async fn get_data_impl(
                 cursor -= 1;
                 if bytes[cursor] >= 0x80 {
                     let start = char_start(&bytes, cursor);
-                    if multibyte_cells(&bytes[start..cursor + 1], fixed) == 2 {
+                    if multibyte_cells(&bytes[start..cursor + 1], width) == 2 {
                         col_cur = col_cur.saturating_sub(1);
                     }
                     cursor = start;
@@ -972,7 +962,7 @@ async fn get_data_impl(
                 let mut str_len = 1usize;
                 if bytes[cursor] & 0x80 != 0 {
                     str_len = key::utf8_seq_len(bytes[cursor]).min(len - cursor);
-                    if multibyte_cells(&bytes[cursor..cursor + str_len], fixed) == 2 {
+                    if multibyte_cells(&bytes[cursor..cursor + str_len], width) == 2 {
                         col_cur += 1;
                     }
                 }
@@ -995,7 +985,7 @@ async fn get_data_impl(
                 let Some(seq) = read_multibyte(term, ch).await else {
                     continue;
                 };
-                let wc_len = multibyte_cells(&seq, fixed);
+                let wc_len = multibyte_cells(&seq, width);
                 if len + seq.len() > limit || display_len + wc_len > max_display_len {
                     term.bell();
                     continue;

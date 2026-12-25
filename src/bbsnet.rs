@@ -727,7 +727,10 @@ impl Codec {
     fn to_remote(&self, utf8: &[u8]) -> Vec<u8> {
         match self.remote {
             Charset::Utf8 => utf8.to_vec(),
-            Charset::Gbk => GBK.encode(&String::from_utf8_lossy(utf8)).0.into_owned(),
+            Charset::Gbk => {
+                let mapped = crate::term::legacy_gbk_bytes(utf8);
+                GBK.encode(&String::from_utf8_lossy(&mapped)).0.into_owned()
+            }
         }
     }
 

@@ -401,12 +401,12 @@ impl Session {
             // ".eaw" sibling when one was installed (`c94eedb`); the base file stays the one cut
             // with the widest measure.
             let mut name = filename.to_string();
-            let mut fixed = crate::text::WIDTH_MODE_WIDEST;
+            let mut width = crate::text::WidthMode::Fixed;
             if !term.fixed_width() {
                 let variant = format!("{filename}{}", crate::paths::FILE_VARIANT_SUFFIX);
                 if self.root.join(&variant).exists() {
                     name = variant;
-                    fixed = false;
+                    width = term.width_mode();
                 }
             }
             let path = self.root.join(&name);
@@ -418,7 +418,7 @@ impl Session {
                 }
             };
 
-            screen::display_file(term, self, &data, eof_exit, fixed).await
+            screen::display_file(term, self, &data, eof_exit, width).await
         })
     }
 

@@ -696,3 +696,32 @@ fn rewrite_reply_title_collapses_repeated_prefixes() {
     assert_eq!(rewrite_reply_title("Plain", 6).as_deref(), Some("Plain"));
     assert_eq!(rewrite_reply_title("Plain", 5), None);
 }
+
+#[test]
+fn gbk_output_measures_the_mapped_middle_dot_as_one_column() {
+    const GBK: WidthMode = WidthMode::GbkVariable;
+    let dot = "\u{30fb}";
+    assert_eq!(display_width(dot.as_bytes(), false, VAR), 2);
+    assert_eq!(display_width(dot.as_bytes(), false, GBK), 1);
+
+    let middle_dot = "渺小・测试";
+    assert_eq!(display_width(middle_dot.as_bytes(), false, VAR), 10);
+    assert_eq!(display_width(middle_dot.as_bytes(), false, GBK), 9);
+
+    let nick = "Leaf・重出江湖";
+    assert_eq!(display_width(nick.as_bytes(), false, VAR), 14);
+    assert_eq!(display_width(nick.as_bytes(), false, GBK), 13);
+
+    let src = "A・B".as_bytes();
+    let split = split_line(src, 2, false, VAR);
+    assert_eq!(split.bytes, 1, "UTF-8 wrapping stops before the wide dot");
+    let split = split_line(src, 2, false, GBK);
+    assert_eq!(split.bytes, 4, "GBK wrapping includes A and the mapped dot");
+    assert_eq!(split.display_len, 2);
+
+    assert_eq!(
+        display_width(middle_dot.as_bytes(), false, WidthMode::Fixed),
+        10,
+        "explicit fixed-width mode still counts every multi-byte character as two"
+    );
+}

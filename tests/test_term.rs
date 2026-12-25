@@ -868,3 +868,71 @@ async fn a_flush_ends_a_half_crlf_pair() {
         "input after the flush continues"
     );
 }
+
+#[tokio::test]
+async fn gbk_output_maps_the_legacy_middle_dot_and_dash() {
+    let (mut term, mut client) = session();
+    term.set_charset(Charset::Gbk);
+    term.print("A・B");
+    term.flush().await.unwrap();
+    let mut buf = vec![0u8; 32];
+    let n = client.read(&mut buf).await.unwrap();
+    assert_eq!(&buf[..n], &[b'A', 0xa1, 0xa4, b'B']);
+
+    term.print("A\u{2015}B");
+    term.flush().await.unwrap();
+    let n = client.read(&mut buf).await.unwrap();
+    assert_eq!(&buf[..n], &[b'A', 0xa1, 0xaa, b'B']);
+}
+
+#[test]
+fn legacy_gbk_mapping_preserves_control_pairs_and_incomplete_tails() {
+    assert_eq!(
+        legacy_gbk_bytes(&[0xff, b'A', 0xe3, 0x83, 0xbb]),
+        vec![0xff, b'A', 0xc2, 0xb7]
+    );
+    // A sequence split at the end of the buffer is left for the next chunk.
+    assert_eq!(
+        legacy_gbk_bytes(&[0xe6, 0xb5, 0x8b, 0xe3, 0x83]),
+        vec![0xe6, 0xb5, 0x8b, 0xe3, 0x83]
+    );
+    // Without the flag the terminal leaves these characters alone; the helper itself maps
+    // every complete occurrence.
+    assert_eq!(
+        legacy_gbk_bytes("\u{30fb}\u{2015}".as_bytes()),
+        "\u{00b7}\u{2014}".as_bytes()
+    );
+}
+
+#[test]
+fn gbk_variable_width_mode_changes_the_middle_dot() {
+    let (mut term, _client) = session();
+    term.set_fixed_width(false);
+    assert_eq!(term.width_mode(), crate::text::WidthMode::Variable);
+    assert_eq!(term.width("・".as_bytes(), false), 2);
+
+    term.set_charset(Charset::Gbk);
+    assert_eq!(term.width_mode(), crate::text::WidthMode::GbkVariable);
+    assert_eq!(term.width("・".as_bytes(), false), 1);
+
+    term.set_fixed_width(true);
+    assert_eq!(term.width_mode(), crate::text::WidthMode::Fixed);
+    assert_eq!(term.width("・".as_bytes(), false), 2);
+}
+
+#[tokio::test]
+async fn a_split_legacy_middle_dot_is_mapped_when_its_tail_arrives() {
+    let (mut term, mut client) = session();
+    term.set_charset(Charset::Gbk);
+    // `测` followed by the first two bytes of U+30FB; the complete prefix converts now.
+    term.print_bytes(&[0xe6, 0xb5, 0x8b, 0xe3, 0x83]);
+    term.flush().await.unwrap();
+    let mut buf = vec![0u8; 32];
+    let n = client.read(&mut buf).await.unwrap();
+    assert_eq!(&buf[..n], GBK.encode("测").0.as_ref());
+
+    term.print_bytes(&[0xbb]);
+    term.flush().await.unwrap();
+    let n = client.read(&mut buf).await.unwrap();
+    assert_eq!(&buf[..n], &[0xa1, 0xa4]);
+}

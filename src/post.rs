@@ -344,7 +344,7 @@ pub async fn article_post(
         return Ok(false);
     }
 
-    let fixed = term.fixed_width();
+    let fixed = term.width_mode();
     let mut data = editor::EditorData::load(b"", fixed, term.cols());
     // `p_article_new->title`, which the header shows and the `INSERT` stores, and
     // `title_input`, the bytes the prompt holds between the two.
@@ -585,7 +585,7 @@ pub async fn article_modify(
         return Ok(false);
     }
 
-    let fixed = term.fixed_width();
+    let fixed = term.width_mode();
     let Some(row) = db::editable_content(&session.state.db, aid, true).await? else {
         tracing::error!("Article content not found (aid={aid})");
         return Ok(false);
@@ -729,7 +729,7 @@ pub async fn article_reply(
         return Ok(false);
     }
 
-    let fixed = term.fixed_width();
+    let fixed = term.width_mode();
     let mut title: Vec<u8> = Vec::new();
     let mut title_input = format!("Re: {}", target.title).into_bytes();
     // The prefilled title is cut to what the prompt can show before it is ever drawn (`:744`).

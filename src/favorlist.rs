@@ -280,7 +280,7 @@ impl View {
     fn draw_items(&self, term: &mut Terminal, session: &Session) {
         screen::clrline(term, FIRST_ROW, term.rows() - 1);
 
-        let fixed = term.fixed_width();
+        let fixed = term.width_mode();
         let now = session::now();
         let display_sname = session.display_sname;
 
@@ -481,9 +481,10 @@ fn row_line(
     display_sname: bool,
     view_log: &ViewLog,
     uid: i32,
-    fixed: bool,
+    mode: impl Into<text::WidthMode>,
     now: i64,
 ) -> String {
+    let mode = mode.into();
     let article = &row.article;
     let field = if display_sname {
         SECTION_NAME_MAX_LEN as i64
@@ -495,11 +496,11 @@ fn row_line(
     } else {
         article.username.as_str()
     };
-    let pad = browse::padding(field - text::display_width(name.as_bytes(), true, fixed) as i64);
+    let pad = browse::padding(field - text::display_width(name.as_bytes(), true, mode) as i64);
 
     let title = row_title(article);
     let cells = (59 - field).max(0) as usize;
-    let split = text::split_line(title.as_bytes(), cells, true, fixed);
+    let split = text::split_line(title.as_bytes(), cells, true, mode);
     let cut = split.bytes.min(title.len());
     let title = String::from_utf8_lossy(&title.as_bytes()[..cut]).into_owned();
 
