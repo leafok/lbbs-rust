@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The body of one interactive session, ported from `src/bbs_main.c`.
 //!
 //! C runs this in a forked child that inherits the daemon's read-only shared memory, so the

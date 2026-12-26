@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! 糖糖: the game money the chicken game buys food with, kept in `user_pubinfo.game_money`.
 //!
 //! Port of `utils/game/money.c` — `money_balance` (`:23-26`), `money_deposit` (`:28-116`),

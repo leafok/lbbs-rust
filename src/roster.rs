@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The people on the board: `src/user_list.c` and `src/user_stat.c`.
 //!
 //! [`Roster`], [`OnlineList`] and [`UserStatMap`] are the three tables the C daemon keeps in

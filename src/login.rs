@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Login and authentication, ported from `src/login.c`.
 //!
 //! The shape of the C module is kept: three prompts, a credential check in one

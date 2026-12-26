@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The board in memory: `src/section_list.c`.
 //!
 //! The C daemon keeps three shared-memory regions for this — an append-only arena of

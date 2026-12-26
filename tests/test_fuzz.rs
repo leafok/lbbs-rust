@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Fuzz targets for the modules `tests/fuzz/run.sh` exercises, mirroring the five C drivers
 //! under `tests/fuzz/fuzz_*.c`: LML rendering, WebSocket frame parsing, the telnet filter and
 //! charset converter, bad-word matching, and the text measurement/SGR helpers.

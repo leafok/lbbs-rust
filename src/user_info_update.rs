@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The two texts a reader edits about themselves: the introduction and one of three signatures.
 //!
 //! Port of `src/user_info_update.c` — `user_intro_edit` (`:38-199`) and `user_sign_edit`

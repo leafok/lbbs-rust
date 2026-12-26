@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 use super::*;
 use crate::term::key::{KEY_CONTROL, KEY_F1, KEY_INS, KEY_NULL};
 use crate::term::{ByteIo, Pipe};

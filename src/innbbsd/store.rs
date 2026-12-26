@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! `innbbsd_store.c`: shared article ingestion for the passive listener and the active pull:
 //! header interpretation, charset conversion, `article_store` writes and the `innd_log` /
 //! `innd_conf` bookkeeping.

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Badword filter, ported from `src/bwf.c`.
 //!
 //! The C implementation reads one PCRE pattern per line, joins them into a single

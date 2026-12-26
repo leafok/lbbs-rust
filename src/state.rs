@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The state one daemon process serves its clients from.
 //!
 //! The C original splits this across four shared-memory segments (`section_list`,

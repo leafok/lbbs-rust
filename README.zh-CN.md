@@ -134,6 +134,10 @@ sudo make uninstall PREFIX=/usr/local/lbbs
 NNTP 桥模块，`src/bin/` 放可执行文件入口，测试在 `tests/` 下按模块一文件。行为和 C 看起来不同时，
 先读该模块开头的注释。
 
+## 版权信息
+
+Copyright (C) 2026 Ling YE <leaflet@leafok.com>
+
 ## 许可证
 
 GPL-3.0-or-later。

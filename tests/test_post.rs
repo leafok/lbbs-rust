@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 use super::*;
 
 /// The two `char title_input[...]` arrays, sized the way C declared them: `sizeof` a string

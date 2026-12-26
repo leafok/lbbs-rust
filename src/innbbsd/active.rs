@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! `innbbsd.c`: the active round — register op-log events, send the pending outbound queue to the
 //! upstream server, keep the watermark and retry budget, and pull the subscribed groups.
 

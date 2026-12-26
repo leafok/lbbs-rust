@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Client, process and fake-site helpers for the real daemon E2E test
 //! (`tests/test_e2e_bbsd.rs`). This mirrors the helpers of `tests/test_e2e_bbsd.c`: a telnet
 //! reader, a WebSocket frame client, a russh password client, a fake remote site for the station

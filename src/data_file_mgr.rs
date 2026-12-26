@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! 数据文件管理: the eight fixed texts of the site, picked by number and edited in place.
 //!
 //! Port of `src/data_file_mgr.c` — `data_file_mgr` (`:58-258`) — reached from the top menu's

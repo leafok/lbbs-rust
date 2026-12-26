@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The link page of one text document — a port of `src/link_page.c`.
 //!
 //! `(F5)`-style attachment viewing is a web thing; the terminal server instead keeps a pager over

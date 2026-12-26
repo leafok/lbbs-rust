@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Rust port of LBBS, the LeafOK telnet/SSH BBS client server.
 //!
 //! Layout follows the original `src/` modules where the mapping is one to one, and

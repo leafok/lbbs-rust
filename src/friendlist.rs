@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The friend list screen.
 //!
 //! Port of `src/user_friend_display.c` (v1.14.2): the shared user-list engine in

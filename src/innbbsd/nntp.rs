@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! `innbbsd_nntp.c`: NNTP wire primitives (buffers only: no socket, no database).
 
 use super::{CHARSET_BUF_LEN, HEADER_LINE_MAX};

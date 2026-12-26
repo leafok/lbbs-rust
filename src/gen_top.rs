@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The two top-ten files, ported from `utils/bin/gen_top.php`.
 //!
 //! `var/bbs_top.txt` (`:11`) is the text the `T`op menu item pages through and `data_files_startup`

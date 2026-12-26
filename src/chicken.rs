@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! 电子小鸡: the pocket chicken one user raises in a file under their own uid, reached from the
 //! top menu's `【 电子小鸡 】` item.
 //!

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! `innbbsd` — the standalone NNTP bridge (`utils/innbbsd/innbbsd_main.c`).
 
 use std::process::ExitCode;

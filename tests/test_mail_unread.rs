@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Tests for [`crate::mail_unread`], covering the semantics of `tests/test_mail_unread_db.c`
 //! without its shared-memory pool: the map itself is a value here.
 

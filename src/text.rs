@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Display-width aware text splitting, ported from `src/str_process.c`.
 //!
 //! The C original reads the global `UTF8_fixed_width`; because that value is chosen

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! One user's profile screen, and the search that reaches it.
 //!
 //! Port of `src/user_info_display.c` (192 lines) and of `user_list_search`

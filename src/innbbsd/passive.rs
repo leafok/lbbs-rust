@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! `innbbsd_passive.c`: the NNTP passive listener (`innd_port`): per-connection state machine,
 //! access gating and IHAVE/TAKETHIS ingestion.
 //!

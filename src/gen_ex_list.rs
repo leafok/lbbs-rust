@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The digest trees under `var/gen_ex/`, ported from `utils/bin/gen_ex_list.php`.
 //!
 //! One file per board, named by its `SID` (`:117`), holding a `%menu M_EX_<sid>_<fid>` block for

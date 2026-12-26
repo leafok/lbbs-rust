@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 use super::*;
 
 /// `sun_path` read back as bytes, which is what the address was built from. `libc` is a

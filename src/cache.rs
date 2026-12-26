@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The article cache — a port of `src/article_cache.c`.
 //!
 //! The web application owns the `article` table; the terminal server cannot render a body from

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! `var/menu_merged.conf`, ported from `utils/bin/gen_section_menu.php`.
 //!
 //! The file the daemon actually reads is the hand-written `conf/menu.conf` (`:12`) with six

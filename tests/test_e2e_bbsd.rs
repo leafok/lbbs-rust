@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 #![cfg(unix)]
 //! End-to-end tester for the running daemon, ported from `tests/test_e2e_bbsd.c` (v1.14.1).
 //!

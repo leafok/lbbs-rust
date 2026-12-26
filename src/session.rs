@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! One client session's user environment.
 //!
 //! The C daemon keeps this in process globals — `BBS_username`, `BBS_nickname`,

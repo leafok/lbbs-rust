@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Screen primitives ported from `src/screen.c`: cursor control, the pager, the header
 //! and footer rows, and the two line editors.
 //!

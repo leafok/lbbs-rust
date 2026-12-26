@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The quoting and editor-prompt helpers a composed message shares — a port of `src/compose.c`.
 //!
 //! A reply to an article and a private letter quote their source the same way and then hand the

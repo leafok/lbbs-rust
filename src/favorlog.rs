@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Which threads this reader starred, including the stars not yet written.
 //!
 //! Mirrors `src/article_favor.c`. Like [`crate::viewlog`] this is a sorted saved set plus a

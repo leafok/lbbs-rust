@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! User privileges, ported from `src/user_priv.c` and `include/user_priv.h`.
 //!
 //! One record per session answers two questions: *what may this user do at all*

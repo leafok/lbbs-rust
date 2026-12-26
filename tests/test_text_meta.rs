@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Tests for [`crate::text_meta`], mirroring `tests/test_text_meta.c`.
 
 use std::fs;

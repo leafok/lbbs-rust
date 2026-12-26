@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 use super::*;
 
 /// BBS_user_limit_per_page, the grid the C screens used before the page became a window.

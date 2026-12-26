@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Session-local ordered id set with XOR incremental changes.
 //!
 //! Port of `src/xor_id_list.c` (v1.14.2). The same engine backs article favorites and the

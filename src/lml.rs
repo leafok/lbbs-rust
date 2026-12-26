@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The LML markup renderer — a port of `src/lml.c`.
 //!
 //! LML is the BBCode-ish dialect the web side stores article bodies in: `[b]`, `[color red]`,

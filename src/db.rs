@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! MySQL access: the connection bootstrap of `src/database.c` plus the statements the
 //! server issues, transcribed from `reference/sql_inventory.md`.
 //!

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Command line, daemonization and server-root derivation, mirroring `src/main.c` and
 //! `init_daemon()` from `src/init.c`.
 //!

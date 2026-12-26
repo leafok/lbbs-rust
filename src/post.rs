@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The write path of a board — a port of `src/article_del.c`, `src/article_post.c` and
 //! `src/article_op.c`.
 //!

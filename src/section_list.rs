@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The class/section hierarchy the batch generators walk, ported from
 //! `utils/lib/section_list.inc.php` — `load_section_list` (`:3-71`), whose SQL is `:7-13` and
 //! whose grouping is `:29-65`.

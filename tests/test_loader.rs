@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 use super::*;
 use crate::paths::{ARTICLE_TITLE_MAX_LEN, MASTER_LIST_BYTES, NICKNAME_MAX_LEN, USERNAME_MAX_LEN};
 

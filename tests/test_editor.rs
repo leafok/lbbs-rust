@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 use super::*;
 use crate::paths::{SCREEN_COLS, SCREEN_ROWS};
 use crate::term::{ByteIo, ExitWatch, Pipe, ScreenSize, Terminal};

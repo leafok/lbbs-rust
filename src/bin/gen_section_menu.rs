@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! `gen_section_menu` — `php utils/bin/gen_section_menu.php` as a binary: `conf/menu.conf` plus
 //! the board and digest menus read from the database, as `var/menu_merged.conf`.
 use std::process::ExitCode;

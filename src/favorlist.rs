@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The 我收藏的主题 page: the threads this reader starred, one row each.
 //!
 //! Port of `src/article_favor_display.c` — the screen `article_favor_draw_screen` (`39`),

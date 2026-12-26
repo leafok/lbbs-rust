@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The private-mail boxes — a port of `src/mail.c`.
 //!
 //! Three screens share one list driver: the inbox, the sent box and the replies to your own

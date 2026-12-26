@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! IP address masking, ported from `src/ip_mask.c`.
 //!
 //! One function, used for two jobs: privacy (show `1.2.x.x` to other users) and the

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 use super::*;
 use crate::paths::MAX_SPLIT_FILE_LINES;
 use crate::term::{ByteIo, Pipe, telnet_pair};

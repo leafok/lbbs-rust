@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The menu subsystem: the `menu.conf` grammar, the layout pass, and the cursor navigation.
 //!
 //! Port of `src/menu.c` (`load_menu`, `display_menu_cursor`, `display_menu_current_page`,

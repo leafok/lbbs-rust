@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The SSH front end, ported from the libssh callbacks in `src/net_server.c`.
 //!
 //! C `fork_server()`s as soon as an SSH connection is accepted, then runs the whole protocol in

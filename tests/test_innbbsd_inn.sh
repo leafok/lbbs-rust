@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Ling YE <leaflet@leafok.com>
 #
 # Real INN -> innbbsd -> BBS and BBS -> innbbsd -> INN regression.
 # Requires a running INN, nntpsend/innxmit configured for site "innbbsd",

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The accounts this reader marked as friends.
 //!
 //! Port of `src/user_friend.c` (v1.14.2), which is a thin view over [`crate::idlist::IdList`]:

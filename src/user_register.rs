@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Terminal user registration, ported from `src/user_register.c` (v1.14.2).
 //!
 //! The login prompt's `new` account (and the SSH username `new`) runs this form. A successful

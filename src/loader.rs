@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The background loader, ported from `src/section_list_loader.c`.
 //!
 //! The C original keeps the pools current in a dedicated child process: `main.c:439-504`

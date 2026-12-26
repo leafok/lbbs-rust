@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Reserved-word regular-expression filter, ported from `src/deny_reg.c` (v1.14.2).
 //!
 //! The file holds one extra caseless pattern per line. Registration also asks three fixed

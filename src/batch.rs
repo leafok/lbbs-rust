@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! What the three batch generators have in common, ported from `utils/lib/db_open.inc.php`
 //! (`:4-33` `db_open`, `:35-43` the connect-and-die step) and from the lines the scripts repeat.
 //!

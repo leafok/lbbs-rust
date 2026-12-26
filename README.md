@@ -141,6 +141,10 @@ Layout follows C: `src/*.rs` mirrors `src/*.c`, `src/term/` and `src/innbbsd/` g
 bridge modules, `src/bin/` holds the binaries, and tests live one file per module under `tests/`.
 When something looks different from C, read the module's header comment first.
 
+## Copyright
+
+Copyright (C) 2026 Ling YE <leaflet@leafok.com>
+
 ## License
 
 GPL-3.0-or-later.

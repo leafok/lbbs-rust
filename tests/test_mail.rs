@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Tests for the pure helpers of [`crate::mail`]: labels, list rows and the rendered letter.
 
 use super::*;

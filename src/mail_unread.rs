@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The newest unread letter per user and type — a port of `src/mail_unread.c`.
 //!
 //! One map serves the whole server: the loader fills it from `bbs_msg` at startup

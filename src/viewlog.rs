@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! What this reader has already seen.
 //!
 //! Mirrors `src/article_view_log.c`: the board listing marks a thread `n` when it has new

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! `conf/bbsd.conf` loader, ported from `load_conf()` in `src/init.c:64-336`.
 //!
 //! The C parser tokenises on `" \t\r\n"`, so the live file's CRLF line endings are tolerated;

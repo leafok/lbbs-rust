@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The site shuttle: the station list behind `@RunMBEM` and the relay that carries a session
 //! through to the station picked from it.
 //!

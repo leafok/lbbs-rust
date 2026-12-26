@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The board article list, and the reader it opens.
 //!
 //! Port of `src/section_list_display.c` plus the six list queries of

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Logging, mirroring `src/log.c`.
 //!
 //! The C server keeps two `FILE`s opened in append mode — `fp_common_log` for `log_common()`

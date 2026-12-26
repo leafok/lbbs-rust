@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The accept loops of `src/net_server.c`, with the fork replaced by a task.
 //!
 //! C listens on one socket (or two: telnet and SSH behind the same `epoll`), and for every
