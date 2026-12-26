@@ -16,7 +16,7 @@ const LOG_FILE_ERROR: &str = "log/innbbsd_error.log";
 
 fn app_info() -> String {
     format!(
-        "innbbsd {INNBBSD_VERSION} build ({})",
+        "innbbsd-rust {INNBBSD_VERSION} build ({})",
         std::env::consts::ARCH
     )
 }
@@ -57,7 +57,7 @@ fn parse_args(args: &[String]) -> Result<Result<Opts, ExitCode>, ()> {
             }
             "-v" | "--version" => {
                 eprintln!("{}", app_info());
-                eprintln!("Copyright (C) 2004-2026  Ling YE <leaflet@leafok.com>");
+                eprintln!("Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>");
                 return Ok(Err(ExitCode::SUCCESS));
             }
             "--check" => {
