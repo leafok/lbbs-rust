@@ -59,8 +59,8 @@ use crate::text;
 /// `db_open.inc.php:14-15` plus `:41` — `echo ("Mysqli connection error: " . …)` and
 /// `exit(-1)`, and the same `-1` every script used for `Invalid usage` and for an uncaught error.
 pub const EXIT_FATAL: i8 = -1;
-/// `exit(-2)`: `gen_top.php:44`'s query failure, `gen_ex_list.php:139`'s, and the menu file
-/// `gen_section_menu.php:19` could not read.
+/// `exit(-2)`: `gen_top.php:67`'s query failure, `gen_ex_list.php:132`'s, and the menu file
+/// `gen_section_menu.php:42` could not read.
 pub const EXIT_QUERY: i8 = -2;
 /// `exit(-3)`, the failures one step further out: `gen_section_menu.php:108`'s and `:253`'s
 /// section lists, `gen_ex_list.php:149`'s `UPDATE`, and `gen_top.php:31`'s data-dir mkdir.
@@ -330,7 +330,7 @@ pub fn pad(width: i64, used: i64) -> Result<String, Failure> {
     Ok(" ".repeat(times as usize))
 }
 
-/// `addslashes` (`gen_section_menu.php:105`): the item text is written into a `"`-quoted field of
+/// `addslashes` (`gen_section_menu.php:128`): the item text is written into a `"`-quoted field of
 /// the menu file, and these are the four bytes PHP backslash-escapes.
 pub fn addslashes(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

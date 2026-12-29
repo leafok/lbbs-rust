@@ -38,7 +38,7 @@ fn class_field_is_bracketed_and_padded_to_ten_cells() {
 
 #[test]
 fn class_title_lays_count_name_and_bracket_out() {
-    // `gen_section_menu.php:98-100`: `5 - intval(log10(12))` is four spaces, and the class
+    // `gen_section_menu.php:126-128`: `5 - intval(log10(12))` is four spaces, and the class
     // name is padded on its raw byte length, so `Test` leaves twenty-eight spaces.
     assert_eq!(
         class_title(12, "Test", "水区").unwrap(),

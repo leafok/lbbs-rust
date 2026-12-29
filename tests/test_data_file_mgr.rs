@@ -8,12 +8,13 @@ use std::time::Duration;
 /// The editor's leave key, which is what the prompt after it is answered with.
 const CTRL_W: u8 = 0x17;
 
-/// A site root with nothing in it but the directories the eight paths need.
+/// A site root with nothing in it but the directories the eleven paths need: the screens under
+/// `var/data`, the configuration files under `conf/`.
 fn root(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("lbbs-datamgr-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("data")).unwrap();
-    std::fs::create_dir_all(root.join("conf")).unwrap();
+    std::fs::create_dir_all(root.join(DATA_WELCOME()).parent().unwrap()).unwrap();
+    std::fs::create_dir_all(root.join(CONF_BBSNET()).parent().unwrap()).unwrap();
     root
 }
 
@@ -66,12 +67,11 @@ async fn a_number_past_the_list_is_answered_with_the_list() {
         std::fs::read(root.join(DATA_WELCOME())).unwrap(),
         "欢迎回来\n".as_bytes()
     );
-    assert!(!root.join(format!("{DATA_WELCOME()}.user")).exists());
     std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// An entry that is not a file on this site — the shuttle configuration of the last row — is
-/// C's second `return REDRAW`, with `open(data_file_list[i].path)` named in the log.
+/// C's second `return REDRAW` (`data_file_mgr.c:89-92`), with `open(data_file_list[i].path)` named in the log.
 #[tokio::test]
 async fn a_file_that_is_not_there_writes_nothing() {
     let root = root("missing");
@@ -79,37 +79,28 @@ async fn a_file_that_is_not_there_writes_nothing() {
 
     let screen = run(&root, &[b"11\r"]).await;
     assert!(!screen.contains("再编辑"), "{screen}");
-    assert!(!root.join("conf/bbsnet.conf.user").exists());
+    assert!(!root.join(CONF_BBSNET()).exists());
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// The `.user` copy is the one that opens, and `(C)` leaves both files alone.
+/// A directory where a data file should be, C's case #8, is refused at the same `open` before
+/// the editor — here `read` answers the way C's `mmap` does.
 #[tokio::test]
-async fn the_users_copy_is_the_one_opened() {
-    let root = root("user-copy");
-    std::fs::write(root.join(DATA_WELCOME()), "PACKAGED\n").unwrap();
-    std::fs::write(root.join(format!("{DATA_WELCOME()}.user")), "USERCOPY\n").unwrap();
+async fn a_directory_is_refused_like_a_missing_file() {
+    let root = root("directory");
+    std::fs::create_dir(root.join(CONF_BWF())).unwrap();
 
-    let screen = run(&root, &[b"1\r", &[CTRL_W], b"C", b" "]).await;
-    assert!(screen.contains("USERCOPY"), "{screen}");
-    assert!(!screen.contains("PACKAGED"), "{screen}");
-    assert!(screen.contains("取消更改..."), "{screen}");
-    assert_eq!(
-        std::fs::read(root.join(DATA_WELCOME())).unwrap(),
-        b"PACKAGED\n"
-    );
-    assert_eq!(
-        std::fs::read(root.join(format!("{DATA_WELCOME()}.user"))).unwrap(),
-        b"USERCOPY\n"
-    );
+    let screen = run(&root, &[b"10\r"]).await;
+    assert!(!screen.contains("再编辑"), "{screen}");
+    assert!(root.join(CONF_BWF()).is_dir());
     std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// The whole round trip: `(S)` before anything has been previewed is not an answer, `CR`
-/// previews what the editor holds, `ESC` leaves the pager, and `(S)` after that writes both
-/// copies and says a reload is what makes it count.
+/// previews what the editor holds, `ESC` leaves the pager, and `(S)` after that writes the one
+/// file of the table and says a reload is what makes it count.
 #[tokio::test]
-async fn a_saved_edit_lands_on_both_copies() {
+async fn a_saved_edit_lands_on_the_listed_file() {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
@@ -135,20 +126,17 @@ async fn a_saved_edit_lands_on_both_copies() {
         "{screen}"
     );
 
-    let packaged = std::fs::read(root.join(DATA_WELCOME())).unwrap();
-    let user = std::fs::read(root.join(format!("{DATA_WELCOME()}.user"))).unwrap();
-    assert_eq!(packaged, user);
-    let text = String::from_utf8_lossy(&packaged).into_owned();
+    let saved = std::fs::read(root.join(DATA_WELCOME())).unwrap();
+    let text = String::from_utf8_lossy(&saved).into_owned();
     assert!(
         text.contains("HELLO") && text.contains("欢迎回来"),
         "{text:?}"
     );
 
     // The mode `0640` is what C asks `open` for, and a mode argument only counts on create:
-    // the packaged file that was already there keeps the `0600` it was given, and the `.user`
-    // copy the page creates is the one that answers `0640` — minus whatever the harness umask
-    // takes off it, which is why the world bits are what the test asks for. There is no mode
-    // to ask on Windows, so only the copies above are checked there.
+    // the file that was already there keeps the `0600` it was given. `v1.14.6` retired the
+    // `.user` copy, so the listed file is all there is to look at. There is no mode to ask on
+    // Windows, so only the bytes above are checked there.
     #[cfg(unix)]
     assert_eq!(
         std::fs::metadata(root.join(DATA_WELCOME()))
@@ -158,15 +146,39 @@ async fn a_saved_edit_lands_on_both_copies() {
             & 0o777,
         0o600
     );
-    #[cfg(unix)]
-    assert_eq!(
-        std::fs::metadata(root.join(format!("{DATA_WELCOME()}.user")))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o007,
-        0
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The save of C's case #7 (`test_data_file_mgr.c`): a file no longer writable is refused by
+/// the `open` of `:188`, the completion notice never prints, and the text on disk survives.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_read_only_file_survives_a_refused_save() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = root("read-only");
+    std::fs::write(root.join(DATA_WELCOME()), "hello\n").unwrap();
+    std::fs::set_permissions(
+        root.join(DATA_WELCOME()),
+        std::fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+
+    let screen = run(&root, &[b"1\r", &[CTRL_W], b"S"]).await;
+
+    assert!(
+        !screen.contains("修改已完成，需要重新加载配置后才会生效..."),
+        "{screen}"
     );
+    assert_eq!(
+        std::fs::read(root.join(DATA_WELCOME())).unwrap(),
+        b"hello\n"
+    );
+    std::fs::set_permissions(
+        root.join(DATA_WELCOME()),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -187,11 +199,9 @@ async fn editing_again_reenters_the_editor_and_cancels() {
         "{screen}"
     );
     assert!(screen.contains("取消更改..."), "{screen}");
-    // The cancel still wrote nothing, in either spelling of the path.
     assert_eq!(
         std::fs::read(root.join(DATA_WELCOME())).unwrap(),
         "欢迎回来\n".as_bytes()
     );
-    assert!(!root.join(format!("{DATA_WELCOME()}.user")).exists());
     std::fs::remove_dir_all(&root).unwrap();
 }

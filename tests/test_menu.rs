@@ -1207,7 +1207,7 @@ fn parses_the_reference_menu_conf() {
     assert!(nav.display.iter().any(|d| *d));
 }
 
-/// The second set the daemon loads, which `main.c:423` also refuses to start without:
+/// The second set the daemon loads, which `main.c:497-501` also refuses to start without:
 /// `LBBS_REF_TOP10=<C tree>/var/bbs_top_menu.conf`. The generated file as shipped is a
 /// title, a screen, and no items at all, which is why `show_top10_menu`
 /// (`menu_proc.c:337`) only enters its loop when `display_menu` answers 0.

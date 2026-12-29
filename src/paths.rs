@@ -2,10 +2,11 @@
 /* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! Filesystem layout, mirroring the relocation tables of `src/common.c`
 //! (`config_file_paths` `:48`, `log_file_paths` `:59`, `data_dir_paths` `:67`,
-//! `data_screen_paths` `:86`) and `paths_init()` (`:360-437`).
+//! `data_screen_paths` `:86`) and `paths_init()` (`:360-439`).
 //!
 //! All paths are relative to the server root, which the C daemon derives from its own
-//! executable location (`main.c:254-268`). [`paths_init`] rebases every relocatable name onto
+//! executable location (`main.c:278-291`). [`paths_init`] (`main.c:302-308`) rebases every
+//! relocatable name onto
 //! the startup directories of `--config-dir` / `--data-dir` / `--log-dir` and seeds the
 //! site-maintained screens into `<data-dir>/data`, which the site owns from then on. The
 //! accessors below answer the install-layout defaults (`common.c:158-160`) until then, where
@@ -28,7 +29,7 @@ pub const DEFAULT_CONFIG_DIR: &str = "conf";
 pub const DEFAULT_DATA_DIR: &str = "var";
 pub const DEFAULT_LOG_DIR: &str = "log";
 
-/// `gen_section_menu.php:12`: the hand-written half of the menu, which that tool copies into
+/// `gen_section_menu.php:35`: the hand-written half of the menu, which that tool copies into
 /// [`CONF_MENU`] before appending the section menus it reads from the database.
 pub const CONF_MENU_SRC: &str = "conf/menu.conf";
 
@@ -48,7 +49,7 @@ fn rebased(dir: &str, name: &str) -> String {
 /// startup directories. `DB_ca_cert` is not here: C owns it in `database.c:24` and rebases it
 /// from `bbsd`'s own `main()` (`main.c:330`), not from `paths_init()`.
 pub struct PathSet {
-    /// `config_file_paths` (`common.c:48-57`).
+    /// `config_file_paths` (`common.c:48-56`).
     pub conf_bbsd: String,
     pub conf_bbsnet: String,
     pub conf_bwf: String,
@@ -57,13 +58,13 @@ pub struct PathSet {
     pub ssh_host_ed25519_key: String,
     pub ssh_host_ecdsa_key: String,
 
-    /// `log_file_paths` (`common.c:59-65`).
+    /// `log_file_paths` (`common.c:59-64`).
     pub log_file_info: String,
     pub log_file_error: String,
     pub log_file_innbbsd_info: String,
     pub log_file_innbbsd_error: String,
 
-    /// `data_dir_paths` (`common.c:67-84`), minus the five `*.~` shm anchors and
+    /// `data_dir_paths` (`common.c:67-83`), minus the five `*.~` shm anchors and
     /// `trie_dict_shm_innbbsd.~`: the port's pools are ordinary memory.
     pub conf_menu: String,
     pub conf_top10_menu: String,
@@ -75,7 +76,7 @@ pub struct PathSet {
     pub var_gen_ex_menu_dir: String,
     pub var_section_aid_loc_dir: String,
 
-    /// `data_screen_paths` (`common.c:86-101`): `<data-dir>/data/<name>`.
+    /// `data_screen_paths` (`common.c:86-100`): `<data-dir>/data/<name>`.
     pub data_welcome: String,
     pub data_goodbye: String,
     pub data_eula: String,
@@ -166,75 +167,75 @@ pub fn CONF_BBSD() -> &'static str {
 pub fn CONF_BBSNET() -> &'static str {
     current().conf_bbsnet.as_str()
 }
-/// `CONF_BWF` (`common.c:106`).
+/// `CONF_BWF` (`common.c:108`).
 #[allow(non_snake_case)]
 pub fn CONF_BWF() -> &'static str {
     current().conf_bwf.as_str()
 }
-/// `CONF_DENY_REG` (`common.c:108`).
+/// `CONF_DENY_REG` (`common.c:109`).
 #[allow(non_snake_case)]
 pub fn CONF_DENY_REG() -> &'static str {
     current().conf_deny_reg.as_str()
 }
-/// `SSH_HOST_RSA_KEY_FILE` (`common.c:109`).
+/// `SSH_HOST_RSA_KEY_FILE` (`common.c:111`).
 #[allow(non_snake_case)]
 pub fn SSH_HOST_RSA_KEY() -> &'static str {
     current().ssh_host_rsa_key.as_str()
 }
-/// `SSH_HOST_ED25519_KEY_FILE` (`common.c:110`).
+/// `SSH_HOST_ED25519_KEY_FILE` (`common.c:112`).
 #[allow(non_snake_case)]
 pub fn SSH_HOST_ED25519_KEY() -> &'static str {
     current().ssh_host_ed25519_key.as_str()
 }
-/// `SSH_HOST_ECDSA_KEY_FILE` (`common.c:111`).
+/// `SSH_HOST_ECDSA_KEY_FILE` (`common.c:113`).
 #[allow(non_snake_case)]
 pub fn SSH_HOST_ECDSA_KEY() -> &'static str {
     current().ssh_host_ecdsa_key.as_str()
 }
-/// `LOG_FILE_INFO` (`common.c:114`).
+/// `LOG_FILE_INFO` (`common.c:116`).
 #[allow(non_snake_case)]
 pub fn LOG_FILE_INFO() -> &'static str {
     current().log_file_info.as_str()
 }
-/// `LOG_FILE_ERROR` (`common.c:115`).
+/// `LOG_FILE_ERROR` (`common.c:117`).
 #[allow(non_snake_case)]
 pub fn LOG_FILE_ERROR() -> &'static str {
     current().log_file_error.as_str()
 }
-/// `LOG_FILE_INNBBSD_INFO` (`common.c:116`), which the `innbbsd` binary used to keep to itself.
+/// `LOG_FILE_INNBBSD_INFO` (`common.c:118`), which the innbbsd binary used to keep to itself.
 #[allow(non_snake_case)]
 pub fn LOG_FILE_INNBBSD_INFO() -> &'static str {
     current().log_file_innbbsd_info.as_str()
 }
-/// `LOG_FILE_INNBBSD_ERROR` (`common.c:117`).
+/// `LOG_FILE_INNBBSD_ERROR` (`common.c:119`).
 #[allow(non_snake_case)]
 pub fn LOG_FILE_INNBBSD_ERROR() -> &'static str {
     current().log_file_innbbsd_error.as_str()
 }
-/// `CONF_MENU` (`common.c:104`).
+/// `CONF_MENU` (`common.c:106`).
 #[allow(non_snake_case)]
 pub fn CONF_MENU() -> &'static str {
     current().conf_menu.as_str()
 }
-/// `CONF_TOP10_MENU` (`common.c:105`).
+/// `CONF_TOP10_MENU` (`common.c:110`).
 #[allow(non_snake_case)]
 pub fn CONF_TOP10_MENU() -> &'static str {
     current().conf_top10_menu.as_str()
 }
-/// `SSH_KNOWN_HOSTS_FILE` (`common.c:112`).
+/// `SSH_KNOWN_HOSTS_FILE` (`common.c:114`).
 #[allow(non_snake_case)]
 pub fn SSH_KNOWN_HOSTS() -> &'static str {
     current().ssh_known_hosts.as_str()
 }
-/// `VAR_BBS_TOP` (`common.c:129`).
+/// `VAR_BBS_TOP` (`common.c:135`).
 #[allow(non_snake_case)]
 pub fn VAR_BBS_TOP() -> &'static str {
     current().var_bbs_top.as_str()
 }
 
-/// `VAR_BBSD_LOCK` (`common.c:150-155`): the instance lock that keeps one data directory to a
+/// `VAR_BBSD_LOCK` (`common.c:147-150`): the instance lock that keeps one data directory to a
 /// single `bbsd`. It sits next to the pool anchors inside the directory, so a second data
-/// directory on the same host gets its own (`common.c:146-149`), and it is never unlinked: a
+/// directory on the same host gets its own (`common.c:147-149`), and it is never unlinked: a
 /// lock file that gets replaced lets two holders lock two different inodes.
 #[allow(non_snake_case)]
 pub fn VAR_BBSD_LOCK() -> &'static str {
@@ -262,68 +263,68 @@ pub fn VAR_SECTION_AID_LOC_DIR() -> &'static str {
     current().var_section_aid_loc_dir.as_str()
 }
 
-/// `DATA_WELCOME` (`common.c:120`).
+/// `DATA_WELCOME` (`common.c:121`).
 #[allow(non_snake_case)]
 pub fn DATA_WELCOME() -> &'static str {
     current().data_welcome.as_str()
 }
-/// `DATA_GOODBYE` (`common.c:121`).
+/// `DATA_GOODBYE` (`common.c:122`).
 #[allow(non_snake_case)]
 pub fn DATA_GOODBYE() -> &'static str {
     current().data_goodbye.as_str()
 }
-/// `DATA_EULA` (`common.c:122`).
+/// `DATA_EULA` (`common.c:123`).
 #[allow(non_snake_case)]
 pub fn DATA_EULA() -> &'static str {
     current().data_eula.as_str()
 }
-/// `DATA_LICENSE` (`common.c:123`).
+/// `DATA_LICENSE` (`common.c:124`).
 #[allow(non_snake_case)]
 pub fn DATA_LICENSE() -> &'static str {
     current().data_license.as_str()
 }
-/// `DATA_COPYRIGHT` (`common.c:124`).
+/// `DATA_COPYRIGHT` (`common.c:125`).
 #[allow(non_snake_case)]
 pub fn DATA_COPYRIGHT() -> &'static str {
     current().data_copyright.as_str()
 }
-/// `DATA_VERSION` (`common.c:125`).
+/// `DATA_VERSION` (`common.c:126`).
 #[allow(non_snake_case)]
 pub fn DATA_VERSION() -> &'static str {
     current().data_version.as_str()
 }
-/// `DATA_LOGIN_ERROR` (`common.c:126`).
+/// `DATA_LOGIN_ERROR` (`common.c:127`).
 #[allow(non_snake_case)]
 pub fn DATA_LOGIN_ERROR() -> &'static str {
     current().data_login_error.as_str()
 }
-/// `DATA_ACTIVE_BOARD` (`common.c:127`).
+/// `DATA_ACTIVE_BOARD` (`common.c:128`).
 #[allow(non_snake_case)]
 pub fn DATA_ACTIVE_BOARD() -> &'static str {
     current().data_active_board.as_str()
 }
-/// The five paged help files of `common.c:128-132`: the article list, the text reader, the user
-/// screens, the mail boxes and the editor. `DATA_ARTICLE_HELP` (`common.c:128`).
+/// The five paged help files of `common.c:129-133`: the article list, the text reader, the user
+/// screens, the mail boxes and the editor. `DATA_ARTICLE_HELP` (`common.c:129`).
 #[allow(non_snake_case)]
 pub fn DATA_ARTICLE_HELP() -> &'static str {
     current().data_article_help.as_str()
 }
-/// `DATA_READER_HELP` (`common.c:129`).
+/// `DATA_READER_HELP` (`common.c:130`).
 #[allow(non_snake_case)]
 pub fn DATA_READER_HELP() -> &'static str {
     current().data_reader_help.as_str()
 }
-/// `DATA_USER_HELP` (`common.c:130`).
+/// `DATA_USER_HELP` (`common.c:131`).
 #[allow(non_snake_case)]
 pub fn DATA_USER_HELP() -> &'static str {
     current().data_user_help.as_str()
 }
-/// `DATA_MAIL_HELP` (`common.c:131`).
+/// `DATA_MAIL_HELP` (`common.c:132`).
 #[allow(non_snake_case)]
 pub fn DATA_MAIL_HELP() -> &'static str {
     current().data_mail_help.as_str()
 }
-/// `DATA_EDITOR_HELP` (`common.c:132`).
+/// `DATA_EDITOR_HELP` (`common.c:133`).
 #[allow(non_snake_case)]
 pub fn DATA_EDITOR_HELP() -> &'static str {
     current().data_editor_help.as_str()
@@ -372,7 +373,8 @@ pub fn CONF_CA_CERT() -> &'static str {
     (*guard).unwrap_or(DEFAULT_DB_CA_CERT)
 }
 
-/// `paths_init()` refused: a startup directory that could not be created. C reports the detail
+/// `paths_init()` refused: a joined path of `FILE_PATH_LEN` or more (`common.c:367-416`'s
+/// `snprintf` guards), or a startup directory that could not be created. C reports the detail
 /// through `log_error()`, which before `log_begin()` only reaches the error stream.
 #[derive(Debug)]
 pub struct PathSetupError {
@@ -382,13 +384,13 @@ pub struct PathSetupError {
 
 impl std::fmt::Display for PathSetupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "mkdir({}) error: {}", self.path, self.message)
+        f.write_str(&self.message)
     }
 }
 
 impl std::error::Error for PathSetupError {}
 
-/// `data_dir_ensure()` (`common.c:276-287`): `mkdir(path, 0750)`, where `EEXIST` is success.
+/// `data_dir_ensure()` (`common.c:276-286`): `mkdir(path, 0750)`, where `EEXIST` is success.
 fn ensure_dir(path: &Path, display: &str) -> Result<(), PathSetupError> {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
@@ -399,7 +401,7 @@ fn ensure_dir(path: &Path, display: &str) -> Result<(), PathSetupError> {
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(err) => Err(PathSetupError {
             path: display.to_string(),
-            message: err.to_string(),
+            message: format!("mkdir({display}) error: {err}"),
         }),
     }
 }
@@ -431,7 +433,7 @@ fn seed_file(from: &Path, to: &Path) -> Result<(), io::Error> {
     }
 }
 
-/// `paths_init()` (`common.c:360-437`): point every relocatable path at the startup directories
+/// `paths_init()` (`common.c:360-439`): point every relocatable path at the startup directories
 /// and seed the editable screens under `<data-dir>/data` from the install tree, which must be
 /// the process's current directory — the shipped files resolve there. `install_root` stands for
 /// that directory so the port can hand the join to an absolute root.
@@ -445,7 +447,77 @@ pub fn paths_init(
     log_dir: &str,
     install_root: &Path,
 ) -> Result<(), PathSetupError> {
-    let set = PathSet::build(config_dir, data_dir, log_dir);
+    let set = prepare(config_dir, data_dir, log_dir, install_root)?;
+    *PATHS.lock().unwrap_or_else(|err| err.into_inner()) = Some(set);
+    Ok(())
+}
+
+/// The `snprintf` guards of `common.c:367-416`: a joined `dir/name` reaching `FILE_PATH_LEN`
+/// refuses the whole pass, with each table's own wording. The port builds `String`s, so the
+/// length is checked after the join rather than truncated into a fixed buffer.
+fn refuse_long(
+    set: &PathSet,
+    config_dir: &str,
+    data_dir: &str,
+    log_dir: &str,
+) -> Result<(), PathSetupError> {
+    let joined: [(&str, &str, &String); 33] = [
+        ("Configuration", config_dir, &set.conf_bbsd),
+        ("Configuration", config_dir, &set.conf_bbsnet),
+        ("Configuration", config_dir, &set.conf_bwf),
+        ("Configuration", config_dir, &set.conf_deny_reg),
+        ("Configuration", config_dir, &set.ssh_host_rsa_key),
+        ("Configuration", config_dir, &set.ssh_host_ed25519_key),
+        ("Configuration", config_dir, &set.ssh_host_ecdsa_key),
+        ("Log", log_dir, &set.log_file_info),
+        ("Log", log_dir, &set.log_file_error),
+        ("Log", log_dir, &set.log_file_innbbsd_info),
+        ("Log", log_dir, &set.log_file_innbbsd_error),
+        ("Data", data_dir, &set.conf_menu),
+        ("Data", data_dir, &set.conf_top10_menu),
+        ("Data", data_dir, &set.ssh_known_hosts),
+        ("Data", data_dir, &set.var_bbs_top),
+        ("Data", data_dir, &set.var_bbsd_lock),
+        ("Data", data_dir, &set.var_article_cache_dir),
+        ("Data", data_dir, &set.var_edit_temp_dir),
+        ("Data", data_dir, &set.var_gen_ex_menu_dir),
+        ("Data", data_dir, &set.var_section_aid_loc_dir),
+        ("Data", data_dir, &set.data_welcome),
+        ("Data", data_dir, &set.data_goodbye),
+        ("Data", data_dir, &set.data_eula),
+        ("Data", data_dir, &set.data_license),
+        ("Data", data_dir, &set.data_copyright),
+        ("Data", data_dir, &set.data_version),
+        ("Data", data_dir, &set.data_login_error),
+        ("Data", data_dir, &set.data_active_board),
+        ("Data", data_dir, &set.data_article_help),
+        ("Data", data_dir, &set.data_reader_help),
+        ("Data", data_dir, &set.data_user_help),
+        ("Data", data_dir, &set.data_mail_help),
+        ("Data", data_dir, &set.data_editor_help),
+    ];
+    for (kind, dir, value) in joined {
+        if value.len() >= FILE_PATH_LEN {
+            let name = value.get(dir.len() + 1..).unwrap_or("");
+            return Err(PathSetupError {
+                path: value.clone(),
+                message: format!("{kind} path too long: {dir}/{name}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The whole of C's `paths_init()` except the publish, so a tester can check the relocated
+/// strings and the seeded tree without moving the global the whole binary reads.
+fn prepare(
+    config_dir: &str,
+    data_dir: &str,
+    log_dir: &str,
+    install_root: &Path,
+) -> Result<&'static PathSet, PathSetupError> {
+    let set: &'static PathSet = Box::leak(Box::new(PathSet::build(config_dir, data_dir, log_dir)));
+    refuse_long(set, config_dir, data_dir, log_dir)?;
 
     ensure_dir(&install_root.join(log_dir), log_dir)?;
     ensure_dir(&install_root.join(data_dir), data_dir)?;
@@ -485,16 +557,12 @@ pub fn paths_init(
             &install_root.join(&variant),
         ) {
             io::stderr()
-                .write_all(
-                    format!("seed({variant_from} -> {variant}) error: {err}\n").as_bytes(),
-                )
+                .write_all(format!("seed({variant_from} -> {variant}) error: {err}\n").as_bytes())
                 .ok();
         }
     }
 
-    let set: &'static PathSet = Box::leak(Box::new(set));
-    *PATHS.lock().unwrap_or_else(|err| err.into_inner()) = Some(set);
-    Ok(())
+    Ok(set)
 }
 
 /// `FILE_PATH_LEN` (`include/common.h:26`).
@@ -561,3 +629,7 @@ pub const PAGE_INDEX_CAPACITY: usize =
 pub const MAX_SECTION: usize = 200;
 pub const MAX_USER_COUNT: usize = 100000;
 pub const MAX_USER_ONLINE_COUNT: usize = 10000;
+
+#[cfg(test)]
+#[path = "../tests/test_paths.rs"]
+mod tests;

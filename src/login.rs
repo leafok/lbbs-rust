@@ -136,8 +136,9 @@ pub fn password_ok(password: &str) -> bool {
         && bytes.iter().all(u8::is_ascii_alphanumeric)
 }
 
-/// `BBS_eula_tm` (`main.c:290`): the agreement counts as updated when `data/eula.txt` is
-/// newer than the account's last login.
+/// `BBS_eula_tm` (`main.c:350-356`): the agreement counts as updated when the site's own
+/// [`crate::paths::DATA_EULA`] is newer than the account's last login. The install-tree mtime
+/// comparison and the `.user` overlay were retired in v1.14.6 with `paths_init()`.
 pub fn eula_mtime(root: &Path) -> i64 {
     std::fs::metadata(root.join(DATA_EULA()))
         .and_then(|stat| stat.modified())

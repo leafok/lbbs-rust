@@ -32,10 +32,10 @@
 //!   in the process that goes on serving.
 //! * A start-up that never reached the accept loop leaves through C's `cleanup:` tail: the reason
 //!   on the error stream, then `Main process exit after startup failure` and status `1`, which is
-//!   what `main.c:199`/`:654-693` settled on for every `goto cleanup`. The codes still match the
+//!   what `main.c:245`/`737-772` settled on for every `goto cleanup`. The codes still match the
 //!   original where it has a distinct one: `1` for a bad argument and for a refusal, `255` for the
 //!   `-1` returns before the log is open, `254` for its `-2`.
-//! * The four `var/*.shm` files `main.c:355-379` truncate are the SysV segment backing files
+//! * The five `var/*.shm` files `main.c:430-459` truncate are the SysV segment backing files
 //!   and are not created at all. `trie_dict_init`, `article_block_init`, `section_list_init` and
 //!   `lml_init` need no startup step either, since the pools are ordinary memory.
 
@@ -65,14 +65,14 @@ use lbbs::systemd;
 const EXIT_OK: u8 = 0;
 /// `arg_error()`'s `exit(1)`.
 const EXIT_USAGE: u8 = 1;
-/// The `-1` returns of `main.c:238`, `:243`, `:250` and `net_server()`'s own failures.
+/// The `-1` returns of `main.c:285`, `290`, `297` and `net_server()`'s own failures.
 const EXIT_STARTUP: u8 = 255;
-/// `load_conf()` or `bwf_load()` failing, which `main.c:275`/`:281` answered with `-2`.
+/// `load_conf()` or `bwf_load()` failing, which `main.c:335`/`341` answered with `-2`.
 const EXIT_CONFIG: u8 = 254;
-/// `main.c:702`, `startup_failed ? 1 : 0`: a daemon that never served.
+/// `main.c:772`, `startup_failed ? 1 : 0`: a daemon that never served.
 const EXIT_REFUSAL: u8 = 1;
 
-/// The `cleanup:` tail of a refusal (`main.c:654-680`). The reason is already on the error
+/// The `cleanup:` (`main.c:624`) tail of a refusal (`main.c:737-759`). The reason is already on the error
 /// stream, so what goes here is that the run ended *before* it served, plus — when the error
 /// stream was not redirected there — the same words on stderr, because a supervisor that
 /// restarts on any status must be able to tell refusal from shutdown.
@@ -88,7 +88,7 @@ fn main() -> ExitCode {
         .cloned()
         .unwrap_or_else(|| daemon::PROG_NAME.to_string());
 
-    // main.c:197-217, handlers applied in argument order, so the first printing option wins.
+    // main.c:248-270, handlers applied in argument order, so the first printing option wins.
     let flags = match daemon::parse(&argv) {
         Args::Help => {
             daemon::print_stderr(&daemon::usage(daemon::PROG_NAME));
@@ -114,7 +114,7 @@ fn main() -> ExitCode {
         Args::Run(flags) => flags,
     };
 
-    // main.c:220-223. C ignored the code of init_daemon() and carried on as a foreground
+    // main.c:272-276. C ignored the code of init_daemon() and carried on as a foreground
     // process; detaching is the point of the option, so the port stops instead.
     if !flags.foreground {
         if let Err(err) = daemon::init_daemon() {
@@ -123,7 +123,7 @@ fn main() -> ExitCode {
         }
     }
 
-    // main.c:226-238: chdir(dirname(argv[0])) and then chdir("..").
+    // main.c:278-291: chdir(dirname(argv[0])) and then chdir("..").
     let root = match daemon::enter_server_root(&argv0) {
         Ok(root) => root,
         Err(err) => {
@@ -132,7 +132,7 @@ fn main() -> ExitCode {
         }
     };
 
-    // main.c:240-247: the locale is part of the article cache header's format, so a server
+    // main.c:293-298: the locale is part of the article cache header's format, so a server
     // without it writes different bytes than the C one. APP_INFO is printed where the C one was.
     if let Err(err) = daemon::apply_locale() {
         daemon::print_stderr(&format!("{err}\n"));
@@ -181,7 +181,7 @@ fn main() -> ExitCode {
     );
     paths::rebase_db_ca_cert(config_dir);
 
-    // main.c:267-276, both of which answer -2.
+    // main.c:333-348, all of which answer -2.
     let config = match config::load(CONF_BBSD()) {
         Ok(config) => config,
         Err(err) => {
@@ -206,7 +206,7 @@ fn main() -> ExitCode {
         }
     };
 
-    // main.c:281-316: the EULA timestamp and the directories the article cache uses. From here
+    // main.c:350-393: the EULA timestamp and the directories the article cache uses. From here
     // on a failure goes through `refuse`, which is where C's `goto cleanup` leads.
     let eula_tm = match file_mtime(&root.join(DATA_EULA())) {
         Some(tm) => tm,
@@ -219,7 +219,7 @@ fn main() -> ExitCode {
         tracing::error!("mkdir({}) error: {err}", VAR_ARTICLE_CACHE_DIR());
         return refuse(flags.display_error_log);
     }
-    // main.c:297-308: one directory per cache width under the base one.
+    // main.c:366-377: one directory per cache width under the base one.
     for cols in lbbs::cache::ARTICLE_CACHE_WIDTHS {
         let dir = format!("{}/{}", VAR_ARTICLE_CACHE_DIR(), cols);
         if let Err(err) = create_dir(&root.join(&dir)) {
@@ -243,7 +243,7 @@ fn main() -> ExitCode {
         return refuse(flags.display_error_log);
     }
 
-    // main.c:317-349: the install directory is claimed before the daemon touches anything a
+    // main.c:395-427: the install directory is claimed before the daemon touches anything a
     // running instance of the same directory also owns — for C the pool anchors and semaphore sets
     // that follow, for the port the cache files and the rows the loader writes. Both refusals answer
     // -2, and neither runs the cleanup that would unlink what the holder still uses.
@@ -252,7 +252,7 @@ fn main() -> ExitCode {
         return code(EXIT_CONFIG);
     }
 
-    // main.c:359-369 and :363-369 need no database, so they run before the runtime is built;
+    // main.c:429-482 need no database, so they run before the runtime is built;
     // the menus are read from disk by read_menu_file below.
 
     // The tokio runtime, built after the daemonize so no worker thread is ever forked.
@@ -277,8 +277,8 @@ fn main() -> ExitCode {
         sink,
     };
     match runtime.block_on(serve(startup)) {
-        // `main.c:546-547` keeps the server's code so the tail can tell three endings apart
-        // (`main.c:654-689`): a start that never came up, a server that gave up on its loader,
+        // `main.c:621-622` keeps the server's code so the tail can tell three endings apart
+        // (`main.c:737-759`): a start that never came up, a server that gave up on its loader,
         // and a stop that had to abandon a process. The first two leave with `1` and differ only
         // in wording; the third leaves with `0`, because that daemon did run.
         Ok((0, false)) => {
@@ -340,19 +340,20 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     state.publish_deny_reg(deny_reg);
     state.set_eula_tm(eula_tm);
 
-    // main.c:359-369, then the reload path's copy of the same two loads.
+    // main.c:491-502, then the reload path's copy of the same two loads.
     let menus = read_menu_file(&root, CONF_MENU(), "bbs_menu")?;
     state.publish_menus(menus);
     let top10 = read_menu_file(&root, CONF_TOP10_MENU(), "top10_menu")?;
     state.publish_top10(top10);
 
-    // main.c:372-378: every missing text file is a log line and nothing more.
+    // main.c:504-511: every missing text file is a log line and nothing more.
     state.load_data_files(&root);
 
-    // main.c:394-431: the two user tables, the boards, the op cursor, all articles and the
+    // main.c:513-579: the two user tables, the boards, the op cursor, all articles and the
     // per-user counters, before the first client can be accepted. The `Arc` comes first because
     // the loader that does this pass is the one that carries on doing them: C's
-    // `section_list_loader_launch` forked, so the child kept the op cursor `main.c:548-550` had read
+    // `section_list_loader_launch` forked (`main.c:613-618`), so the child kept the op
+    // cursor `main.c:544-553` had read
     // — and a loader that starts a second one from scratch never replays an article change.
     let state = std::sync::Arc::new(state);
     let mut loader = Loader::new(std::sync::Arc::clone(&state), &root);
@@ -360,7 +361,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
         message: format!("initial load error: {err}"),
     })?;
 
-    // main.c:427-457: SIGHUP reloads, SIGTERM exits, SIGUSR1 reopens the logs, SIGPIPE is
+    // main.c:581-611: SIGHUP reloads, SIGTERM exits, SIGUSR1 reopens the logs, SIGPIPE is
     // ignored. The port's `SIGPIPE` equivalent is that a failed write is an `io::Error` the
     // session loops already turn into an end of session.
     spawn_signal_handlers(std::sync::Arc::clone(&state), sink.clone());
@@ -451,19 +452,19 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     if let Some(task) = ws_task {
         task.abort();
     }
-    // main.c:485-541 in the other order: C cleans the loader up on every exit path, including a
+    // main.c:626-683 in the other order: C cleans the loader up on every exit path, including a
     // startup failure, and the port's only exit path is this one. The supervisor keeps the
     // loader's own two clocks, so this await is bounded whether or not the pass finished.
     let _ = loader_task.await;
 
-    // main.c:636-637: the reference this process took at startup goes back before the closing log
+    // main.c:734-735: the reference this process took at startup goes back before the closing log
     // line. A child that inherited the descriptor would keep the directory from a second instance
     // anyway, and by here every one of them is drained.
     daemon::instance_unlock();
 
     // `net_server.c:1266`: what the parent's tail is told — `0` for a run that ended on a
     // shutdown request and `-2` for one that gave up on its loader — beside whether the escalation
-    // abandoned a process (`net_server.c:1010`, `main.c:574`).
+    // abandoned a process (`net_server.c:1010`, `main.c:649`).
     Ok((state.server_status(), state.is_shutdown_incomplete()))
 }
 
@@ -542,7 +543,7 @@ fn listener_addr(config: &Config, port: u16) -> String {
     }
 }
 
-/// `stat(path).st_mtim.tv_sec`, which `main.c:284` and the reload branch both read.
+/// `stat(path).st_mtim.tv_sec`, which `main.c:356` and the reload branch both read.
 fn file_mtime(path: &Path) -> Option<i64> {
     let tm = std::fs::metadata(path)
         .ok()?
@@ -571,7 +572,7 @@ fn create_dir(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The `sigaction` table of `main.c:506-536`, as tasks.
+/// The `sigaction` table of `main.c:581-611`, as tasks.
 fn spawn_signal_handlers(state: std::sync::Arc<AppState>, sink: LogSink) {
     #[cfg(unix)]
     tokio::spawn(async move {

@@ -14,6 +14,9 @@ fn no_arguments_means_the_daemon() {
             foreground: false,
             display_log: false,
             display_error_log: false,
+            config_dir: None,
+            data_dir: None,
+            log_dir: None,
         })
     );
 }
@@ -26,6 +29,9 @@ fn the_flags_collect_in_order() {
             foreground: true,
             display_log: true,
             display_error_log: false,
+            config_dir: None,
+            data_dir: None,
+            log_dir: None,
         })
     );
     assert!(
@@ -34,6 +40,37 @@ fn the_flags_collect_in_order() {
             .unwrap()
             .display_error_log
     );
+}
+
+/// `main.c:261`: a value-taking option consumes its directory whatever that text looks like,
+/// and `arg_dir_set` (`main.c:197-205`) then judges it.
+#[test]
+fn the_directory_options_take_their_value_from_the_next_argument() {
+    let flags = parse(&args(&[
+        "bbsd",
+        "--config-dir",
+        "etc/bbs",
+        "--data-dir",
+        "/srv/bbs/var",
+        "--log-dir",
+        "-f",
+    ]))
+    .into_flags()
+    .unwrap();
+    assert_eq!(flags.config_dir.as_deref(), Some("etc/bbs"));
+    assert_eq!(flags.data_dir.as_deref(), Some("/srv/bbs/var"));
+    // The `-f` was the value, not a flag: `argv[++i]` never consults the table again.
+    assert_eq!(flags.log_dir.as_deref(), Some("-f"));
+    assert!(!flags.foreground);
+}
+
+#[test]
+fn a_directory_option_without_a_usable_value_is_invalid() {
+    // Missing, empty, and as long as the buffer are all `arg_error()`.
+    assert_eq!(parse(&args(&["bbsd", "--data-dir"])), Args::Invalid);
+    assert_eq!(parse(&args(&["bbsd", "--config-dir", ""])), Args::Invalid);
+    let long = "x".repeat(crate::paths::FILE_PATH_LEN);
+    assert_eq!(parse(&args(&["bbsd", "--log-dir", &long])), Args::Invalid);
 }
 
 #[test]
@@ -56,7 +93,12 @@ fn the_usage_block_aligns_the_descriptions() {
     let text = usage(PROG_NAME);
     // The literal name, so the block C prints is what the port prints.
     assert_eq!(PROG_NAME, "bbsd");
-    assert!(text.starts_with("Usage: bbsd [-fhvC] [...]\n\n"), "{text}");
+    assert!(
+        text.starts_with(
+            "Usage: bbsd [-fhvC] [--config-dir DIR] [--data-dir DIR] [--log-dir DIR] [...]\n\n"
+        ),
+        "{text}"
+    );
     // The two %*s paddings put every description at column 8 + 24, whether or not the option
     // has a short argument.
     for line in [
@@ -66,6 +108,9 @@ fn the_usage_block_aligns_the_descriptions() {
         "        --display-log           Display standard log information\n",
         "        --display-error-log     Display error log information\n",
         "-C      --compile-config        Display compile configuration\n",
+        "        --config-dir            Configuration directory [conf]\n",
+        "        --data-dir              Data directory [var]\n",
+        "        --log-dir               Log directory [log]\n",
     ] {
         assert!(text.contains(line), "missing {line:?} in\n{text}");
     }
@@ -148,13 +193,13 @@ fn scratch_dir(name: &str) -> PathBuf {
 
 #[test]
 fn the_lock_name_stays_inside_the_install_directory() {
-    // common.c:68-73: next to the pool anchors, so a second install on the same host gets its own.
+    // common.c:72-78: next to the pool anchors, so a second install on the same host gets its own.
     assert_eq!(crate::paths::VAR_BBSD_LOCK(), "var/bbsd.lock");
 }
 
 #[test]
 fn a_missing_directory_fails_on_the_open() {
-    // The case the C test reports as "fails on the open, not on the lock" (`common.c:158-163`).
+    // The case the C test reports as "fails on the open, not on the lock" (`common.c:239-243`).
     let missing =
         std::env::temp_dir().join(format!("lbbs-instance-no-such-dir-{}", std::process::id()));
     let err = match acquire_instance_lock(&missing.join(crate::paths::VAR_BBSD_LOCK())) {
@@ -197,7 +242,7 @@ fn a_holder_of_the_file_is_contention() {
         );
     }
 
-    // common.c:156-172, with the second descriptor standing in for the second `bbsd`. A refused
+    // common.c:245-261, with the second descriptor standing in for the second `bbsd`. A refused
     // attempt leaves nothing half taken, so asking again gives the same answer.
     let err = match acquire_instance_lock(&lock) {
         Ok(_) => panic!("the directory is held by another descriptor"),
@@ -243,18 +288,18 @@ fn a_holder_of_the_file_is_contention() {
 
 #[test]
 fn the_instance_holds_the_directory_once_and_gives_it_back() {
-    // common.c:145-148 and :175-185, through the slot the daemon keeps the descriptor in.
+    // common.c:234-237 and :264-274, through the slot the daemon keeps the descriptor in.
     let dir = scratch_dir("slot");
 
     instance_unlock();
     instance_lock(&dir).expect("the daemon takes its own install directory");
     instance_lock(&dir).expect("holding it twice does not fail");
 
-    // main.c:619-621: the release is the descriptor going away, and releasing it twice is allowed.
+    // main.c:734-735: the release is the descriptor going away, and releasing it twice is allowed.
     instance_unlock();
     instance_unlock();
 
-    // common.c:68-70: the file is never unlinked, because a replaced lock file lets two holders
+    // common.c:147-149: the file is never unlinked, because a replaced lock file lets two holders
     // lock two different inodes.
     assert!(
         dir.join(crate::paths::VAR_BBSD_LOCK()).exists(),
@@ -266,7 +311,7 @@ fn the_instance_holds_the_directory_once_and_gives_it_back() {
 
 #[test]
 fn a_refusal_says_so_on_the_error_stream() {
-    // main.c:627-636: the refusal is an error line, not a common one, so the closing
+    // main.c:749-758: the refusal is an error line, not a common one, so the closing
     // "exit normally" never appears beside it.
     let (common, error) = crate::log::captured(|| startup_refusal(true));
     assert_eq!(common, "", "{common}");
@@ -282,7 +327,7 @@ fn a_refusal_says_so_on_the_error_stream() {
 
 #[test]
 fn a_server_that_gave_up_says_which_it_was() {
-    // main.c:641-650 against main.c:651-661: the two tails never share a line.
+    // main.c:739-748 against main.c:749-758: the two tails never share a line.
     let (common, error) = crate::log::captured(|| server_failure(-2, true));
     assert_eq!(common, "", "{common}");
     assert!(
@@ -297,7 +342,7 @@ fn a_server_that_gave_up_says_which_it_was() {
 
 #[test]
 fn a_stop_that_abandoned_a_process_says_so() {
-    // main.c:663-667: the middle case is an error line, and it never borrows either of the
+    // main.c:760-764: the middle case is an error line, and it never borrows either of the
     // two closings it sits between.
     let (common, error) = crate::log::captured(shutdown_incomplete);
     assert_eq!(common, "", "{common}");

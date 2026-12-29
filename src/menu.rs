@@ -14,7 +14,7 @@
 //!
 //! Parsing is all-or-nothing, as in the original: a syntax error, an overlong field, a
 //! depleted screen buffer, or a name the post-pass cannot resolve aborts the whole file,
-//! because `main.c:418-422` treats a failed `load_menu` as a reason not to start.
+//! because `main.c:492-496` treats a failed `load_menu` as a reason not to start.
 //!
 //! Two of the guards C added to this layer are structural here instead of code: a menu id
 //! reaches its entry through [`MenuSet::menu`] and a menu name through the name dictionary, so
@@ -391,7 +391,7 @@ pub trait MenuView {
 }
 
 /// Everything visible, for callers that have no privilege model to consult yet, such as the
-/// top-ten menu, which `main.c:425-436` loads with `allow_exit` and no filtering.
+/// top-ten menu, which `main.c:497-502` loads with `allow_exit` and no filtering.
 pub struct Public;
 
 impl MenuView for Public {

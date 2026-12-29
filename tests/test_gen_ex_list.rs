@@ -62,7 +62,10 @@ fn the_screen_block_is_the_php_bytes() {
 
 #[test]
 fn the_board_file_is_named_by_its_sid() {
-    assert_eq!(output_path(18), "var/gen_ex/18");
+    assert_eq!(
+        output_path(std::path::Path::new("var"), 18),
+        std::path::PathBuf::from("var/gen_ex/18")
+    );
 }
 
 /// `SELECT title FROM section_config WHERE SID = ?`: the board's name, which is the title of

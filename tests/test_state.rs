@@ -109,7 +109,7 @@ async fn the_badwords_are_swapped_as_a_whole() {
 
 #[tokio::test]
 async fn a_run_ends_with_what_the_loops_recorded() {
-    // `net_server.c:646` starts at 0 and `806`/`818` record the give-up; `common.c:119` is a
+    // `net_server.c:646` starts at 0 and `806`/`818` record the give-up; `common.c:200` is a
     // second, separate flag — a stop that abandoned a process still leaves happily.
     let state = state();
     assert_eq!(
@@ -138,15 +138,22 @@ async fn a_run_ends_with_what_the_loops_recorded() {
 async fn data_files_cache_their_eaw_sibling() {
     let root = std::env::temp_dir().join(format!("lbbs_state_eaw_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("data")).unwrap();
-    std::fs::write(root.join("data/welcome.txt"), b"base\n").unwrap();
-    std::fs::write(root.join("data/welcome.txt.eaw"), b"variant\n").unwrap();
+    let screen = crate::paths::DATA_WELCOME();
+    std::fs::create_dir_all(root.join(screen).parent().unwrap()).unwrap();
+    std::fs::write(root.join(screen), b"base\n").unwrap();
+    std::fs::write(
+        root.join(format!("{screen}{}", crate::paths::FILE_VARIANT_SUFFIX)),
+        b"variant\n",
+    )
+    .unwrap();
 
     let state = state();
     let failed = state.load_data_files(&root);
-    assert_eq!(state.data_file("data/welcome.txt").unwrap(), b"base\n");
+    assert_eq!(state.data_file(screen).unwrap(), b"base\n");
     assert_eq!(
-        state.data_file("data/welcome.txt.eaw").unwrap(),
+        state
+            .data_file(&format!("{screen}{}", crate::paths::FILE_VARIANT_SUFFIX))
+            .unwrap(),
         b"variant\n",
         "the variant is cached under its own name"
     );

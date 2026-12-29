@@ -85,7 +85,7 @@ pub struct AppState {
     /// `net_server.c:646`: non-zero once the loops gave up on the loader instead of on a
     /// shutdown request, which is the difference the exit tail reports.
     server_status: AtomicI32,
-    /// `SYS_shutdown_incomplete` (`common.c:123`, `common.h:128`): the stop was asked for and
+    /// `SYS_shutdown_incomplete` (`common.c:200`, `common.h:143`): the stop was asked for and
     /// honoured, but an escalation ran out of patience and left a process behind.
     shutdown_incomplete: AtomicBool,
 }
@@ -154,7 +154,8 @@ impl AppState {
     /// missing. The C loader `mmap`ed each into `data_files[i].p_shm`; a `Vec<u8>` per name is
     /// the same thing without the segment.
     pub fn load_data_files(&self, root: &Path) -> Vec<String> {
-        let mut files: HashMap<String, Vec<u8>> = HashMap::with_capacity(DATA_FILES_STARTUP().len());
+        let mut files: HashMap<String, Vec<u8>> =
+            HashMap::with_capacity(DATA_FILES_STARTUP().len());
         let mut failed = Vec::new();
 
         for name in DATA_FILES_STARTUP() {
@@ -304,14 +305,14 @@ impl AppState {
     }
 
     /// `net_server.c:861`/`818`, reached by C's caller through the return of `net_server()`
-    /// (`1202`): the loop gave up on the loader, which `main.c:656-669` reports as a server
+    /// (`1202`): the loop gave up on the loader, which `main.c:739-748` reports as a server
     /// failure rather than as a refusal to start.
     pub fn server_gave_up(&self, status: i32) {
         self.server_status.store(status, Ordering::Release);
     }
 
-    /// `main.c:574` and `net_server.c:1010`, the two points where waiting for a process was
-    /// given up on; `main.c:681-685` turns it into a line rather than a status.
+    /// `main.c:649` and `net_server.c:1010`, the two points where waiting for a process was
+    /// given up on; `main.c:760-764` turns it into a line rather than a status.
     pub fn mark_shutdown_incomplete(&self) {
         self.shutdown_incomplete.store(true, Ordering::Release);
     }
@@ -320,7 +321,7 @@ impl AppState {
         self.shutdown_incomplete.load(Ordering::Acquire)
     }
 
-    /// What `net_server()` would have returned to `main.c:555-556`.
+    /// What `net_server()` would have returned to `main.c:621-622`.
     pub fn server_status(&self) -> i32 {
         self.server_status.load(Ordering::Acquire)
     }

@@ -647,9 +647,14 @@ async fn a_resize_onto_a_broken_pipe_ends_the_charset_prompt() {
 async fn a_variable_width_client_reads_the_eaw_sibling() {
     let root = std::env::temp_dir().join(format!("lbbs_eaw_display_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("data")).unwrap();
-    std::fs::write(root.join("data/welcome.txt"), b"base screen\n").unwrap();
-    std::fs::write(root.join("data/welcome.txt.eaw"), b"variant screen\n").unwrap();
+    let screen = crate::paths::DATA_WELCOME();
+    std::fs::create_dir_all(root.join(screen).parent().unwrap()).unwrap();
+    std::fs::write(root.join(screen), b"base screen\n").unwrap();
+    std::fs::write(
+        root.join(format!("{screen}{}", crate::paths::FILE_VARIANT_SUFFIX)),
+        b"variant screen\n",
+    )
+    .unwrap();
 
     for (fixed, needle) in [(false, &b"variant screen"[..]), (true, &b"base screen"[..])] {
         let (mut client, server) = Pipe::new();
@@ -682,9 +687,10 @@ async fn a_variable_width_client_reads_the_eaw_sibling() {
 async fn the_active_board_picks_its_eaw_sibling() {
     let session = crate::session::offline_session();
     let mut files = std::collections::HashMap::new();
-    files.insert("data/active_board.txt".to_string(), b"base\n".to_vec());
+    let screen = crate::paths::DATA_ACTIVE_BOARD();
+    files.insert(screen.to_string(), b"base\n".to_vec());
     files.insert(
-        "data/active_board.txt.eaw".to_string(),
+        format!("{screen}{}", crate::paths::FILE_VARIANT_SUFFIX),
         b"variant\n".to_vec(),
     );
     session.state.publish_data_files(files);

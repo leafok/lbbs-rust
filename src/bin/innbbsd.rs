@@ -209,7 +209,7 @@ async fn main() -> ExitCode {
 
     eprintln!("{}", app_info());
 
-    // `innbbsd_main.c:372-377`: rebase the relocatable paths and seed `<data-dir>/data` from
+    // `innbbsd_main.c:370-375`: rebase the relocatable paths and seed `<data-dir>/data` from
     // the install root, after the chdir and before the log opens. C answers a failure with 1.
     let config_dir = opts.config_dir.as_deref().unwrap_or(DEFAULT_CONFIG_DIR);
     let data_dir = opts.data_dir.as_deref().unwrap_or(DEFAULT_DATA_DIR);
@@ -219,13 +219,14 @@ async fn main() -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let sink = match lbbs::log::begin_named(&root, LOG_FILE_INNBBSD_INFO(), LOG_FILE_INNBBSD_ERROR()) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("log_begin error: {e:?}");
-            return ExitCode::from(1);
-        }
-    };
+    let sink =
+        match lbbs::log::begin_named(&root, LOG_FILE_INNBBSD_INFO(), LOG_FILE_INNBBSD_ERROR()) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("log_begin error: {e:?}");
+                return ExitCode::from(1);
+            }
+        };
     if opts.foreground && opts.std_log_redir {
         sink.redirect_common_to_console();
     }
@@ -237,7 +238,7 @@ async fn main() -> ExitCode {
         return ExitCode::from(1);
     }
     tracing::info!("Starting {}", app_info());
-    // `innbbsd_main.c:394-395`. Unlike bbsd, innbbsd never rebases `DB_ca_cert`, so the port
+    // `innbbsd_main.c:392-393`. Unlike bbsd, innbbsd never rebases `DB_ca_cert`, so the port
     // leaves the certificate on its packaged default path.
     tracing::info!(
         "Configuration directory {}, data directory {}, log directory {}",

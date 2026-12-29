@@ -54,8 +54,11 @@ for k in rsa ed25519 ecdsa; do ssh-keygen -t $k -f conf/ssh_host_${k}_key -N '' 
 ```
 
 模板使用标准端口（23/22/2345）；非特权端口请设置 `bbs_port` / `bbs_ssh_port` / `bbs_ws_port`。
+`bbsd` 与 `innbbsd` 支持 `--config-dir DIR`、`--data-dir DIR`、`--log-dir DIR`（默认 `conf`、
+`var`、`log`）；启动时守护进程会建好 `<data-dir>/data`，并把自带的界面文本播种进去。
 把三个生成工具放到 `bbsd` 旁边后先运行一次 `./bin/gen_top`、`./bin/gen_section_menu`、
-`./bin/gen_ex_list`，生成菜单与精华区树。
+`./bin/gen_ex_list`，生成菜单与精华区树；每个都可带可选的 `[data-dir]` 参数（默认服务器根目录
+下的 `var/`）。
 
 依赖数据库的测试需要手动开启，而且会改动真实数据库或文件：
 
@@ -115,12 +118,13 @@ sudo make uninstall PREFIX=/usr/local/lbbs
 
 服务器根目录的布局：
 
-- `conf/` —— `bbsd.conf`、`bbsnet.conf`、`badwords.conf`、`menu.conf`；仓库只带 `.default`
-  模板，现用的那份属于机器。
-- `data/` —— 界面上显示的站点文本（欢迎页、帮助、EULA 等）；数据文件编辑器写出的 `.user`
-  副本优先，部分文本还有 `.eaw` 版本。
+- `conf/` —— `bbsd.conf`、`bbsnet.conf`、`badwords.conf`、`deny_reg.conf`、`menu.conf`；仓库只带
+  `.default` 模板，现用的那份属于机器。
+- `data/` —— 随程序发布的界面文本（欢迎页、帮助、EULA 等），只作播种材料；部分文本还有
+  `.eaw` 版本。
 - `var/` —— 生成出来的状态：菜单、`articles/<cols>/<CID>` 文章缓存、阅读位置、精华区树、
-  小鸡记录、锁文件。
+  小鸡记录、锁文件；`var/data/` 是站点自己的那份界面文本，首次启动从 `data/` 播种，之后不再
+  覆盖，数据文件编辑器改的就是它。EULA 重新确认的时钟就是 `var/data/eula.txt` 的修改时间。
 - `log/` —— `bbsd.log` 与错误日志。
 
 安全须知：`db_password` 以明文存在 `conf/bbsd.conf` 里，绝不能提交或打印。`user_err_login_log`

@@ -958,7 +958,7 @@ async fn live_load_fills_the_pools() {
 
 #[test]
 fn the_boot_seed_reports_the_watermark_or_the_replay_it_cost() {
-    // `main.c:468-478`: a read that lands names the cursor, and a read that fails is a line
+    // `main.c:544-553`: a read that lands names the cursor, and a read that fails is a line
     // about the replay it costs — the boot is not refused, and the cursor stays where it is.
     let mut board = Board::default();
     board.set_last_op_mid(7);

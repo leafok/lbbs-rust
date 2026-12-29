@@ -2846,9 +2846,17 @@ async fn e2e_bbsd() {
         {
             let eula_path = data_dir.join("eula.txt");
             let eula_bak = data_dir.join("eula.txt.bak");
+            let eula_var = var_dir.join("data/eula.txt");
+            let eula_var_bak = var_dir.join("data/eula.txt.bak");
+            // The daemon stats the seeded copy at var/data/eula.txt, so moving only the shipped
+            // file aside would leave the started daemon's EULA in place.
             checks.that(
                 std::fs::rename(&eula_path, &eula_bak).is_ok(),
                 "EULA file is moved aside",
+            );
+            checks.that(
+                std::fs::rename(&eula_var, &eula_var_bak).is_ok(),
+                "seeded EULA copy is moved aside",
             );
             let refused_out = log_dir.join("refused.out");
             match spawn_bbsd(&bbsd_path, &refused_out) {
@@ -2878,12 +2886,16 @@ async fn e2e_bbsd() {
                     );
                     let err_buf = read_file_head(&log_dir.join("error.log")).unwrap_or_default();
                     checks.that(
-                        err_buf.contains("stat(data/eula.txt) error"),
+                        err_buf.contains("stat(var/data/eula.txt) error"),
                         "missing EULA is recorded in the error log",
                     );
                 }
                 Err(_) => checks.that(false, "refusing bbsd forks"),
             }
+            checks.that(
+                std::fs::rename(&eula_var_bak, &eula_var).is_ok(),
+                "seeded EULA copy is restored",
+            );
             checks.that(
                 std::fs::rename(&eula_bak, &eula_path).is_ok(),
                 "EULA file is restored",

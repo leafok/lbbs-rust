@@ -59,8 +59,12 @@ for k in rsa ed25519 ecdsa; do ssh-keygen -t $k -f conf/ssh_host_${k}_key -N '' 
 ```
 
 The template uses the standard ports (23/22/2345); set `bbs_port` / `bbs_ssh_port` /
-`bbs_ws_port` for unprivileged ones. Generate the menus and digest trees once with
-`./bin/gen_top`, `./bin/gen_section_menu` and `./bin/gen_ex_list` after copying them beside `bbsd`.
+`bbs_ws_port` for unprivileged ones. `bbsd` and `innbbsd` take `--config-dir DIR`,
+`--data-dir DIR` and `--log-dir DIR` (defaults `conf`, `var`, `log`); on startup the daemon
+creates `<data-dir>/data` and seeds the shipped screens into it. Generate the menus and digest
+trees once with `./bin/gen_top`, `./bin/gen_section_menu` and `./bin/gen_ex_list` after copying
+them beside `bbsd`; each takes an optional `[data-dir]` argument (default `var/` under the server
+root).
 
 Database-backed tests are opt-in and touch the real database or files:
 
@@ -123,10 +127,12 @@ Layout of a server root:
 
 - `conf/` — `bbsd.conf`, `bbsnet.conf`, `badwords.conf`, `deny_reg.conf`, `menu.conf`; each `.default` template
   ships, the live files belong to the machine.
-- `data/` — the site texts shown on screen (welcome, help, EULA and so on); a `.user` copy
-  written by the data editor takes precedence, and some texts have `.eaw` siblings.
+- `data/` — the shipped screen texts (welcome, help, EULA and so on), seed material only;
+  some texts have `.eaw` siblings.
 - `var/` — generated state: menus, article cache under `articles/<cols>/<CID>`, reading
-  positions, digest trees, chicken files, locks.
+  positions, digest trees, chicken files, locks; `var/data/` holds the site's own copies of
+  the screens, seeded from `data/` on first start, never overwritten again, and edited by
+  the data editor. The EULA re-acceptance clock is `var/data/eula.txt`'s mtime.
 - `log/` — `bbsd.log` and the error log.
 
 Security notes: `db_password` is plaintext in `conf/bbsd.conf`, which must never be committed or

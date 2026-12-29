@@ -85,7 +85,7 @@ pub struct Session {
     pub state: Arc<AppState>,
     /// The `BBS_*` snapshot this session prints from, refreshed at [`Session::refresh_config`].
     pub config: Arc<crate::config::Config>,
-    /// The directory `data/`, `var/` and `conf/` hang off, as in `main.c:231-243`.
+    /// The directory `data/`, `var/` and `conf/` hang off, as in `main.c:278-291`.
     pub root: PathBuf,
     pub sid: String,
     pub hostaddr: String,

@@ -15,7 +15,7 @@ fn entry() -> Entry {
 
 #[test]
 fn board_row_lays_out_rank_board_date_and_author() {
-    // `gen_top.php:53-62`, measured against the PHP with these inputs.
+    // `gen_top.php:76-85`, measured against the PHP with these inputs.
     let (section, _) = render(&entry(), 1).unwrap();
     assert_eq!(
         section,
@@ -30,7 +30,7 @@ fn board_row_lays_out_rank_board_date_and_author() {
 
 #[test]
 fn article_row_pads_the_title_to_sixty_cells() {
-    // `gen_top.php:64-67`: eight cells of title leave fifty-two of padding, then two spaces.
+    // `gen_top.php:87-90`: eight cells of title leave fifty-two of padding, then two spaces.
     let (_, article) = render(&entry(), 1).unwrap();
     assert_eq!(
         article,
