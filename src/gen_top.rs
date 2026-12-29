@@ -32,7 +32,6 @@ use chrono::NaiveDateTime;
 use sqlx::FromRow;
 
 use crate::batch::{self, Batch, Failure};
-use crate::paths::{CONF_TOP10_MENU, VAR_BBS_TOP};
 
 /// The query of `:32-39`. `section_config.recommend` narrows it to the boards the staff flagged,
 /// and `SUBDATE(NOW(), INTERVAL 7 DAY)` is evaluated by the server, in the session time zone
@@ -150,8 +149,8 @@ pub async fn run(tool: Batch) -> Result<(), Failure> {
 
     let (text, menu) = assemble(&rows)?;
 
-    batch::write_file(&tool.path(VAR_BBS_TOP), &text)?;
-    batch::write_file(&tool.path(CONF_TOP10_MENU), &menu)
+    batch::write_file(&tool.data_dir.join("bbs_top.txt"), &text)?;
+    batch::write_file(&tool.data_dir.join("bbs_top_menu.conf"), &menu)
 }
 
 #[cfg(test)]

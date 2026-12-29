@@ -200,7 +200,7 @@ pub async fn user_info_display(term: &mut Terminal, session: &mut Session, user:
             &lines,
             1,
             &mut hooks,
-            DATA_ARTICLE_HELP,
+            DATA_ARTICLE_HELP(),
             MAX_USER_IDLE_TIME,
         )
         .await;

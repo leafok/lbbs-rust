@@ -3,7 +3,8 @@
 //! `bbsd` — the entry point, ported from `src/main.c` and the parent half of
 //! `src/net_server.c`.
 //!
-//! The order is `main()`'s: arguments, daemonize, server root, log, configuration, badwords,
+//! The order is `main()`'s: arguments, daemonize, server root, the startup directories, log,
+//! configuration, badwords,
 //! the EULA timestamp, the runtime directories, the menus and text files, the first load from
 //! the database, then the listeners — and on `SIGTERM` the drain, then the exit. What the two
 //! `fork()`-based halves of the original were for becomes task and state work:
@@ -52,8 +53,9 @@ use lbbs::log::{self, LogSink};
 use lbbs::menu::MenuSet;
 use lbbs::net::{self, Front, Gateway};
 use lbbs::paths::{
-    CONF_BBSD, CONF_BWF, CONF_DENY_REG, CONF_MENU, CONF_TOP10_MENU, DATA_EULA,
-    VAR_ARTICLE_CACHE_DIR, VAR_CHICKEN_DIR, VAR_EDIT_TEMP_DIR, VAR_SECTION_AID_LOC_DIR,
+    self, CONF_BBSD, CONF_BWF, CONF_DENY_REG, CONF_MENU, CONF_TOP10_MENU, DATA_EULA,
+    DEFAULT_CONFIG_DIR, DEFAULT_DATA_DIR, DEFAULT_LOG_DIR, VAR_ARTICLE_CACHE_DIR, VAR_CHICKEN_DIR,
+    VAR_EDIT_TEMP_DIR, VAR_SECTION_AID_LOC_DIR,
 };
 use lbbs::ssh;
 use lbbs::state::AppState;
@@ -138,7 +140,18 @@ fn main() -> ExitCode {
     }
     daemon::print_stderr(&format!("{}\n", daemon::app_info()));
 
-    // main.c:250-262.
+    // main.c:302-308: rebase every relocatable path onto the startup directories and seed
+    // `<data-dir>/data` from the install tree, which the already-chdir'd root resolves. Before
+    // the log is open the failure detail only reaches the error stream.
+    let config_dir = flags.config_dir.as_deref().unwrap_or(DEFAULT_CONFIG_DIR);
+    let data_dir = flags.data_dir.as_deref().unwrap_or(DEFAULT_DATA_DIR);
+    let log_dir = flags.log_dir.as_deref().unwrap_or(DEFAULT_LOG_DIR);
+    if let Err(err) = paths::paths_init(config_dir, data_dir, log_dir, &root) {
+        daemon::print_stderr(&format!("{err}\n"));
+        return code(EXIT_CONFIG);
+    }
+
+    // main.c:310-314.
     let sink = match log::begin(&root) {
         Ok(sink) => sink,
         Err(err) => {
@@ -159,9 +172,17 @@ fn main() -> ExitCode {
         return code(EXIT_STARTUP);
     }
     tracing::info!("Starting {}", daemon::app_info());
+    // main.c:326-330, including the CA certificate C rebases onto the configuration directory.
+    tracing::info!(
+        "Configuration directory {}, data directory {}, log directory {}",
+        config_dir,
+        data_dir,
+        log_dir
+    );
+    paths::rebase_db_ca_cert(config_dir);
 
     // main.c:267-276, both of which answer -2.
-    let config = match config::load(CONF_BBSD) {
+    let config = match config::load(CONF_BBSD()) {
         Ok(config) => config,
         Err(err) => {
             tracing::error!("{err}");
@@ -169,50 +190,50 @@ fn main() -> ExitCode {
         }
     };
 
-    let badwords = match Badwords::load(root.join(CONF_BWF)) {
+    let badwords = match Badwords::load(root.join(CONF_BWF())) {
         Ok(badwords) => badwords,
         Err(err) => {
-            tracing::error!("bwf_load({CONF_BWF}) error: {err}");
+            tracing::error!("bwf_load({}) error: {err}", CONF_BWF());
             return code(EXIT_CONFIG);
         }
     };
 
-    let deny_reg = match DenyReg::load(root.join(CONF_DENY_REG)) {
+    let deny_reg = match DenyReg::load(root.join(CONF_DENY_REG())) {
         Ok(deny_reg) => deny_reg,
         Err(err) => {
-            tracing::error!("deny_reg_load({CONF_DENY_REG}) error: {err}");
+            tracing::error!("deny_reg_load({}) error: {err}", CONF_DENY_REG());
             return code(EXIT_CONFIG);
         }
     };
 
     // main.c:281-316: the EULA timestamp and the directories the article cache uses. From here
     // on a failure goes through `refuse`, which is where C's `goto cleanup` leads.
-    let eula_tm = match file_mtime(&root.join(DATA_EULA)) {
+    let eula_tm = match file_mtime(&root.join(DATA_EULA())) {
         Some(tm) => tm,
         None => {
-            tracing::error!("stat({DATA_EULA}) error");
+            tracing::error!("stat({}) error", DATA_EULA());
             return refuse(flags.display_error_log);
         }
     };
-    if let Err(err) = create_dir(&root.join(VAR_ARTICLE_CACHE_DIR)) {
-        tracing::error!("mkdir({VAR_ARTICLE_CACHE_DIR}) error: {err}");
+    if let Err(err) = create_dir(&root.join(VAR_ARTICLE_CACHE_DIR())) {
+        tracing::error!("mkdir({}) error: {err}", VAR_ARTICLE_CACHE_DIR());
         return refuse(flags.display_error_log);
     }
     // main.c:297-308: one directory per cache width under the base one.
     for cols in lbbs::cache::ARTICLE_CACHE_WIDTHS {
-        let dir = format!("{VAR_ARTICLE_CACHE_DIR}/{cols}");
+        let dir = format!("{}/{}", VAR_ARTICLE_CACHE_DIR(), cols);
         if let Err(err) = create_dir(&root.join(&dir)) {
             tracing::error!("mkdir({dir}) error: {err}");
             return refuse(flags.display_error_log);
         }
     }
-    if let Err(err) = create_dir(&root.join(VAR_SECTION_AID_LOC_DIR)) {
-        tracing::error!("mkdir({VAR_SECTION_AID_LOC_DIR}) error: {err}");
+    if let Err(err) = create_dir(&root.join(VAR_SECTION_AID_LOC_DIR())) {
+        tracing::error!("mkdir({}) error: {err}", VAR_SECTION_AID_LOC_DIR());
         return refuse(flags.display_error_log);
     }
     // The editor's recovery drafts (`22e8fd6`); C refuses to start without the directory too.
-    if let Err(err) = create_dir(&root.join(VAR_EDIT_TEMP_DIR)) {
-        tracing::error!("mkdir({}) error: {err}", VAR_EDIT_TEMP_DIR);
+    if let Err(err) = create_dir(&root.join(VAR_EDIT_TEMP_DIR())) {
+        tracing::error!("mkdir({}) error: {err}", VAR_EDIT_TEMP_DIR());
         return refuse(flags.display_error_log);
     }
     // The chicken records and the one log they share (`chicken.c:31-32`); without the directory
@@ -320,9 +341,9 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     state.set_eula_tm(eula_tm);
 
     // main.c:359-369, then the reload path's copy of the same two loads.
-    let menus = read_menu_file(&root, CONF_MENU, "bbs_menu")?;
+    let menus = read_menu_file(&root, CONF_MENU(), "bbs_menu")?;
     state.publish_menus(menus);
-    let top10 = read_menu_file(&root, CONF_TOP10_MENU, "top10_menu")?;
+    let top10 = read_menu_file(&root, CONF_TOP10_MENU(), "top10_menu")?;
     state.publish_top10(top10);
 
     // main.c:372-378: every missing text file is a log line and nothing more.
@@ -459,33 +480,33 @@ async fn reload_configuration(state: &std::sync::Arc<AppState>, root: &Path, sin
         tracing::error!("Restart logging failed");
     }
 
-    match config::load(CONF_BBSD) {
+    match config::load(CONF_BBSD()) {
         // The listeners already bound their addresses, so a changed `bbs_port` takes effect on
         // the next start — as it did in C, where the accept loop never re-bound.
         Ok(config) => state.publish_config(config),
         Err(err) => tracing::error!("Reload conf failed: {err}"),
     }
 
-    match Badwords::load(root.join(CONF_BWF)) {
+    match Badwords::load(root.join(CONF_BWF())) {
         Ok(badwords) => state.publish_badwords(badwords),
         Err(err) => tracing::error!("Reload BWF conf failed: {err}"),
     }
 
-    match DenyReg::load(root.join(CONF_DENY_REG)) {
+    match DenyReg::load(root.join(CONF_DENY_REG())) {
         Ok(deny_reg) => state.publish_deny_reg(deny_reg),
         Err(err) => tracing::error!("Reload deny_reg conf failed: {err}"),
     }
 
-    match file_mtime(&root.join(DATA_EULA)) {
+    match file_mtime(&root.join(DATA_EULA())) {
         Some(tm) => state.set_eula_tm(tm),
-        None => tracing::error!("stat({DATA_EULA}) error"),
+        None => tracing::error!("stat({}) error", DATA_EULA()),
     }
 
-    match read_menu_file(root, CONF_MENU, "bbs_menu") {
+    match read_menu_file(root, CONF_MENU(), "bbs_menu") {
         Ok(menus) => state.publish_menus(menus),
         Err(err) => tracing::error!("{}", err.message),
     }
-    match read_menu_file(root, CONF_TOP10_MENU, "top10_menu") {
+    match read_menu_file(root, CONF_TOP10_MENU(), "top10_menu") {
         Ok(menus) => state.publish_top10(menus),
         Err(err) => tracing::error!("{}", err.message),
     }

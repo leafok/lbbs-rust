@@ -149,7 +149,7 @@ async fn eula_gate(term: &mut Terminal, session: &mut Session) -> bool {
 
     loop {
         screen::clearscr(term);
-        session.display_file(term, DATA_EULA, 1).await;
+        session.display_file(term, DATA_EULA(), 1).await;
         screen::clearscr(term);
         term.moveto(2, 1);
         let key = screen::press_any_key_ex(

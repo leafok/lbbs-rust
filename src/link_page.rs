@@ -110,7 +110,7 @@ pub async fn show(term: &mut Terminal, session: &mut Session, meta: &TextMeta) -
                 &lines,
                 0,
                 &mut hooks,
-                DATA_READER_HELP,
+                DATA_READER_HELP(),
                 MAX_USER_IDLE_TIME,
                 Some(&mut line_start),
             )

@@ -9,10 +9,12 @@ use lbbs::daemon;
 use lbbs::db::Db;
 use lbbs::innbbsd::store::BridgeEnv;
 use lbbs::innbbsd::{BridgeConfig, passive};
+use lbbs::paths::{
+    self, DEFAULT_CONFIG_DIR, DEFAULT_DATA_DIR, DEFAULT_LOG_DIR, FILE_PATH_LEN,
+    LOG_FILE_INNBBSD_ERROR, LOG_FILE_INNBBSD_INFO,
+};
 
 const INNBBSD_VERSION: &str = "2.0.0";
-const LOG_FILE_INFO: &str = "log/innbbsd.log";
-const LOG_FILE_ERROR: &str = "log/innbbsd_error.log";
 
 fn app_info() -> String {
     format!(
@@ -21,7 +23,9 @@ fn app_info() -> String {
     )
 }
 
-const USAGE: &str = "Usage: innbbsd [-fhvC] [--check] [--display-log] [--display-error-log]
+/// `innbbsd_main.c:114-123`: the header names the directory options, and the table prints each
+/// long option in a 24-column before its description.
+const USAGE: &str = "Usage: innbbsd [-fhvC] [--check] [--display-log] [--display-error-log] [--config-dir DIR] [--data-dir DIR] [--log-dir DIR]
 
 -f      --foreground            Run in foreground
 -h      --help                  Display help message
@@ -29,6 +33,9 @@ const USAGE: &str = "Usage: innbbsd [-fhvC] [--check] [--display-log] [--display
         --check                 Validate configuration and database, then exit
         --display-log           Display standard log information
         --display-error-log     Display error log information
+        --config-dir            Configuration directory [conf]
+        --data-dir              Data directory [var]
+        --log-dir               Log directory [log]
 -C      --compile-config        Display compile configuration
 
     If meet any bug, please report to <leaflet@leafok.com>
@@ -39,6 +46,18 @@ struct Opts {
     check: bool,
     std_log_redir: bool,
     error_log_redir: bool,
+    config_dir: Option<String>,
+    data_dir: Option<String>,
+    log_dir: Option<String>,
+}
+
+/// `arg_dir_set` (`innbbsd_main.c:195-203`): a directory option without a usable value is the
+/// same `arg_error()` as an unknown one.
+fn dir_value(args: &[String], i: usize) -> Result<String, ()> {
+    match args.get(i) {
+        Some(v) if !v.is_empty() && v.len() < FILE_PATH_LEN => Ok(v.clone()),
+        _ => Err(()),
+    }
 }
 
 fn parse_args(args: &[String]) -> Result<Result<Opts, ExitCode>, ()> {
@@ -47,10 +66,18 @@ fn parse_args(args: &[String]) -> Result<Result<Opts, ExitCode>, ()> {
         check: false,
         std_log_redir: false,
         error_log_redir: false,
+        config_dir: None,
+        data_dir: None,
+        log_dir: None,
     };
-    for a in args {
-        match a.as_str() {
-            "-f" | "--foreground" => o.foreground = true,
+    // `:315-330`: a value-taking option consumes the next argument as its directory.
+    let mut i = 0;
+    while i < args.len() {
+        let step = match args[i].as_str() {
+            "-f" | "--foreground" => {
+                o.foreground = true;
+                1
+            }
             "-h" | "--help" => {
                 eprint!("{USAGE}");
                 return Ok(Err(ExitCode::SUCCESS));
@@ -63,16 +90,36 @@ fn parse_args(args: &[String]) -> Result<Result<Opts, ExitCode>, ()> {
             "--check" => {
                 o.check = true;
                 o.foreground = true;
+                1
             }
-            "--display-log" => o.std_log_redir = true,
-            "--display-error-log" => o.error_log_redir = true,
+            "--display-log" => {
+                o.std_log_redir = true;
+                1
+            }
+            "--display-error-log" => {
+                o.error_log_redir = true;
+                1
+            }
             "-C" | "--compile-config" => {
                 eprintln!("{}", app_info());
                 eprint!("{}", daemon::compile_flags());
                 return Ok(Err(ExitCode::SUCCESS));
             }
+            "--config-dir" => {
+                o.config_dir = Some(dir_value(args, i + 1)?);
+                2
+            }
+            "--data-dir" => {
+                o.data_dir = Some(dir_value(args, i + 1)?);
+                2
+            }
+            "--log-dir" => {
+                o.log_dir = Some(dir_value(args, i + 1)?);
+                2
+            }
             _ => return Err(()),
-        }
+        };
+        i += step;
     }
     Ok(Ok(o))
 }
@@ -162,7 +209,17 @@ async fn main() -> ExitCode {
 
     eprintln!("{}", app_info());
 
-    let sink = match lbbs::log::begin_named(&root, LOG_FILE_INFO, LOG_FILE_ERROR) {
+    // `innbbsd_main.c:372-377`: rebase the relocatable paths and seed `<data-dir>/data` from
+    // the install root, after the chdir and before the log opens. C answers a failure with 1.
+    let config_dir = opts.config_dir.as_deref().unwrap_or(DEFAULT_CONFIG_DIR);
+    let data_dir = opts.data_dir.as_deref().unwrap_or(DEFAULT_DATA_DIR);
+    let log_dir = opts.log_dir.as_deref().unwrap_or(DEFAULT_LOG_DIR);
+    if let Err(err) = paths::paths_init(config_dir, data_dir, log_dir, &root) {
+        eprintln!("{err}");
+        return ExitCode::from(1);
+    }
+
+    let sink = match lbbs::log::begin_named(&root, LOG_FILE_INNBBSD_INFO(), LOG_FILE_INNBBSD_ERROR()) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("log_begin error: {e:?}");
@@ -180,11 +237,19 @@ async fn main() -> ExitCode {
         return ExitCode::from(1);
     }
     tracing::info!("Starting {}", app_info());
+    // `innbbsd_main.c:394-395`. Unlike bbsd, innbbsd never rebases `DB_ca_cert`, so the port
+    // leaves the certificate on its packaged default path.
+    tracing::info!(
+        "Configuration directory {}, data directory {}, log directory {}",
+        config_dir,
+        data_dir,
+        log_dir
+    );
 
-    let config = match lbbs::config::load(lbbs::paths::CONF_BBSD) {
+    let config = match lbbs::config::load(paths::CONF_BBSD()) {
         Ok(c) => c,
         Err(e) => {
-            tracing::error!("load_conf({}) error: {e:?}", lbbs::paths::CONF_BBSD);
+            tracing::error!("load_conf({}) error: {e:?}", paths::CONF_BBSD());
             return ExitCode::from(1);
         }
     };
@@ -253,7 +318,7 @@ async fn main() -> ExitCode {
                 _ = int.recv() => break,
                 _ = hup.recv() => {
                     tracing::info!("Reloading configuration");
-                    match lbbs::config::load(lbbs::paths::CONF_BBSD) {
+                    match lbbs::config::load(paths::CONF_BBSD()) {
                         Ok(c) => {
                             let new_cfg = BridgeConfig::from_config(&c);
                             tracing::info!("Configuration reloaded (innd_access and innd_conf are read per use)");
@@ -267,7 +332,7 @@ async fn main() -> ExitCode {
                                 );
                             }
                         }
-                        Err(e) => tracing::error!("load_conf({}) error: {e:?}", lbbs::paths::CONF_BBSD),
+                        Err(e) => tracing::error!("load_conf({}) error: {e:?}", paths::CONF_BBSD()),
                     }
                 }
             }

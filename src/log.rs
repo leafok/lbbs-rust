@@ -53,8 +53,8 @@ pub enum LogError {
 impl LogError {
     fn path(&self) -> &'static str {
         match self {
-            LogError::Common(_) => LOG_FILE_INFO,
-            LogError::Error(_) => LOG_FILE_ERROR,
+            LogError::Common(_) => LOG_FILE_INFO(),
+            LogError::Error(_) => LOG_FILE_ERROR(),
         }
     }
 
@@ -277,7 +277,7 @@ const SPAN_PLACEHOLDER: u64 = 1;
 /// `log_begin(LOG_FILE_INFO, LOG_FILE_ERROR)`, resolved against the server root that `main` has
 /// already moved into.
 pub fn begin(root: &Path) -> Result<LogSink, LogError> {
-    begin_named(root, LOG_FILE_INFO, LOG_FILE_ERROR)
+    begin_named(root, LOG_FILE_INFO(), LOG_FILE_ERROR())
 }
 
 /// `log_begin(common, error)` for a binary with its own pair of log files, as innbbsd has.
@@ -300,8 +300,8 @@ pub fn console() -> LogSink {
         })
     };
     LogSink {
-        common: stream(LOG_FILE_INFO),
-        error: stream(LOG_FILE_ERROR),
+        common: stream(LOG_FILE_INFO()),
+        error: stream(LOG_FILE_ERROR()),
     }
 }
 

@@ -35,7 +35,7 @@ use sqlx::FromRow;
 
 use crate::batch::{self, Batch, EXIT_DEEP, EXIT_QUERY, Failure};
 use crate::db::Db;
-use crate::paths::{CONF_MENU, CONF_MENU_SRC};
+use crate::paths::CONF_MENU_SRC;
 use crate::section_list::{self, Group};
 
 /// `:91-97`.
@@ -420,7 +420,7 @@ pub async fn run(tool: Batch) -> Result<(), Failure> {
 
     buffer.push_str(&assemble(&groups, &ex_groups)?);
 
-    batch::write_file(&tool.path(CONF_MENU), &buffer)
+    batch::write_file(&tool.data_dir.join("menu_merged.conf"), &buffer)
 }
 
 /// One of the two `load_section_list` calls, each with its own step name and the same `-3`.

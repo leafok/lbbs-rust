@@ -139,7 +139,7 @@ pub fn password_ok(password: &str) -> bool {
 /// `BBS_eula_tm` (`main.c:290`): the agreement counts as updated when `data/eula.txt` is
 /// newer than the account's last login.
 pub fn eula_mtime(root: &Path) -> i64 {
-    std::fs::metadata(root.join(DATA_EULA))
+    std::fs::metadata(root.join(DATA_EULA()))
         .and_then(|stat| stat.modified())
         .map(|when| match when.duration_since(UNIX_EPOCH) {
             Ok(elapsed) => elapsed.as_secs() as i64,
@@ -221,7 +221,7 @@ pub async fn login(term: &mut Terminal, session: &mut Session) -> Login {
         let _ = term.flush().await;
     }
 
-    session.display_file(term, DATA_LOGIN_ERROR, 1).await;
+    session.display_file(term, DATA_LOGIN_ERROR(), 1).await;
     Login::Out
 }
 
@@ -442,7 +442,7 @@ pub async fn update_agreement(term: &mut Terminal, session: &mut Session) -> Agr
     .await;
     screen::press_any_key(term).await;
 
-    session.display_file(term, DATA_EULA, 1).await;
+    session.display_file(term, DATA_EULA(), 1).await;
 
     loop {
         screen::clearscr(term);
@@ -473,7 +473,7 @@ pub async fn update_agreement(term: &mut Terminal, session: &mut Session) -> Agr
                 return Agreement::Refused;
             }
             KEY_R => {
-                session.display_file(term, DATA_EULA, 1).await;
+                session.display_file(term, DATA_EULA(), 1).await;
                 continue;
             }
             KEY_A => {

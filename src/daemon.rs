@@ -4,7 +4,7 @@
 //! `init_daemon()` from `src/init.c`.
 //!
 //! The C entry parses its arguments through a table of option descriptors, each with a handler
-//! that either sets a flag or prints something and exits (`main.c:61-68`):
+//! that either sets a flag or prints something and exits (`main.c:70-79`):
 //!
 //! ```text
 //! -f  --foreground        Run in foreground
@@ -13,11 +13,15 @@
 //!     --display-log       Display standard log information
 //!     --display-error-log Display error log information
 //! -C  --compile-config    Display compile configuration
+//!     --config-dir DIR    Configuration directory [conf]
+//!     --data-dir DIR      Data directory [var]
+//!     --log-dir DIR       Log directory [log]
 //! ```
 //!
-//! Everything else is an error: `Invalid arguments`, the usage block, and exit code 1. The
-//! handlers run in argument order, so `bbsd -h -f` prints the usage and leaves before the
-//! `-f` is ever seen.
+//! A value-taking option consumes the next argument as its directory (`main.c:261`); a missing,
+//! empty, or `FILE_PATH_LEN`-long one is an argument error. Everything else is an error:
+//! `Invalid arguments`, the usage block, and exit code 1. The handlers run in argument order,
+//! so `bbsd -h -f` prints the usage and leaves before the `-f` is ever seen.
 //!
 //! After the arguments, the C process detaches from the terminal, moves into the server root
 //! derived from its own location, and prints `APP_INFO` to stderr before the log is opened. The
@@ -42,19 +46,76 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-/// What `arg_usage()` prints as the program name (`main.c:90`): the literal string, not
+/// What `arg_usage()` prints as the program name (`main.c:102`): the literal string, not
 /// `argv[0]`, so a call through a path or a symlink still reads the way the C help does. The
 /// server root, by contrast, really is derived from `argv[0]` (`main.c:232`).
 pub const PROG_NAME: &str = "bbsd";
 
-/// `arg_options` (`main.c:61-68`), in order and with the same descriptions.
-pub const OPTIONS: [(&str, &str, &str); 6] = [
-    ("-f", "--foreground", "Run in foreground"),
-    ("-h", "--help", "Display help message"),
-    ("-v", "--version", "Display version information"),
-    ("", "--display-log", "Display standard log information"),
-    ("", "--display-error-log", "Display error log information"),
-    ("-C", "--compile-config", "Display compile configuration"),
+/// One row of `arg_options` (`main.c:70-79`): the spellings, the description, whether the option
+/// consumes the next argument as a directory (`takes_value`), and the handler it drives.
+pub struct OptionSpec {
+    pub short: &'static str,
+    pub long: &'static str,
+    pub description: &'static str,
+    pub takes_value: bool,
+}
+
+/// `arg_options` (`main.c:70-79`), in order and with the same descriptions.
+pub const OPTIONS: [OptionSpec; 9] = [
+    OptionSpec {
+        short: "-f",
+        long: "--foreground",
+        description: "Run in foreground",
+        takes_value: false,
+    },
+    OptionSpec {
+        short: "-h",
+        long: "--help",
+        description: "Display help message",
+        takes_value: false,
+    },
+    OptionSpec {
+        short: "-v",
+        long: "--version",
+        description: "Display version information",
+        takes_value: false,
+    },
+    OptionSpec {
+        short: "",
+        long: "--display-log",
+        description: "Display standard log information",
+        takes_value: false,
+    },
+    OptionSpec {
+        short: "",
+        long: "--display-error-log",
+        description: "Display error log information",
+        takes_value: false,
+    },
+    OptionSpec {
+        short: "-C",
+        long: "--compile-config",
+        description: "Display compile configuration",
+        takes_value: false,
+    },
+    OptionSpec {
+        short: "",
+        long: "--config-dir",
+        description: "Configuration directory [conf]",
+        takes_value: true,
+    },
+    OptionSpec {
+        short: "",
+        long: "--data-dir",
+        description: "Data directory [var]",
+        takes_value: true,
+    },
+    OptionSpec {
+        short: "",
+        long: "--log-dir",
+        description: "Log directory [log]",
+        takes_value: true,
+    },
 ];
 
 /// What the arguments asked for.
@@ -72,13 +133,21 @@ pub enum Args {
     Invalid,
 }
 
-/// The three flags the C globals `daemon_service`, `std_log_redir` and `error_log_redir` held.
+/// The flags the C globals `daemon_service`, `std_log_redir` and `error_log_redir` held, plus the
+/// three directories `BBS_config_dir` / `BBS_data_dir` / `BBS_log_dir` (`common.c:158-160`)
+/// carry once an option sets one.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Flags {
     /// `daemon_service`, inverted: the default is to detach.
     pub foreground: bool,
     pub display_log: bool,
     pub display_error_log: bool,
+    /// `--config-dir`, `None` for the packaged default.
+    pub config_dir: Option<String>,
+    /// `--data-dir`, `None` for the packaged default.
+    pub data_dir: Option<String>,
+    /// `--log-dir`, `None` for the packaged default.
+    pub log_dir: Option<String>,
 }
 
 impl Args {
@@ -91,22 +160,52 @@ impl Args {
     }
 }
 
-/// `main.c:202-222`: the two nested scans, with the handlers applied as they are matched.
+/// `arg_dir_set()` (`main.c:197-205`): a directory argument must be present, non-empty, and
+/// shorter than `FILE_PATH_LEN`; anything else is `arg_error()`.
+fn dir_value(argv: &[String], at: usize) -> Result<String, ()> {
+    let value = argv.get(at + 1).map(String::as_str);
+    match value {
+        Some(value) if !value.is_empty() && value.len() < crate::paths::FILE_PATH_LEN => {
+            Ok(value.to_string())
+        }
+        _ => Err(()),
+    }
+}
+
+/// `main.c:248-266`: the two nested scans, with the handlers applied as they are matched and a
+/// value-taking option consuming the next argument (`main.c:261`).
 pub fn parse(argv: &[String]) -> Args {
     let mut flags = Flags::default();
 
-    for arg in argv.iter().skip(1) {
+    let mut index = 1;
+    while index < argv.len() {
+        let arg = &argv[index];
         let mut matched = false;
-        for (short, long, _) in OPTIONS {
-            if (!short.is_empty() && arg == short) || arg == long {
-                match long {
+        let mut step = 1;
+        for spec in OPTIONS {
+            if (!spec.short.is_empty() && arg == spec.short) || arg == spec.long {
+                let value = if spec.takes_value {
+                    match dir_value(argv, index) {
+                        Ok(value) => value,
+                        Err(()) => return Args::Invalid,
+                    }
+                } else {
+                    String::new()
+                };
+                match spec.long {
                     "--foreground" => flags.foreground = true,
                     "--help" => return Args::Help,
                     "--version" => return Args::Version,
                     "--display-log" => flags.display_log = true,
                     "--display-error-log" => flags.display_error_log = true,
                     "--compile-config" => return Args::CompileConfig,
+                    "--config-dir" => flags.config_dir = Some(value),
+                    "--data-dir" => flags.data_dir = Some(value),
+                    "--log-dir" => flags.log_dir = Some(value),
                     _ => return Args::Invalid,
+                }
+                if spec.takes_value {
+                    step = 2;
                 }
                 matched = true;
                 break;
@@ -115,6 +214,8 @@ pub fn parse(argv: &[String]) -> Args {
         if !matched {
             return Args::Invalid;
         }
+        // The value of `--config-dir DIR` etc. is consumed with its option, exactly as `argv[++i]`.
+        index += step;
     }
 
     Args::Run(flags)
@@ -122,16 +223,18 @@ pub fn parse(argv: &[String]) -> Args {
 
 /// `arg_usage()`, including the two `%*s` paddings that line the descriptions up.
 pub fn usage(prog: &str) -> String {
-    let mut out = format!("Usage: {prog} [-fhvC] [...]\n\n");
-    for (short, long, description) in OPTIONS {
+    let mut out = format!(
+        "Usage: {prog} [-fhvC] [--config-dir DIR] [--data-dir DIR] [--log-dir DIR] [...]\n\n"
+    );
+    for spec in OPTIONS {
         // fprintf("%s%*s%s%*s%s\n", short, 8 - len(short), "", long, 24 - len(long), "", desc)
-        let short_pad = 8_usize.saturating_sub(short.chars().count());
-        let long_pad = 24_usize.saturating_sub(long.chars().count());
-        out.push_str(short);
+        let short_pad = 8_usize.saturating_sub(spec.short.chars().count());
+        let long_pad = 24_usize.saturating_sub(spec.long.chars().count());
+        out.push_str(spec.short);
         out.push_str(&" ".repeat(short_pad));
-        out.push_str(long);
+        out.push_str(spec.long);
         out.push_str(&" ".repeat(long_pad));
-        out.push_str(description);
+        out.push_str(spec.description);
         out.push('\n');
     }
     out.push_str("\n    If meet any bug, please report to <leaflet@leafok.com>\n\n");
@@ -382,13 +485,13 @@ impl std::fmt::Display for InstanceLockError {
                 "bbsd_instance_lock({}) error ({errno}): another bbsd is running from this \
                  install directory ({install_dir}), refusing to start; fuser(1) on that file \
                  lists the processes holding the lock",
-                crate::paths::VAR_BBSD_LOCK
+                crate::paths::VAR_BBSD_LOCK()
             ),
             InstanceLockError::Unavailable(errno) => write!(
                 f,
                 "bbsd_instance_lock({}) error ({errno}): cannot open the install directory lock, \
                  refusing to start",
-                crate::paths::VAR_BBSD_LOCK
+                crate::paths::VAR_BBSD_LOCK()
             ),
         }
     }
@@ -459,7 +562,7 @@ pub fn instance_lock(install_dir: &Path) -> Result<(), InstanceLockError> {
     if slot.is_some() {
         return Ok(());
     }
-    let file = acquire_instance_lock(&install_dir.join(crate::paths::VAR_BBSD_LOCK))?;
+    let file = acquire_instance_lock(&install_dir.join(crate::paths::VAR_BBSD_LOCK()))?;
     *slot = Some(file);
     Ok(())
 }
@@ -487,7 +590,7 @@ pub fn server_failure(status: i32, error_log_on_console: bool) {
     if !error_log_on_console {
         print_stderr(&format!(
             "bbsd: server failed, see {}\n",
-            crate::paths::LOG_FILE_ERROR
+            crate::paths::LOG_FILE_ERROR()
         ));
     }
 }
@@ -509,7 +612,7 @@ pub fn startup_refusal(error_log_on_console: bool) {
     if !error_log_on_console {
         print_stderr(&format!(
             "bbsd: startup failed, see {}\n",
-            crate::paths::LOG_FILE_ERROR
+            crate::paths::LOG_FILE_ERROR()
         ));
     }
 }

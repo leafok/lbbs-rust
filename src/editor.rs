@@ -1753,7 +1753,7 @@ async fn editor_preview(
             &wrapped,
             0,
             session,
-            DATA_READER_HELP,
+            DATA_READER_HELP(),
             MAX_USER_IDLE_TIME,
             Some(&mut page),
         )
@@ -2072,7 +2072,7 @@ fn recovery_path(session: &Session, suffix: &str) -> Option<std::path::PathBuf> 
     Some(
         session
             .root
-            .join(VAR_EDIT_TEMP_DIR)
+            .join(VAR_EDIT_TEMP_DIR())
             .join(format!("{}{suffix}", session.username)),
     )
 }
@@ -2854,7 +2854,7 @@ pub async fn editor_display(
                         // be off while it runs or its last line feed would scroll the first
                         // row away (`360488d`).
                         reset_scroll_region(term, region);
-                        session.display_file(term, DATA_EDITOR_HELP, 1).await;
+                        session.display_file(term, DATA_EDITOR_HELP(), 1).await;
                         if region {
                             apply_scroll_region(term, rows);
                         }

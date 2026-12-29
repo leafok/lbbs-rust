@@ -70,7 +70,7 @@ fn shuttle_session(root: &Path, is_ssh: bool) -> Session {
 fn root_with_conf(name: &str, body: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("lbbs-bbsnet-{name}-{}", std::process::id()));
     std::fs::create_dir_all(root.join("conf")).unwrap();
-    std::fs::write(root.join(CONF_BBSNET), body).unwrap();
+    std::fs::write(root.join(CONF_BBSNET()), body).unwrap();
     root
 }
 

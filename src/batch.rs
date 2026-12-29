@@ -3,9 +3,10 @@
 //! What the three batch generators have in common, ported from `utils/lib/db_open.inc.php`
 //! (`:4-33` `db_open`, `:35-43` the connect-and-die step) and from the lines the scripts repeat.
 //!
-//! The originals were `php utils/bin/gen_top.php &c.` runs from a shell or a cron table: no
-//! arguments, the board's database, and one or more files under `var/` written at the end.
-//! [`run`] gives a generator exactly that sequence and [`Batch`] is what it hands over.
+//! The originals were `php utils/bin/gen_top.php &c.` runs from a shell or a cron table: at most
+//! one `[data-dir]` argument naming where the generated files go, the board's database, and one
+//! or more files under that directory written at the end. [`run`] gives a generator exactly that
+//! sequence and [`Batch`] is what it hands over.
 //!
 //! # Deviations from PHP
 //!
@@ -16,8 +17,9 @@
 //!   `$DB_session_timezone`, and sqlx sends the charset and the session time zone on connect the
 //!   way `db_open` did with `set_charset("utf8")` and `SET time_zone` (`:19-30`).
 //! * `!isset($_SERVER["argc"])` kept the scripts from running under a web server. A CLI binary
-//!   always has an argument count, so the same guard becomes "no arguments at all": anything
-//!   else prints `Invalid usage` and leaves with the script's `-1`.
+//!   always has an argument count, so that guard is gone; what remains is the `[data-dir]` check
+//!   of `gen_top.php:8-12` — more than one argument or an empty one prints the script's usage
+//!   line and leaves with `-1`.
 //! * The two `chdir()`s that find the server root happen before the runtime is built, for the
 //!   reason `main.rs` gives: `chdir()` is process-wide and would race with a worker thread that
 //!   had already started. A generator is therefore expected to sit in `<root>/bin/`, next to the
@@ -41,9 +43,12 @@
 //!   line between a header and its first item.
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{Local, NaiveDateTime};
+
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
 
 use crate::config::{self, Config};
 use crate::daemon;
@@ -57,20 +62,93 @@ pub const EXIT_FATAL: i8 = -1;
 /// `exit(-2)`: `gen_top.php:44`'s query failure, `gen_ex_list.php:139`'s, and the menu file
 /// `gen_section_menu.php:19` could not read.
 pub const EXIT_QUERY: i8 = -2;
-/// `exit(-3)`, the failures one step further out: `gen_section_menu.php:85`'s section list,
-/// `gen_section_menu.php:230`'s excerptional one, `gen_ex_list.php:156`'s `UPDATE`.
+/// `exit(-3)`, the failures one step further out: `gen_section_menu.php:108`'s and `:253`'s
+/// section lists, `gen_ex_list.php:149`'s `UPDATE`, and `gen_top.php:31`'s data-dir mkdir.
 pub const EXIT_DEEP: i8 = -3;
+/// `exit(-4)`, the failure the two later scripts answer a refused output directory with:
+/// `gen_section_menu.php:32` and `gen_ex_list.php:109`.
+pub const EXIT_MKDIR: i8 = -4;
 
-/// The server root, the configuration and the database a generator runs against.
+/// The server root, the configuration and the database a generator runs against, and the
+/// directory its generated files land in — the `[data-dir]` argument resolved against the root,
+/// or the tree's `var/` without one (`gen_top.php:14-23`).
 pub struct Batch {
     pub root: PathBuf,
     pub config: Config,
     pub db: Db,
+    pub data_dir: PathBuf,
 }
 
 impl Batch {
     pub fn path(&self, relative: &str) -> PathBuf {
         self.root.join(relative)
+    }
+}
+
+/// One script's `[data-dir]` behavior: the usage line a refusal prints, and the directory it
+/// creates itself — `gen_ex_list.php` its `gen_ex/` before the database opens, the other two the
+/// data directory after.
+pub struct Spec {
+    pub usage: &'static str,
+    pub mkdir: Option<Mkdir>,
+}
+
+pub struct Mkdir {
+    /// Below the data directory; `""` is the data directory itself.
+    pub sub: &'static str,
+    /// `true` where the PHP `mkdir` sits above the `require_once db_open.inc.php` line.
+    pub before_db: bool,
+    pub exit: i8,
+}
+
+pub const SPEC_GEN_TOP: Spec = Spec {
+    usage: "Usage: php gen_top.php [data-dir]\n",
+    mkdir: Some(Mkdir {
+        sub: "",
+        before_db: false,
+        exit: EXIT_DEEP,
+    }),
+};
+
+pub const SPEC_GEN_SECTION_MENU: Spec = Spec {
+    usage: "Usage: php gen_section_menu.php [data-dir]\n",
+    mkdir: Some(Mkdir {
+        sub: "",
+        before_db: false,
+        exit: EXIT_MKDIR,
+    }),
+};
+
+pub const SPEC_GEN_EX_LIST: Spec = Spec {
+    usage: "Usage: php gen_ex_list.php [data-dir]\n",
+    mkdir: Some(Mkdir {
+        sub: "gen_ex",
+        before_db: true,
+        exit: EXIT_MKDIR,
+    }),
+};
+
+/// `!is_dir($dir) && !mkdir($dir, 0750, true)`: an existing directory is never an error, and the
+/// recursive create stands for PHP's third argument.
+fn make_dir(data_dir: &Path, mkdir: &Mkdir) -> Result<(), Failure> {
+    let path = if mkdir.sub.is_empty() {
+        data_dir.to_path_buf()
+    } else {
+        data_dir.join(mkdir.sub)
+    };
+    if path.is_dir() {
+        return Ok(());
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o750);
+    match builder.create(&path) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(Failure::new(
+            format!("mkdir({}) error\n", path.display()),
+            mkdir.exit,
+        )),
     }
 }
 
@@ -96,22 +174,25 @@ impl Failure {
     }
 }
 
-/// The whole life of one generator: arguments, server root, configuration, runtime, database,
-/// then `generate`. The status is the script's and so is the stream its errors went to — a cron
-/// run reads the mail this produces, so nothing here is diverted to stderr or to the log files.
+/// The whole life of one generator: arguments and the `[data-dir]` they name, server root,
+/// configuration, runtime, database, then `generate`. The status is the script's and so is the
+/// stream its errors went to — a cron run reads the mail this produces, so nothing here is
+/// diverted to stderr or to the log files.
 ///
 /// The generator takes the [`Batch`] by value rather than by reference: a borrow would make its
 /// future capture a lifetime that `FnOnce(&Batch) -> Fut` cannot name.
-pub fn run<F, Fut>(generate: F) -> std::process::ExitCode
+pub fn run<F, Fut>(spec: &Spec, generate: F) -> std::process::ExitCode
 where
     F: FnOnce(Batch) -> Fut,
     Fut: Future<Output = Result<(), Failure>>,
 {
     let argv: Vec<String> = std::env::args().collect();
     let program = argv.first().cloned().unwrap_or_default();
+    let args: &[String] = &argv[1..];
 
-    if argv.len() > 1 {
-        print!("Invalid usage");
+    // `gen_top.php:8-12`: at most one `[data-dir]`, and never an empty one.
+    if args.len() > 1 || (args.len() == 1 && args[0].is_empty()) {
+        print!("{}", spec.usage);
         return leave(EXIT_FATAL);
     }
 
@@ -123,7 +204,26 @@ where
         }
     };
 
-    let config = match config::load(CONF_BBSD) {
+    // `gen_top.php:14-23`: a relative name resolves against the server root, the default is the
+    // tree's own `var/`.
+    let data_dir = match args.first() {
+        Some(arg) if arg.starts_with('/') => PathBuf::from(arg),
+        Some(arg) => root.join(arg),
+        None => root.join("var"),
+    };
+
+    // `gen_ex_list.php:94-110`: that script creates its `gen_ex/` before `require_once
+    // db_open.inc.php` even runs, so before the configuration and the connection too.
+    if let Some(mkdir) = &spec.mkdir {
+        if mkdir.before_db {
+            if let Err(failure) = make_dir(&data_dir, mkdir) {
+                print!("{}", failure.message);
+                return leave(failure.code);
+            }
+        }
+    }
+
+    let config = match config::load(CONF_BBSD()) {
         Ok(config) => config,
         Err(error) => {
             println!("{error}");
@@ -150,7 +250,24 @@ where
                 return leave(EXIT_FATAL);
             }
         };
-        let batch = Batch { root, config, db };
+
+        // `gen_top.php:28-31` and `gen_section_menu.php:29-32`: the other two mkdir after the
+        // database is open.
+        if let Some(mkdir) = &spec.mkdir {
+            if !mkdir.before_db {
+                if let Err(failure) = make_dir(&data_dir, mkdir) {
+                    print!("{}", failure.message);
+                    return leave(failure.code);
+                }
+            }
+        }
+
+        let batch = Batch {
+            root,
+            config,
+            db,
+            data_dir,
+        };
         match generate(batch).await {
             Ok(()) => leave(0),
             Err(failure) => {

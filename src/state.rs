@@ -154,10 +154,10 @@ impl AppState {
     /// missing. The C loader `mmap`ed each into `data_files[i].p_shm`; a `Vec<u8>` per name is
     /// the same thing without the segment.
     pub fn load_data_files(&self, root: &Path) -> Vec<String> {
-        let mut files: HashMap<String, Vec<u8>> = HashMap::with_capacity(DATA_FILES_STARTUP.len());
+        let mut files: HashMap<String, Vec<u8>> = HashMap::with_capacity(DATA_FILES_STARTUP().len());
         let mut failed = Vec::new();
 
-        for name in DATA_FILES_STARTUP {
+        for name in DATA_FILES_STARTUP() {
             match std::fs::read(root.join(name)) {
                 Ok(data) => {
                     files.insert((*name).to_string(), data);

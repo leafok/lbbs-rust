@@ -107,7 +107,7 @@ impl Db {
         let pool = MySqlPoolOptions::new()
             .max_connections(POOL_SIZE)
             .acquire_timeout(DB_IO_TIMEOUT)
-            .connect_with(Self::options(db, Path::new(CONF_CA_CERT)))
+            .connect_with(Self::options(db, Path::new(CONF_CA_CERT())))
             .await?;
         Ok(Db { pool })
     }
@@ -124,7 +124,7 @@ impl Db {
         Db {
             pool: MySqlPoolOptions::new()
                 .acquire_timeout(DETACHED_ACQUIRE_TIMEOUT)
-                .connect_lazy_with(Self::options(db, Path::new(CONF_CA_CERT))),
+                .connect_lazy_with(Self::options(db, Path::new(CONF_CA_CERT()))),
         }
     }
 

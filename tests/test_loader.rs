@@ -935,7 +935,7 @@ async fn live_load_fills_the_pools() {
 
     // Every post the scan took needs a file for the reader to open, which is the render of
     // `:365`. The newest post is the one a tree that never ran the C loader would lack.
-    let cache_dir = root.join(VAR_ARTICLE_CACHE_DIR);
+    let cache_dir = root.join(VAR_ARTICLE_CACHE_DIR());
     let cache_dir = cache_dir.to_string_lossy().into_owned();
     let cid = newest_cid.expect("the scan loaded at least one article");
     assert!(

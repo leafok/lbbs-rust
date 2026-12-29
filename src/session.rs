@@ -428,7 +428,7 @@ impl Session {
     /// (`section_list_display.c:2360`, `1783`): one file per account, guests (uid 0) included.
     fn aid_locations_path(&self) -> PathBuf {
         self.root
-            .join(VAR_SECTION_AID_LOC_DIR)
+            .join(VAR_SECTION_AID_LOC_DIR())
             .join(self.privs.uid.to_string())
     }
 
@@ -525,7 +525,7 @@ impl Session {
             tracing::error!("user_online_exp error: {e}");
         }
 
-        self.display_file(term, DATA_GOODBYE, 1).await;
+        self.display_file(term, DATA_GOODBYE(), 1).await;
 
         tracing::info!(
             "User [{}] (uid={}) logout, idle for {} seconds since last input",

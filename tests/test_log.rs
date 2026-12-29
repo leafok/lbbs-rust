@@ -87,7 +87,7 @@ fn a_redirected_stream_survives_a_restart() {
     // The C flags make log_restart() a no-op once redirected, so the files stay untouched.
     assert_eq!(sink.restart(), 0);
     assert_eq!(
-        std::fs::read_to_string(dir.join(LOG_FILE_INFO)).unwrap(),
+        std::fs::read_to_string(dir.join(LOG_FILE_INFO())).unwrap(),
         ""
     );
     std::fs::remove_dir_all(&dir).unwrap();
@@ -97,7 +97,7 @@ fn a_redirected_stream_survives_a_restart() {
 fn restart_picks_up_a_rotated_file() {
     let dir = temp_server_root("rotate", true);
     let sink = begin(&dir).unwrap();
-    let common = dir.join(LOG_FILE_INFO);
+    let common = dir.join(LOG_FILE_INFO());
 
     sink.common.write_line(b"first\n");
     assert_eq!(std::fs::read_to_string(&common).unwrap(), "first\n");
@@ -122,7 +122,7 @@ fn a_missing_log_directory_is_an_error() {
     assert_eq!(err.exit_code(), -1);
     assert!(
         err.to_string()
-            .starts_with(&format!("fopen({LOG_FILE_INFO}) error: ")),
+            .starts_with(&format!("fopen({}) error: ", LOG_FILE_INFO())),
         "{err}"
     );
     std::fs::remove_dir_all(&dir).unwrap();

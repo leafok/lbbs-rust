@@ -821,7 +821,7 @@ async fn a_deleted_post_reads_and_offers_its_link_page() {
 
     let root = std::env::temp_dir().join(format!("lbbs-deleted-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR)).unwrap();
+    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR())).unwrap();
 
     let mut article = Article {
         aid: 100,
@@ -830,7 +830,7 @@ async fn a_deleted_post_reads_and_offers_its_link_page() {
     };
     article.visible = false;
     let board = board_with(&[article.clone()]);
-    let dir = root.join(VAR_ARTICLE_CACHE_DIR);
+    let dir = root.join(VAR_ARTICLE_CACHE_DIR());
     cache::generate(
         &dir.to_string_lossy(),
         "MyBBS",
@@ -1235,7 +1235,7 @@ async fn a_guest_reads_the_newest_post_of_a_real_board() {
             section.sname.clone(),
             section.sid,
             aids,
-            root.join(VAR_ARTICLE_CACHE_DIR),
+            root.join(VAR_ARTICLE_CACHE_DIR()),
         )
     };
     let cache_dir = cache_dir.to_string_lossy().into_owned();
@@ -1483,7 +1483,7 @@ fn ex_nested_menu_set() -> crate::menu::MenuSet {
 fn ex_nested_session(name: &str) -> (Session, std::path::PathBuf) {
     let root = std::env::temp_dir().join(format!("lbbs-ex-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR)).unwrap();
+    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR())).unwrap();
 
     let articles: Vec<Article> = (101..=103)
         .map(|aid| {
@@ -1510,7 +1510,7 @@ fn ex_nested_session(name: &str) -> (Session, std::path::PathBuf) {
 
     let mut session = crate::session::offline_session();
     session.root = root.clone();
-    let dir = root.join(VAR_ARTICLE_CACHE_DIR);
+    let dir = root.join(VAR_ARTICLE_CACHE_DIR());
     for article in &articles {
         cache::generate(
             &dir.to_string_lossy(),
@@ -1532,7 +1532,7 @@ fn ex_nested_session(name: &str) -> (Session, std::path::PathBuf) {
 fn digest_session(name: &str) -> (Session, std::path::PathBuf) {
     let root = std::env::temp_dir().join(format!("lbbs-ex-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR)).unwrap();
+    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR())).unwrap();
 
     let mut board = board_with(&[]);
     let article = Article {
@@ -1552,7 +1552,7 @@ fn digest_session(name: &str) -> (Session, std::path::PathBuf) {
     // The generated fixture asks no privilege; the bit is kept so a test adding a filtered
     // item still sees it.
     session.privs.g_priv |= crate::privilege::P_USER;
-    let dir = root.join(VAR_ARTICLE_CACHE_DIR);
+    let dir = root.join(VAR_ARTICLE_CACHE_DIR());
     cache::generate(
         &dir.to_string_lossy(),
         "MyBBS",
@@ -1834,7 +1834,7 @@ async fn an_empty_digest_directory_says_so_and_leaves() {
 
     let root = std::env::temp_dir().join(format!("lbbs-ex-empty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR)).unwrap();
+    std::fs::create_dir_all(root.join(VAR_ARTICLE_CACHE_DIR())).unwrap();
     let mut board = board_with(&[]);
     let set = crate::menu::MenuSet::parse(
         b"%S_EX_DIR\n%\n%menu M_EX_1_0\ntitle 0, 0, \"Empty\"\nscreen 0, 0, S_EX_DIR\npage 0, 0, 0\n%\n",

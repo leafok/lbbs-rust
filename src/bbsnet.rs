@@ -193,7 +193,7 @@ fn hotkey_name(id: usize) -> char {
 /// a line with anything wrong in it is skipped after its own message, exactly as C `continue`s
 /// past it without spending a `menu_item_id`.
 pub fn load_conf(root: &Path) -> io::Result<Vec<Station>> {
-    let bytes = std::fs::read(root.join(CONF_BBSNET))?;
+    let bytes = std::fs::read(root.join(CONF_BBSNET()))?;
     let mut stations = Vec::new();
 
     for (fin_line, line) in bytes.split(|b| *b == b'\n').enumerate() {
@@ -1068,7 +1068,7 @@ async fn ssh_setup(
 ) -> Result<Outbound, i32> {
     let verdict = Arc::new(Mutex::new(None));
     let handler = ShuttleClient {
-        known_hosts: session.root.join(SSH_KNOWN_HOSTS),
+        known_hosts: session.root.join(SSH_KNOWN_HOSTS()),
         host: station.host_name.clone(),
         port: remote.port(),
         verdict: verdict.clone(),
@@ -1113,8 +1113,9 @@ async fn ssh_setup(
     let learned = *verdict.lock().unwrap() == Some(KeyVerdict::Learned);
     if learned {
         tracing::info!(
-            "SSH key of ({}) is added into {SSH_KNOWN_HOSTS}",
-            station.host_name
+            "SSH key of ({}) is added into {}",
+            station.host_name,
+            SSH_KNOWN_HOSTS()
         );
     }
 
@@ -1458,7 +1459,7 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
             term.moveto(1, 1);
             term.print("加载穿梭配置失败！");
             screen::press_any_key(term).await;
-            tracing::error!("load_bbsnet_conf({CONF_BBSNET}) error: {e}");
+            tracing::error!("load_bbsnet_conf({}) error: {e}", CONF_BBSNET());
             return -1;
         }
     };

@@ -92,7 +92,7 @@ pub async fn bbs_welcome(term: &mut Terminal, session: &mut Session) {
     let login_count = session.state.login_count();
     let (max_client, _) = session.state.limits();
 
-    session.display_file(term, DATA_WELCOME, 2).await;
+    session.display_file(term, DATA_WELCOME(), 2).await;
 
     term.print(&format!(
         "\r\x1b[1;35m欢迎光临\x1b[33m 【 {} 】 \x1b[35mBBS\r\n\
@@ -189,9 +189,9 @@ impl ActiveBoard {
     pub fn load(session: &Session, fixed: bool) -> Option<ActiveBoard> {
         // `display_file_name` (`screen.c:1003-1015`): a variable-width client is shown the `.eaw`
         // sibling when one was installed.
-        let mut name = DATA_ACTIVE_BOARD.to_string();
+        let mut name = DATA_ACTIVE_BOARD().to_string();
         if !fixed {
-            let variant = format!("{DATA_ACTIVE_BOARD}{}", crate::paths::FILE_VARIANT_SUFFIX);
+            let variant = format!("{}{}", DATA_ACTIVE_BOARD(), crate::paths::FILE_VARIANT_SUFFIX);
             if session.state.data_file(&variant).is_some() {
                 name = variant;
             }
@@ -400,19 +400,19 @@ pub fn bbs_do_choice<'a>(
             // `menu_proc.c:131-143`: EULA and License are read with `eof_exit` 0, so the pager
             // waits for `q` or Esc at the end instead of taking any key. The two below it are 1.
             Action::Eula => {
-                session.display_file(term, DATA_EULA, 0).await;
+                session.display_file(term, DATA_EULA(), 0).await;
                 MenuReturn::Redraw
             }
             Action::License => {
-                session.display_file(term, DATA_LICENSE, 0).await;
+                session.display_file(term, DATA_LICENSE(), 0).await;
                 MenuReturn::Redraw
             }
             Action::Copyright => {
-                session.display_file(term, DATA_COPYRIGHT, 1).await;
+                session.display_file(term, DATA_COPYRIGHT(), 1).await;
                 MenuReturn::Redraw
             }
             Action::Version => {
-                session.display_file(term, DATA_VERSION, 1).await;
+                session.display_file(term, DATA_VERSION(), 1).await;
                 MenuReturn::Redraw
             }
             Action::ShowTop10Menu => {
@@ -764,7 +764,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     session.load_user_logs().await;
 
     screen::clearscr(term);
-    session.display_file(term, VAR_BBS_TOP, 1).await;
+    session.display_file(term, VAR_BBS_TOP(), 1).await;
 
     bbs_center(term, session).await;
 

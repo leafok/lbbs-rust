@@ -610,7 +610,7 @@ pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
                 draw_screen(term, session);
             }
             FavorCmd::ShowHelp => {
-                session.display_file(term, DATA_ARTICLE_HELP, 1).await;
+                session.display_file(term, DATA_ARTICLE_HELP(), 1).await;
                 draw_screen(term, session);
             }
         }

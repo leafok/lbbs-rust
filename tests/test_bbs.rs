@@ -660,7 +660,7 @@ async fn a_variable_width_client_reads_the_eaw_sibling() {
 
         let task = tokio::spawn(async move {
             session
-                .display_file(&mut term, crate::paths::DATA_WELCOME, 2)
+                .display_file(&mut term, crate::paths::DATA_WELCOME(), 2)
                 .await
         });
         tokio::time::sleep(Duration::from_millis(250)).await;

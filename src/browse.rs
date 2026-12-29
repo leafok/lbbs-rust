@@ -1396,7 +1396,7 @@ impl Listing {
                 Ok(Flow::Redraw)
             }
             SelectCmd::ShowHelp => {
-                session.display_file(term, DATA_ARTICLE_HELP, 1).await;
+                session.display_file(term, DATA_ARTICLE_HELP(), 1).await;
                 Ok(Flow::Redraw)
             }
             SelectCmd::PostArticle => {
@@ -1866,7 +1866,7 @@ impl Listing {
                 (cur, article.aid, article.cid)
             };
 
-            let dir = session.root.join(VAR_ARTICLE_CACHE_DIR);
+            let dir = session.root.join(VAR_ARTICLE_CACHE_DIR());
             let width = cache::width_select(term.cols());
             let cache = match cache::load_width(&dir.to_string_lossy(), cid, width) {
                 Ok(Some(cached)) => cached,
@@ -2046,7 +2046,7 @@ impl Listing {
         aid: i32,
         cid: i32,
     ) {
-        let dir = session.root.join(VAR_ARTICLE_CACHE_DIR);
+        let dir = session.root.join(VAR_ARTICLE_CACHE_DIR());
         let mut line_top: i64 = 0;
         let mut line_top_total: i64 = 1;
 
@@ -2090,7 +2090,7 @@ impl Listing {
                     &lines,
                     0,
                     &mut hooks,
-                    DATA_READER_HELP,
+                    DATA_READER_HELP(),
                     MAX_USER_IDLE_TIME,
                     Some(&mut line_start),
                 )
@@ -2151,7 +2151,7 @@ impl Listing {
             &lines,
             0,
             &mut hooks,
-            DATA_READER_HELP,
+            DATA_READER_HELP(),
             MAX_USER_IDLE_TIME,
             Some(line_start),
         )
@@ -2580,7 +2580,7 @@ async fn ex_article_display_once(
     line_top: &mut i64,
     line_top_total: &mut i64,
 ) -> i32 {
-    let dir = session.root.join(VAR_ARTICLE_CACHE_DIR);
+    let dir = session.root.join(VAR_ARTICLE_CACHE_DIR());
     let width = cache::width_select(term.cols());
     let cached = match cache::load_width(&dir.to_string_lossy(), cid, width) {
         Ok(Some(cached)) => cached,
@@ -2616,7 +2616,7 @@ async fn ex_article_display_once(
         &lines,
         0,
         &mut hooks,
-        DATA_READER_HELP,
+        DATA_READER_HELP(),
         MAX_USER_IDLE_TIME,
         Some(&mut line_start),
     )
@@ -2713,7 +2713,7 @@ async fn ex_list_article_display(
         } else if ret == KEY_RESIZE as i32 {
             continue;
         } else if ret == KEY_CTRL_A as i32 {
-            let dir = session.root.join(VAR_ARTICLE_CACHE_DIR);
+            let dir = session.root.join(VAR_ARTICLE_CACHE_DIR());
             let meta = cache::load_meta(&dir.to_string_lossy(), cid)
                 .ok()
                 .flatten()
@@ -2830,7 +2830,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
                 ex_dir_draw_screen(term, session, set, &nav, item_pos);
             }
             KEY_H => {
-                session.display_file(term, DATA_ARTICLE_HELP, 1).await;
+                session.display_file(term, DATA_ARTICLE_HELP(), 1).await;
                 ex_dir_draw_screen(term, session, set, &nav, item_pos);
             }
             KEY_ESC | KEY_LEFT => {
@@ -3000,7 +3000,7 @@ pub async fn view_ex_article(term: &mut Terminal, session: &mut Session, param: 
         tracing::error!("user_online_update(VIEW_ARTICLE) error: {e}");
     }
 
-    let dir = session.root.join(VAR_ARTICLE_CACHE_DIR);
+    let dir = session.root.join(VAR_ARTICLE_CACHE_DIR());
     // `line_top` / `line_top_total` of `menu_proc.c:228-229`, kept across a resize.
     let mut line_top: i64 = 0;
     let mut line_top_total: i64 = 1;
@@ -3036,7 +3036,7 @@ pub async fn view_ex_article(term: &mut Terminal, session: &mut Session, param: 
             &lines,
             0,
             &mut hooks,
-            DATA_READER_HELP,
+            DATA_READER_HELP(),
             MAX_USER_IDLE_TIME,
             Some(&mut line_start),
         )

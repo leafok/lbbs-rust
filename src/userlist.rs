@@ -567,7 +567,7 @@ async fn display_mode(term: &mut Terminal, session: &mut Session, mode: ListMode
                 change_friend(term, session, &mut view, cmd == ListCmd::AddFriend).await;
             }
             ListCmd::ShowHelp => {
-                session.display_file(term, DATA_USER_HELP, 1).await;
+                session.display_file(term, DATA_USER_HELP(), 1).await;
                 draw_screen(term, session, mode);
             }
         }

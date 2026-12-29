@@ -888,7 +888,7 @@ async fn read_item(
                 &lines,
                 0,
                 &mut hooks,
-                DATA_MAIL_HELP,
+                DATA_MAIL_HELP(),
                 MAX_USER_IDLE_TIME,
                 Some(&mut line_start),
             )
@@ -1301,7 +1301,7 @@ pub async fn list_display(term: &mut Terminal, session: &mut Session, mail_box: 
                 draw_screen(term, session, mail_box);
             }
             Cmd::Help => {
-                session.display_file(term, DATA_MAIL_HELP, 1).await;
+                session.display_file(term, DATA_MAIL_HELP(), 1).await;
                 draw_screen(term, session, mail_box);
             }
             Cmd::Compose => {

@@ -32,7 +32,6 @@ use sqlx::FromRow;
 
 use crate::batch::{self, Batch, EXIT_DEEP, Failure};
 use crate::db::Db;
-use crate::paths::VAR_GEN_EX_MENU_DIR;
 
 /// `:91-96`, the screen every digest menu names: v1.14.1 renders the digest directory natively,
 /// so the screen is empty and the daemon supplies the header and rows itself.
@@ -193,7 +192,7 @@ pub async fn run(tool: Batch) -> Result<(), Failure> {
         };
 
         batch::write_file(
-            &tool.path(&output_path(section.sid)),
+            &output_path(&tool.data_dir, section.sid),
             &format!("{SCREEN}{buffer}"),
         )?;
 
@@ -230,10 +229,10 @@ struct ArticleRow {
     aid: i32,
 }
 
-/// The board's own file, which `section_list_loader.c:326` spells as `"%s/%d"` under the
-/// generator's directory.
-fn output_path(sid: i16) -> String {
-    format!("{VAR_GEN_EX_MENU_DIR}/{sid}")
+/// The board's own file: `gen_ex_list.php:141`'s `$gen_ex_dir . "/" . $row["SID"]`, the
+/// directory the run guard created under `[data-dir]`.
+fn output_path(data_dir: &std::path::Path, sid: i16) -> std::path::PathBuf {
+    data_dir.join("gen_ex").join(sid.to_string())
 }
 
 #[cfg(test)]

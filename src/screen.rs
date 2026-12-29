@@ -581,7 +581,7 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
             &lines,
             eof_exit,
             hooks,
-            DATA_READER_HELP,
+            DATA_READER_HELP(),
             MAX_USER_IDLE_TIME,
             Some(&mut line_start),
         )

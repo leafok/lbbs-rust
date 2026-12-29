@@ -7,5 +7,5 @@ use std::process::ExitCode;
 use lbbs::{batch, gen_section_menu};
 
 fn main() -> ExitCode {
-    batch::run(gen_section_menu::run)
+    batch::run(&batch::SPEC_GEN_SECTION_MENU, gen_section_menu::run)
 }

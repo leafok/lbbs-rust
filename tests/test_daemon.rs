@@ -149,7 +149,7 @@ fn scratch_dir(name: &str) -> PathBuf {
 #[test]
 fn the_lock_name_stays_inside_the_install_directory() {
     // common.c:68-73: next to the pool anchors, so a second install on the same host gets its own.
-    assert_eq!(crate::paths::VAR_BBSD_LOCK, "var/bbsd.lock");
+    assert_eq!(crate::paths::VAR_BBSD_LOCK(), "var/bbsd.lock");
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn a_missing_directory_fails_on_the_open() {
     // The case the C test reports as "fails on the open, not on the lock" (`common.c:158-163`).
     let missing =
         std::env::temp_dir().join(format!("lbbs-instance-no-such-dir-{}", std::process::id()));
-    let err = match acquire_instance_lock(&missing.join(crate::paths::VAR_BBSD_LOCK)) {
+    let err = match acquire_instance_lock(&missing.join(crate::paths::VAR_BBSD_LOCK())) {
         Ok(_) => panic!("a lock in a directory that is not there cannot be taken"),
         Err(err) => err,
     };
@@ -172,7 +172,7 @@ fn a_missing_directory_fails_on_the_open() {
         format!(
             "bbsd_instance_lock({}) error ({errno}): cannot open the install directory lock, \
              refusing to start",
-            crate::paths::VAR_BBSD_LOCK
+            crate::paths::VAR_BBSD_LOCK()
         )
     );
 }
@@ -180,7 +180,7 @@ fn a_missing_directory_fails_on_the_open() {
 #[test]
 fn a_holder_of_the_file_is_contention() {
     let dir = scratch_dir("contended");
-    let lock = dir.join(crate::paths::VAR_BBSD_LOCK);
+    let lock = dir.join(crate::paths::VAR_BBSD_LOCK());
 
     let holder = match acquire_instance_lock(&lock) {
         Ok(holder) => holder,
@@ -215,7 +215,7 @@ fn a_holder_of_the_file_is_contention() {
     assert!(
         text.starts_with(&format!(
             "bbsd_instance_lock({}) error ({errno}): another bbsd is running from this install directory (",
-            crate::paths::VAR_BBSD_LOCK
+            crate::paths::VAR_BBSD_LOCK()
         )),
         "{text}"
     );
@@ -257,7 +257,7 @@ fn the_instance_holds_the_directory_once_and_gives_it_back() {
     // common.c:68-70: the file is never unlinked, because a replaced lock file lets two holders
     // lock two different inodes.
     assert!(
-        dir.join(crate::paths::VAR_BBSD_LOCK).exists(),
+        dir.join(crate::paths::VAR_BBSD_LOCK()).exists(),
         "the lock file outlives the holder"
     );
 

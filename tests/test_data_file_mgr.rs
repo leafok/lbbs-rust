@@ -55,7 +55,7 @@ fn count(screen: &str, needle: &str) -> usize {
 #[tokio::test]
 async fn a_number_past_the_list_is_answered_with_the_list() {
     let root = root("number");
-    std::fs::write(root.join(DATA_WELCOME), "欢迎回来\n").unwrap();
+    std::fs::write(root.join(DATA_WELCOME()), "欢迎回来\n").unwrap();
 
     let screen = run(&root, &[b"12\r"]).await;
     assert!(screen.contains("数据文件列表: "), "{screen}");
@@ -63,10 +63,10 @@ async fn a_number_past_the_list_is_answered_with_the_list() {
     assert!(screen.contains("11. 穿梭配置"), "{screen}");
     assert!(screen.contains("请输入需要编辑的文件编号: "), "{screen}");
     assert_eq!(
-        std::fs::read(root.join(DATA_WELCOME)).unwrap(),
+        std::fs::read(root.join(DATA_WELCOME())).unwrap(),
         "欢迎回来\n".as_bytes()
     );
-    assert!(!root.join(format!("{DATA_WELCOME}.user")).exists());
+    assert!(!root.join(format!("{DATA_WELCOME()}.user")).exists());
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -75,7 +75,7 @@ async fn a_number_past_the_list_is_answered_with_the_list() {
 #[tokio::test]
 async fn a_file_that_is_not_there_writes_nothing() {
     let root = root("missing");
-    std::fs::write(root.join(DATA_WELCOME), "欢迎回来\n").unwrap();
+    std::fs::write(root.join(DATA_WELCOME()), "欢迎回来\n").unwrap();
 
     let screen = run(&root, &[b"11\r"]).await;
     assert!(!screen.contains("再编辑"), "{screen}");
@@ -87,19 +87,19 @@ async fn a_file_that_is_not_there_writes_nothing() {
 #[tokio::test]
 async fn the_users_copy_is_the_one_opened() {
     let root = root("user-copy");
-    std::fs::write(root.join(DATA_WELCOME), "PACKAGED\n").unwrap();
-    std::fs::write(root.join(format!("{DATA_WELCOME}.user")), "USERCOPY\n").unwrap();
+    std::fs::write(root.join(DATA_WELCOME()), "PACKAGED\n").unwrap();
+    std::fs::write(root.join(format!("{DATA_WELCOME()}.user")), "USERCOPY\n").unwrap();
 
     let screen = run(&root, &[b"1\r", &[CTRL_W], b"C", b" "]).await;
     assert!(screen.contains("USERCOPY"), "{screen}");
     assert!(!screen.contains("PACKAGED"), "{screen}");
     assert!(screen.contains("取消更改..."), "{screen}");
     assert_eq!(
-        std::fs::read(root.join(DATA_WELCOME)).unwrap(),
+        std::fs::read(root.join(DATA_WELCOME())).unwrap(),
         b"PACKAGED\n"
     );
     assert_eq!(
-        std::fs::read(root.join(format!("{DATA_WELCOME}.user"))).unwrap(),
+        std::fs::read(root.join(format!("{DATA_WELCOME()}.user"))).unwrap(),
         b"USERCOPY\n"
     );
     std::fs::remove_dir_all(&root).unwrap();
@@ -114,10 +114,10 @@ async fn a_saved_edit_lands_on_both_copies() {
     use std::os::unix::fs::PermissionsExt;
 
     let root = root("save");
-    std::fs::write(root.join(DATA_WELCOME), "欢迎回来\n").unwrap();
+    std::fs::write(root.join(DATA_WELCOME()), "欢迎回来\n").unwrap();
     #[cfg(unix)]
     std::fs::set_permissions(
-        root.join(DATA_WELCOME),
+        root.join(DATA_WELCOME()),
         std::fs::Permissions::from_mode(0o600),
     )
     .unwrap();
@@ -135,8 +135,8 @@ async fn a_saved_edit_lands_on_both_copies() {
         "{screen}"
     );
 
-    let packaged = std::fs::read(root.join(DATA_WELCOME)).unwrap();
-    let user = std::fs::read(root.join(format!("{DATA_WELCOME}.user"))).unwrap();
+    let packaged = std::fs::read(root.join(DATA_WELCOME())).unwrap();
+    let user = std::fs::read(root.join(format!("{DATA_WELCOME()}.user"))).unwrap();
     assert_eq!(packaged, user);
     let text = String::from_utf8_lossy(&packaged).into_owned();
     assert!(
@@ -151,7 +151,7 @@ async fn a_saved_edit_lands_on_both_copies() {
     // to ask on Windows, so only the copies above are checked there.
     #[cfg(unix)]
     assert_eq!(
-        std::fs::metadata(root.join(DATA_WELCOME))
+        std::fs::metadata(root.join(DATA_WELCOME()))
             .unwrap()
             .permissions()
             .mode()
@@ -160,7 +160,7 @@ async fn a_saved_edit_lands_on_both_copies() {
     );
     #[cfg(unix)]
     assert_eq!(
-        std::fs::metadata(root.join(format!("{DATA_WELCOME}.user")))
+        std::fs::metadata(root.join(format!("{DATA_WELCOME()}.user")))
             .unwrap()
             .permissions()
             .mode()
@@ -175,7 +175,7 @@ async fn a_saved_edit_lands_on_both_copies() {
 #[tokio::test]
 async fn editing_again_reenters_the_editor_and_cancels() {
     let root = root("re-edit");
-    std::fs::write(root.join(DATA_WELCOME), "欢迎回来\n").unwrap();
+    std::fs::write(root.join(DATA_WELCOME()), "欢迎回来\n").unwrap();
 
     let screen = run(&root, &[b"1\r", &[CTRL_W], b"E", &[CTRL_W], b"C", b" "]).await;
 
@@ -189,9 +189,9 @@ async fn editing_again_reenters_the_editor_and_cancels() {
     assert!(screen.contains("取消更改..."), "{screen}");
     // The cancel still wrote nothing, in either spelling of the path.
     assert_eq!(
-        std::fs::read(root.join(DATA_WELCOME)).unwrap(),
+        std::fs::read(root.join(DATA_WELCOME())).unwrap(),
         "欢迎回来\n".as_bytes()
     );
-    assert!(!root.join(format!("{DATA_WELCOME}.user")).exists());
+    assert!(!root.join(format!("{DATA_WELCOME()}.user")).exists());
     std::fs::remove_dir_all(&root).unwrap();
 }

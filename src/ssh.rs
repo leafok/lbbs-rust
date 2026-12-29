@@ -98,7 +98,7 @@ impl std::error::Error for HostKeyError {}
 /// the handshake cannot finish one.
 pub fn load_host_keys(root: &Path) -> Result<Vec<russh::keys::PrivateKey>, HostKeyError> {
     let mut keys = Vec::new();
-    for path in [SSH_HOST_RSA_KEY, SSH_HOST_ED25519_KEY, SSH_HOST_ECDSA_KEY] {
+    for path in [SSH_HOST_RSA_KEY(), SSH_HOST_ED25519_KEY(), SSH_HOST_ECDSA_KEY()] {
         let full = root.join(path);
         match russh::keys::load_secret_key(&full, None) {
             Ok(key) => keys.push(key),

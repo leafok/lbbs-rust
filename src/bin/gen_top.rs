@@ -7,5 +7,5 @@ use std::process::ExitCode;
 use lbbs::{batch, gen_top};
 
 fn main() -> ExitCode {
-    batch::run(gen_top::run)
+    batch::run(&batch::SPEC_GEN_TOP, gen_top::run)
 }
