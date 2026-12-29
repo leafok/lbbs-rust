@@ -550,7 +550,7 @@ async fn a_window_change_repaints_the_center_page_at_the_new_grid() {
 /// client gets its five seconds again, not a silently skipped choice.
 #[tokio::test]
 async fn a_resize_during_the_charset_prompt_reissues_the_question() {
-    let (mut client, server) = Pipe::new();
+    let (client, server) = Pipe::new();
     let mut term = Terminal::new(ByteIo::Pipe(server));
     let screen = term.screen();
 
@@ -585,7 +585,7 @@ async fn a_resize_during_the_charset_prompt_reissues_the_question() {
 /// then reissues the width question only — the charset answer already stood.
 #[tokio::test]
 async fn a_too_small_resize_during_the_width_prompt_parks_then_resumes() {
-    let (mut client, server) = Pipe::new();
+    let (client, server) = Pipe::new();
     let mut term = Terminal::new(ByteIo::Pipe(server));
     let screen = term.screen();
 
