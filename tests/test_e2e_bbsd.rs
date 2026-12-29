@@ -7,7 +7,8 @@
 //! telnet, SSH and WebSocket clients plus a fake remote site for the station hopper. The
 //! database tier is gated like the C test: without `LBBS_TEST_DB_*` it prints `SKIP:` and passes;
 //! because it creates real (not TEMPORARY) tables, it refuses any database whose name does not
-//! contain `test`, and refuses a database where any of those tables already exist.
+//! contain `test`, and refuses a database where any of those tables already exist. Unlike C, a
+//! database that is named but cannot be connected to (or queried) fails the test, not passes it.
 //!
 //! Run with:
 //! `LBBS_TEST_DB_HOST=127.0.0.1 LBBS_TEST_DB_USER=... LBBS_TEST_DB_PASSWORD=...`\
@@ -416,10 +417,7 @@ async fn e2e_bbsd() {
         .await
     {
         Ok(pool) => pool,
-        Err(err) => {
-            println!("FAIL: mysql_real_connect(): {err}");
-            return;
-        }
+        Err(err) => panic!("FAIL: mysql_real_connect(): {err}"),
     };
 
     match check_existing_tables(&pool, &db_database).await {
@@ -430,9 +428,8 @@ async fn e2e_bbsd() {
         }
         Ok(None) => {}
         Err(message) => {
-            println!("{message}");
             pool.close().await;
-            return;
+            panic!("{message}");
         }
     }
 
