@@ -69,7 +69,7 @@ fn toupper(key: u32) -> u32 {
     }
 }
 
-/// `bbs_info` (`bbs_main.c:51-57`).
+/// `bbs_info` (`bbs_main.c:57-63`).
 pub async fn bbs_info(term: &mut Terminal, session: &Session) {
     term.print(&format!(
         "\r\n欢迎光临 \x1b[1;33m{} \x1b[32m[{}] \x1b[37m({})\x1b[m\r\n",
@@ -80,7 +80,7 @@ pub async fn bbs_info(term: &mut Terminal, session: &Session) {
     let _ = term.flush().await;
 }
 
-/// `bbs_welcome` (`bbs_main.c:59-105`): the logo file, then the counts line.
+/// `bbs_welcome` (`bbs_main.c:65-112`): the logo file, then the counts line.
 ///
 /// The online list is the loader's snapshot, which does not contain this connection yet; the
 /// `+1` for the caller and the conditional `+1` of the anonymous count are C's.
@@ -112,9 +112,10 @@ pub async fn bbs_welcome(term: &mut Terminal, session: &mut Session) {
     let _ = term.flush().await;
 }
 
-/// `bbs_charset_select` (`bbs_main.c:258-317`): five seconds for the charset, five for the
+/// `bbs_charset_select` (`bbs_main.c:284-361`): five seconds for the charset, five for the
 /// wide-character rule. A timeout, Enter or the default letter leaves UTF-8 variable-width in
-/// place, exactly as C's `break` out of the two loops did.
+/// place, exactly as C's `break` out of the two loops did. A resize parks on the
+/// too-small page if needed (`bbs_main.c:299-305`, `:334-340`) and then reissues the prompt.
 ///
 /// `false` is C's `-1`: the pipe broke or the daemon is stopping, and the session must not
 /// continue into a login prompt nobody will read.
@@ -125,6 +126,13 @@ pub async fn bbs_charset_select(term: &mut Terminal) -> bool {
     loop {
         match toupper(screen::press_any_key_ex(term, CHARSET_PROMPT, 5).await) {
             KEY_NULL => return false,
+            KEY_RESIZE => {
+                if screen::screen_wait_min_size(term).await < 0 {
+                    return false;
+                }
+                screen::clearscr(term);
+                continue;
+            }
             KEY_TIMEOUT | CR | KEY_UPPER_U => break,
             KEY_UPPER_G => {
                 term.set_charset(Charset::Gbk);
@@ -137,6 +145,13 @@ pub async fn bbs_charset_select(term: &mut Terminal) -> bool {
     loop {
         match toupper(screen::press_any_key_ex(term, WIDTH_PROMPT, 5).await) {
             KEY_NULL => return false,
+            KEY_RESIZE => {
+                if screen::screen_wait_min_size(term).await < 0 {
+                    return false;
+                }
+                screen::clearscr(term);
+                continue;
+            }
             KEY_TIMEOUT | CR | KEY_UPPER_V => {
                 term.set_fixed_width(false);
                 break;
@@ -234,7 +249,7 @@ impl ActiveBoard {
     }
 }
 
-/// `bbs_main.c:190`'s `time(NULL) - t_last_action >= 10`: the gap between two panel rotations.
+/// `bbs_main.c:216`'s `time(NULL) - t_last_action >= 10`: the gap between two panel rotations.
 const PANEL_TICK_SECS: i64 = 10;
 
 /// `bbs_menu.choose_step == 0 && time(NULL) - t_last_action >= 10`. The rotation belongs to the
@@ -244,7 +259,7 @@ fn panel_due(depth: usize, since_last_tick: i64) -> bool {
     depth == 0 && since_last_tick >= PANEL_TICK_SECS
 }
 
-/// `bbs_center` (`bbs_main.c:154-256`), the menu loop a user lives in.
+/// `bbs_center` (`bbs_main.c:180-282`), the menu loop a user lives in.
 pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
     let menus = session.state.menus();
     let mut nav = MenuNav::new(&menus);
@@ -300,7 +315,7 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
             continue;
         }
 
-        // `bbs_main.c:215-229`: a window change repaints the whole center page at the grid the
+        // `bbs_main.c:241-255`: a window change repaints the whole center page at the grid the
         // key reader has already applied, and restarts the panel clock with it.
         if key == KEY_RESIZE {
             if screen::screen_wait_min_size(term).await < 0 {
@@ -321,7 +336,7 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
             MenuFlow::Run(action, param) => {
                 match bbs_do_choice(term, session, action, &param, false).await {
                     MenuReturn::ExitBbs | MenuReturn::ExitMenu => break,
-                    // `bbs_main.c:238-244`: the handler that finished a file or a list asks for
+                    // `bbs_main.c:264-270`: the handler that finished a file or a list asks for
                     // the whole screen, menu included.
                     MenuReturn::Redraw => {
                         last_action = session::now();
@@ -335,7 +350,7 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
     }
 }
 
-/// The `REDRAW` branch (`bbs_main.c:238-245`): header, panel, footer, menu.
+/// The `REDRAW` branch (`bbs_main.c:264-271`): header, panel, footer, menu.
 async fn redraw(
     term: &mut Terminal,
     session: &mut Session,
@@ -679,7 +694,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
     }
 }
 
-/// `bbs_main` (`bbs_main.c:319-524`) from its `set_input_echo(0)` on: everything a transport owes
+/// `bbs_main` (`bbs_main.c:363-618`) from its `set_input_echo(0)` on: everything a transport owes
 /// a connection once its terminal and [`Session`] exist.
 ///
 /// What C does around this belongs elsewhere: the signal handlers and the `mprotect` calls to
@@ -691,7 +706,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     // the six bytes C's client would have read.
     screen::set_input_echo(term, false).await;
 
-    // `bbs_main.c:381-388`: apply the size the transport learned before the session loop, then
+    // `bbs_main.c:426-431`: apply the size the transport learned before the session loop, then
     // park on the "window too small" page until the client reports a usable one.
     let _ = term.screen().take();
     if screen::screen_wait_min_size(term).await < 0 {
@@ -712,7 +727,7 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     bbs_welcome(term, session).await;
 
     if session.is_ssh {
-        // `bbs_main.c:417-425` and `screen.c:117-126`: the transport authenticated the account, so
+        // `bbs_main.c:469-483` and `screen.c:117-126`: the transport authenticated the account, so
         // the login prompt is replaced by a greeting — and C hands that greeting to
         // `press_any_key_ex`, which parks the cursor on the bottom row and clears it first.
         // Printing it at wherever the pager left the cursor instead lets that clear erase it.

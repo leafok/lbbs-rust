@@ -698,7 +698,7 @@ impl Terminal {
     }
 
     /// Whether the transport is the WebSocket one (`WS_v2`), which is UTF-8 by definition and
-    /// skips the charset prompt (`bbs_main.c:389-408`).
+    /// skips the charset prompt (`bbs_main.c:435-447`).
     pub fn is_ws(&self) -> bool {
         matches!(self.io, ByteIo::Ws(..))
     }

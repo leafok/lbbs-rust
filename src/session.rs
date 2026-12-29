@@ -480,12 +480,12 @@ impl Session {
         }
     }
 
-    /// `bbs_main.c:444` and `432`: the three per-user tables the reading, starring and friend screens
+    /// `bbs_main.c:507`, `514` and `521`: the three per-user tables the reading, starring and friend screens
     /// key off. C's `article_view_log_load` / `article_favor_load` failures only aborted the
     /// child at the `goto cleanup`, so here a database that is briefly unreachable costs the
     /// reader its `n` marks and `@` stars for this session, not the session itself.
     ///
-    /// The board reading positions come first, at `bbs_main.c:437`, because they are what the
+    /// The board reading positions come first, at `bbs_main.c:500`, because they are what the
     /// first board list of the session opens at.
     pub async fn load_user_logs(&mut self) {
         self.load_aid_locations();
@@ -517,7 +517,7 @@ impl Session {
         };
     }
 
-    /// `bbs_logout` (`bbs_main.c:107-131`): the time-online allowance, then the goodbye
+    /// `bbs_logout` (`bbs_main.c:113-147`): the time-online allowance, then the goodbye
     /// file. Reached only from the session loop, as in C — a login that never got past the
     /// prompt skips both.
     pub async fn logout(&mut self, term: &mut Terminal) {
@@ -535,9 +535,9 @@ impl Session {
         );
     }
 
-    /// `bbs_main.c:482` and `469`: the reads and stars this session accumulated, written
-    /// just after the goodbye file and before the online row is dropped. The board positions
-    /// go first, at `bbs_main.c:476`.
+    /// `bbs_main.c:564`, `570` and `576`: the reads, stars and friends this session accumulated,
+    /// written just after the goodbye file and before the online row is dropped. The board positions
+    /// go first, at `bbs_main.c:558`.
     pub async fn save_user_logs(&self) {
         self.save_aid_locations();
 
@@ -554,14 +554,14 @@ impl Session {
         }
     }
 
-    /// `bbs_session_cleanup` (`bbs_main.c:133-152`), which every session end runs.
+    /// `bbs_session_cleanup` (`bbs_main.c:149-178`), which every session end runs.
     pub async fn cleanup(&mut self) {
         if let Err(e) = self.online_delete().await {
             tracing::error!("user_online_del error: {e}");
         }
     }
 
-    /// The line `bbs_main.c:426` writes for every accepted session.
+    /// The line `bbs_main.c:489` writes for every accepted session.
     pub fn log_login(&self) {
         tracing::info!(
             "User [{}] (uid={}) login from {}:{}",

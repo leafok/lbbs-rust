@@ -472,7 +472,7 @@ async fn a_session_waits_on_the_client_not_on_the_shutdown() {
     drop(client);
 }
 
-/// `bbs_main.c:419-420` hands the greeting to `press_any_key_ex`, and `screen.c:119-122` moves
+/// `bbs_main.c:482-483` hands the greeting to `press_any_key_ex`, and `screen.c:119-122` moves
 /// to the bottom row and clears that row *before* printing. Printing the greeting at whatever
 /// cursor position the welcome left, and then clearing the row for an empty prompt, is what
 /// made the line never reach the client.
@@ -508,7 +508,7 @@ async fn the_ssh_greeting_is_the_bottom_row_prompt() {
     );
 }
 
-/// `bbs_main.c:215-229`: the key reader applies a size the transport recorded and answers
+/// `bbs_main.c:241-255`: the key reader applies a size the transport recorded and answers
 /// `KEY_RESIZE`, and the center repaints header, panel, footer and menu at the new grid —
 /// the footer of the second frame is on its new bottom row.
 #[tokio::test]
@@ -542,6 +542,102 @@ async fn a_window_change_repaints_the_center_page_at_the_new_grid() {
     assert!(
         painted.contains("\x1b[30;0H\x1b[K\x1b[1;44;33m时间["),
         "the footer of the repaint belongs on row 30: {painted:?}"
+    );
+}
+
+/// `bbs_main.c:299-305`: a resize that lands mid-charset-question parks on the minimum-size
+/// page only if the new grid is unusable, then clears and reissues the same question — the
+/// client gets its five seconds again, not a silently skipped choice.
+#[tokio::test]
+async fn a_resize_during_the_charset_prompt_reissues_the_question() {
+    let (mut client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let screen = term.screen();
+
+    let (answered, mut client) = tokio::join!(bbs_charset_select(&mut term), async {
+        // Past the `reset_input` of the first prompt, so the resize is taken by its wait.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        screen.set(30, 100);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        client.push(b"\r"); // the charset default
+        client.push(b"\r"); // the width default
+        client
+    });
+    assert!(answered, "both questions answered on their second pass");
+
+    let wire = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert_eq!(
+        wire.matches("Choose character set in 5 seconds").count(),
+        2,
+        "the resize reissues the charset question: {wire:?}"
+    );
+    assert!(
+        wire.contains("\x1b[2J"),
+        "the arm clears before reprinting: {wire:?}"
+    );
+    assert_eq!((term.rows(), term.cols()), (30, 100));
+    assert_eq!(term.charset(), Charset::Utf8);
+    assert!(!term.fixed_width(), "the width default is variable");
+}
+
+/// `bbs_main.c:334-340` through `screen_wait_min_size` (`screen.c:118-138`): a width-question
+/// resize to a grid under 80x24 parks on the too-small notice until a usable size arrives,
+/// then reissues the width question only — the charset answer already stood.
+#[tokio::test]
+async fn a_too_small_resize_during_the_width_prompt_parks_then_resumes() {
+    let (mut client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let screen = term.screen();
+
+    let (answered, mut client) = tokio::join!(bbs_charset_select(&mut term), async {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b"\r"); // answer the charset question
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        screen.set(10, 40); // too small, mid width question
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        screen.set(40, 120); // usable again: releases the notice
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b"\r"); // the width default
+        client
+    });
+    assert!(answered, "the parked prompt resumes and is answered");
+
+    let wire = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert_eq!(
+        wire.matches("Choose character set in 5 seconds").count(),
+        1,
+        "the charset answer is not asked again: {wire:?}"
+    );
+    assert!(
+        wire.contains("终端窗口过小"),
+        "the notice is shown: {wire:?}"
+    );
+    assert_eq!(
+        wire.matches("请在5秒内选择宽字符显示规则").count(),
+        2,
+        "the width question is reissued after the park: {wire:?}"
+    );
+    assert_eq!((term.rows(), term.cols()), (40, 120));
+}
+
+/// The same arm on the way out: while the reader is parked on the too-small page, the client
+/// going away makes `screen_wait_min_size`'s read return `KEY_NULL` — C's disconnect — so the
+/// prompt ends the session instead of reprinting the notice to nobody.
+#[tokio::test]
+async fn a_resize_onto_a_broken_pipe_ends_the_charset_prompt() {
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let screen = term.screen();
+
+    let (answered, ()) = tokio::join!(bbs_charset_select(&mut term), async {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        screen.set(10, 40); // parks on the notice
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        drop(client); // the daemon's reads become end of stream
+    });
+    assert!(
+        !answered,
+        "the broken pipe is C's -1: the session must not continue past the prompt"
     );
 }
 

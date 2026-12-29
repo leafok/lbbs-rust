@@ -23,7 +23,7 @@
 //!   with `setenv("TZ", …)` (`login.c:460-474`), which a shared process cannot do. The
 //!   original also applied it only after the dead-account check, so no ordering is lost.
 //! * The EULA exchange returns its verdict to the caller. C logged it and discarded it
-//!   (`bbs_main.c:430-434`), ending the session either way.
+//!   (`bbs_main.c:493-497`), ending the session either way.
 
 use std::path::Path;
 use std::time::UNIX_EPOCH;

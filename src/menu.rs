@@ -149,7 +149,7 @@ impl Action {
 }
 
 /// `menu_return_t` from `include/bbs_cmd.h`. Handlers return these to the session loop, whose
-/// switch is `bbs_center` (`bbs_main.c:232`).
+/// switch is `bbs_center` (`bbs_main.c:258`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuReturn {
     Ok,
