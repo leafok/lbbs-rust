@@ -57,6 +57,7 @@ use lbbs::paths::{
     DEFAULT_CONFIG_DIR, DEFAULT_DATA_DIR, DEFAULT_LOG_DIR, VAR_ARTICLE_CACHE_DIR, VAR_CHICKEN_DIR,
     VAR_EDIT_TEMP_DIR, VAR_SECTION_AID_LOC_DIR,
 };
+use lbbs::phpbb;
 use lbbs::ssh;
 use lbbs::state::AppState;
 use lbbs::systemd;
@@ -71,6 +72,13 @@ const EXIT_STARTUP: u8 = 255;
 const EXIT_CONFIG: u8 = 254;
 /// `main.c:734`, `startup_failed ? 1 : 0`: a daemon that never served.
 const EXIT_REFUSAL: u8 = 1;
+
+/// The tokio worker stack, replacing the 2 MiB default. The C daemon gives every session a
+/// forked child on the default 8 MiB process stack; a Rust session is one task on a worker, and
+/// the `bbs_main -> bbs_center -> bbs_do_choice -> browse -> article_post` chain overflows 2 MiB
+/// in an unoptimized build (the debug-only crash is the same nested poll that a release build
+/// fits). Tied to the C child's stack, not to an arbitrary headroom figure.
+const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The `cleanup:` (`main.c:583`) tail of a refusal (`main.c:699-721`). The reason is already on the error
 /// stream, so what goes here is that the run ended *before* it served, plus — when the error
@@ -190,13 +198,18 @@ fn main() -> ExitCode {
         }
     };
 
-    // Deviation: C dispatches every backend call through `BBS_backend` and runs the phpbb
-    // bridge (`backend_loader.c:20` onward); this port implements only the leafok schema, so it
-    // names the gap and refuses instead of serving a half-wired board.
-    if config.backend == config::Backend::Phpbb {
-        tracing::error!(
-            "backend phpbb is not supported by this port (the phpbb bridge is deferred), refusing to start"
-        );
+    // main.c leaves the backend choice to the `BBS_backend` dispatch (`src/backend_*.c`).
+    // A phpbb daemon whose worker cannot even be constructed refuses here, the way
+    // `backend_phpbb_loader_init` (`backend_phpbb_loader.c:901-918`) refuses the start.
+    if config.backend == config::Backend::Phpbb
+        && phpbb::client::PhpbbClient::create(
+            &config.phpbb_worker,
+            &config.phpbb_root,
+            &config.phpbb_daemon,
+        )
+        .is_none()
+    {
+        tracing::error!("bbs_backend_phpbb_create({}) error", config.phpbb_worker);
         return code(EXIT_CONFIG);
     }
 
@@ -267,6 +280,7 @@ fn main() -> ExitCode {
 
     // The tokio runtime, built after the daemonize so no worker thread is ever forked.
     let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(WORKER_STACK_BYTES)
         .enable_all()
         .build()
     {

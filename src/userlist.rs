@@ -49,6 +49,7 @@
 
 use chrono::{Datelike, Timelike};
 
+use crate::backend::LogBackend;
 use crate::browse::{self, padding};
 use crate::friendlog::MAX_FRIEND_UID_BASE_CNT;
 use crate::idlist::Marked;
@@ -653,7 +654,11 @@ async fn change_friend(term: &mut Terminal, session: &mut Session, view: &mut Vi
         .first()
         .is_some_and(|c| c.eq_ignore_ascii_case(&b'Y'))
     {
-        match session.friend.mark(&session.state.db, uid, add).await {
+        match session
+            .friend
+            .mark(LogBackend::for_state(&session.state), uid, add)
+            .await
+        {
             Ok(Marked::Unchanged) => {
                 let _ = show_notice(
                     term,

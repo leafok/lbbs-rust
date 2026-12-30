@@ -382,6 +382,14 @@ impl OnlineList {
             });
         }
 
+        Self::prepare_users(users, guest_count)
+    }
+
+    /// `user_online_list_prepare` (`user_list.c:567-642`) on rows the backend already
+    /// collected: the title rule, the drop of unknown actions, the renumbering and the
+    /// uid index. Shared with the phpBB loader, whose entries are synthesised from worker
+    /// records instead of `user_online` rows (`phpbb::userlist`).
+    pub(crate) fn prepare_users(users: Vec<OnlineUser>, guest_count: i32) -> Self {
         // `user_list.c:589-642`: the prepare pass — `uid <= 0` compaction (impossible here, the
         // roster only holds positive ids), string re-copies (owned already), the title rule, and
         // the renumbering.

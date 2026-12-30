@@ -164,6 +164,9 @@ pub enum LoaderError {
     /// be written (`ret = -5` of `backend_leafok_loader.c:552-558`, `:845-854`, `:934-945`). The
     /// specific failure has already been logged, the way C logs at the call site.
     MetaSync,
+    /// A phpbb pass that the worker refused, with its reason (`utils/phpbb/`). The passes
+    /// already log their own detail lines, so this reaches only the caller's C line.
+    Phpbb(String),
 }
 
 impl fmt::Display for LoaderError {
@@ -178,6 +181,7 @@ impl fmt::Display for LoaderError {
             // `section_list.c` refusals it was.
             Self::AppendRefused(e) => write!(f, "section_list_append_article error: {e:?}"),
             Self::MetaSync => write!(f, "attachment meta sync failed"),
+            Self::Phpbb(e) => write!(f, "phpBB loader: {e}"),
         }
     }
 }
@@ -189,7 +193,8 @@ impl Error for LoaderError {
             Self::UnknownSection
             | Self::SectionPoolFull
             | Self::AppendRefused(_)
-            | Self::MetaSync => None,
+            | Self::MetaSync
+            | Self::Phpbb(_) => None,
         }
     }
 }
@@ -914,6 +919,23 @@ pub struct Loader {
     /// unread-mail map has succeeded once; every pass before then retries the rebuild, and every
     /// pass after it applies a delta.
     mail_unread_loaded: bool,
+    /// C's loader statics (`backend_phpbb_loader.c:31-34`): the loader's *dedicated* phpBB client —
+    /// separate from the process-wide one the sessions share — and its state. `None` is the leafok
+    /// backend, or a create refusal, which has no point retrying:
+    /// [`crate::phpbb::client::PhpbbClient::create`] rejects only a config naming neither a worker
+    /// nor a daemon socket.
+    phpbb: Option<PhpbbLoaderState>,
+}
+
+/// The `backend_phpbb_loader.c:31-34` statics, kept per loader the way C keeps them per loader
+/// process. A `None` clock is C's `0`: the table is due on the very next poll.
+struct PhpbbLoaderState {
+    client: std::sync::Arc<crate::phpbb::client::PhpbbClient>,
+    /// `phpbb_changes_cursor` (`:31`), which starts at `"0"`.
+    changes: crate::phpbb::loader::PhpbbLoader,
+    /// `tm_user_list_reload` (`:33`) and `tm_user_online_list_reload` (`:34`).
+    users_tm: Option<Instant>,
+    online_tm: Option<Instant>,
 }
 
 impl Loader {
@@ -921,6 +943,31 @@ impl Loader {
     /// a session keeps as [`crate::session::Session::root`].
     pub fn new(state: std::sync::Arc<AppState>, root: &Path) -> Self {
         let now = Instant::now();
+        let phpbb = state.is_phpbb().then(|| {
+            let config = state.config();
+            let client = crate::phpbb::client::PhpbbClient::create(
+                &config.phpbb_worker,
+                &config.phpbb_root,
+                &config.phpbb_daemon,
+            )?;
+            Some(PhpbbLoaderState {
+                client: std::sync::Arc::new(client),
+                changes: crate::phpbb::loader::PhpbbLoader {
+                    changes_cursor: "0".to_string(),
+                },
+                users_tm: None,
+                online_tm: None,
+            })
+        });
+        let phpbb = match phpbb {
+            Some(Some(state_phpbb)) => Some(state_phpbb),
+            Some(None) => {
+                let config = state.config();
+                tracing::error!("bbs_backend_phpbb_create({}) error", config.phpbb_worker);
+                None
+            }
+            None => None,
+        };
         Self {
             state,
             blocked_mid: 0,
@@ -931,6 +978,7 @@ impl Loader {
             next_users: now + USER_LIST_INTERVAL,
             next_online: now + USER_ONLINE_INTERVAL,
             mail_unread_loaded: false,
+            phpbb,
         }
     }
 
@@ -942,9 +990,64 @@ impl Loader {
         self.initial_sync().await
     }
 
+    /// `backend_phpbb_loader_initial_sync` (`backend_phpbb_loader.c:943-970`): only the snapshot
+    /// refuses the start. Both user tables are refreshed after their clock has been set, the clock
+    /// stays set whether the refresh worked, and a failure is one log line each.
+    async fn phpbb_initial_sync(&mut self) -> Result<(), LoaderError> {
+        self.phpbb_snapshot().await?;
+
+        let now = Instant::now();
+        if let Some(phpbb) = self.phpbb.as_mut() {
+            phpbb.users_tm = Some(now);
+        }
+        if self.phpbb_user_list_reload().await.is_err() {
+            tracing::error!("phpbb_loader: initial user list refresh failed");
+        }
+
+        let now = Instant::now();
+        if let Some(phpbb) = self.phpbb.as_mut() {
+            phpbb.online_tm = Some(now);
+        }
+        if self.phpbb_online_list_reload().await.is_err() {
+            tracing::error!("phpbb_loader: initial online list refresh failed");
+        }
+
+        Ok(())
+    }
+
+    /// `phpbb_loader_initial_snapshot` behind `backend_phpbb_loader.c:949-953`, the one phpbb
+    /// startup failure that refuses the boot.
+    async fn phpbb_snapshot(&mut self) -> Result<(), LoaderError> {
+        let phpbb = self
+            .phpbb
+            .as_mut()
+            .ok_or_else(|| LoaderError::Phpbb("loader backend was not created".to_string()))?;
+        let client = std::sync::Arc::clone(&phpbb.client);
+        let config = self.state.config();
+        let cache_dir = self.cache_dir.to_string_lossy().into_owned();
+        let env = crate::phpbb::loader::CacheEnv {
+            cache_dir: &cache_dir,
+            bbs_name: &config.bbs_name,
+            bbs_server: &config.bbs_server,
+        };
+        crate::phpbb::loader::initial_snapshot(
+            &mut phpbb.changes,
+            &client,
+            &self.state,
+            &env,
+            i64::from(config.phpbb_batch_limit),
+        )
+        .await
+        .map_err(LoaderError::Phpbb)
+    }
+
     /// `backend_leafok_loader_initial_sync` (`backend_leafok_loader.c:1048-1106`): the two user
     /// lists, then the op cursor, every article, and the per-user counters.
     async fn initial_sync(&mut self) -> Result<(), LoaderError> {
+        if self.state.is_phpbb() {
+            return self.phpbb_initial_sync().await;
+        }
+
         // `backend_leafok_loader.c:1055-1064`: both reloads refuse the start, with their own line each.
         self.reload_roster().await?;
         self.reload_online().await?;
@@ -1005,6 +1108,11 @@ impl Loader {
     /// `:1185-1188`) mean the articles a pass got through are still counted while the user tables
     /// are left for a pass that runs to the end.
     pub async fn tick(&mut self) {
+        if self.state.is_phpbb() {
+            self.phpbb_tick().await;
+            return;
+        }
+
         if self.reload_config {
             self.reload_config = false;
             Self::report_config_pass(self.load_section_config().await);
@@ -1113,6 +1221,111 @@ impl Loader {
         }
     }
 
+    /// `backend_phpbb_loader_poll` (`backend_phpbb_loader.c:972-998`), which is all the phpbb
+    /// loader pass contains: the change drain and the two clock-gated user tables. The drain
+    /// never asks for a section reload, so the pass has no config stage, and it has none of the
+    /// leafok stages — no mail map, no article or op replay, no counters. The clocks advance
+    /// after every attempt, failed ones included, and a `None` clock (C's `0`) is always due.
+    async fn phpbb_tick(&mut self) {
+        match self.phpbb_poll_changes().await {
+            Ok(()) => {}
+            Err(err) => tracing::error!("bbs_backend_loader_poll() error ({err})"),
+        }
+
+        let now = Instant::now();
+        let due = self.phpbb.as_ref().is_some_and(|phpbb| {
+            phpbb
+                .users_tm
+                .is_none_or(|tm| now - tm >= USER_LIST_INTERVAL)
+        });
+        if due {
+            if self.phpbb_user_list_reload().await.is_err() {
+                tracing::error!("phpbb_loader: user list refresh failed");
+            }
+            if let Some(phpbb) = self.phpbb.as_mut() {
+                phpbb.users_tm = Some(now);
+            }
+        }
+
+        let now = Instant::now();
+        let due = self.phpbb.as_ref().is_some_and(|phpbb| {
+            phpbb
+                .online_tm
+                .is_none_or(|tm| now - tm >= USER_ONLINE_INTERVAL)
+        });
+        if due {
+            if self.phpbb_online_list_reload().await.is_err() {
+                tracing::error!("phpbb_loader: online list refresh failed");
+            }
+            if let Some(phpbb) = self.phpbb.as_mut() {
+                phpbb.online_tm = Some(now);
+            }
+        }
+    }
+
+    /// `phpbb_loader_poll_changes`, gated by `backend_phpbb_loader.c:978`. The drain logs its own
+    /// per-batch failures; what comes back here feeds only the caller's one line.
+    async fn phpbb_poll_changes(&mut self) -> Result<(), LoaderError> {
+        let phpbb = self
+            .phpbb
+            .as_mut()
+            .ok_or_else(|| LoaderError::Phpbb("loader backend was not created".to_string()))?;
+        let client = std::sync::Arc::clone(&phpbb.client);
+        let config = self.state.config();
+        let cache_dir = self.cache_dir.to_string_lossy().into_owned();
+        let env = crate::phpbb::loader::CacheEnv {
+            cache_dir: &cache_dir,
+            bbs_name: &config.bbs_name,
+            bbs_server: &config.bbs_server,
+        };
+        crate::phpbb::loader::poll_changes(
+            &mut phpbb.changes,
+            &client,
+            &self.state,
+            &env,
+            i64::from(config.phpbb_batch_limit),
+        )
+        .await
+        .map_err(LoaderError::Phpbb)
+    }
+
+    /// The phpbb branch of `user_list_reload` (`src/backend_user_list.c:64-85`): publish, then
+    /// count the pool rows on C's line. A failed load has logged its own reason inside
+    /// `backend_phpbb_user_list.c:155`.
+    async fn phpbb_user_list_reload(&self) -> Result<(), LoaderError> {
+        let client = self.phpbb_client()?;
+        let roster = crate::phpbb::userlist::user_list_load(client)
+            .await
+            .map_err(LoaderError::Phpbb)?;
+        let count = roster.users.len();
+        self.state.publish_roster(roster);
+        tracing::error!("Loaded {count} users from phpBB");
+        Ok(())
+    }
+
+    /// The phpbb branch of `user_online_list_reload` (`src/backend_user_list.c:113-131`). The
+    /// load zeroes the login count (`backend_phpbb_user_list.c:228-231`) — there is no
+    /// `user_login_log` behind a phpBB board — and the pair publishes as one pass.
+    async fn phpbb_online_list_reload(&self) -> Result<(), LoaderError> {
+        let client = self.phpbb_client()?;
+        let online = crate::phpbb::userlist::online_list_load(client)
+            .await
+            .map_err(LoaderError::Phpbb)?;
+        self.publish_online_pass(online, Some(0));
+        Ok(())
+    }
+
+    /// The loader's dedicated client, never the process-wide one the sessions use
+    /// (`backend_phpbb_loader.c:911-917`). A missing one is the create refusal [`Loader::new`]
+    /// already logged; C's entries answer failure without retrying a config that names neither
+    /// a worker nor a daemon socket.
+    fn phpbb_client(&self) -> Result<&crate::phpbb::client::PhpbbClient, LoaderError> {
+        self.phpbb
+            .as_ref()
+            .map(|phpbb| &*phpbb.client)
+            .ok_or_else(|| LoaderError::Phpbb("loader backend was not created".to_string()))
+    }
+
     /// `user_list_pool_reload(0)`: rebuild the roster and publish it, which is the buffer
     /// index swap of `user_list.c:680-682` expressed as an [`std::sync::Arc`].
     pub async fn reload_roster(&self) -> Result<(), LoaderError> {
@@ -1162,6 +1375,15 @@ impl Loader {
     /// single query for all of them replaced that loop. A failed read leaves the previous config in
     /// place, which the next pass tries again.
     pub async fn load_section_config(&self) -> Result<(), LoaderError> {
+        if self.state.is_phpbb() {
+            // `backend_phpbb_loader_load_sections` (`backend_phpbb_loader.c:933-941`): the
+            // `(void)update_gen_ex` flag means a phpbb pass never touches the digest menus.
+            let client = self.phpbb_client()?;
+            return crate::phpbb::loader::load_sections(client, &self.state)
+                .await
+                .map_err(LoaderError::Phpbb);
+        }
+
         let rows = self.state.db.sections().await?;
         // `backend_leafok_loader.c:228-235` numbers each board's masters `1..=3` in the order the old
         // per-board query used, so one round trip feeds the merge at `:265-275`.

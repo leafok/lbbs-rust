@@ -1164,6 +1164,7 @@ dependencies = [
  "libc",
  "regex",
  "russh",
+ "serde_json",
  "socket2",
  "sqlx",
  "tokio",

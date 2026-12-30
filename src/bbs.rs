@@ -21,6 +21,7 @@
 use std::pin::Pin;
 use std::time::Duration;
 
+use crate::backend::BackendFeature;
 use crate::bbsnet;
 use crate::browse;
 use crate::data_file_mgr;
@@ -33,6 +34,7 @@ use crate::paths::{
     DATA_ACTIVE_BOARD, DATA_COPYRIGHT, DATA_EULA, DATA_LICENSE, DATA_VERSION, DATA_WELCOME,
     MAX_USER_COUNT, MAX_USER_IDLE_TIME, VAR_BBS_TOP,
 };
+use crate::phpbb;
 use crate::screen;
 use crate::session::{self, Session};
 use crate::term::Charset;
@@ -401,6 +403,13 @@ pub fn bbs_do_choice<'a>(
     Box::pin(async move {
         match action {
             Action::ExitBbs => MenuReturn::ExitBbs,
+            // `menu_proc.c:52-62`: the phpbb digest menu binds the leafok-only entries
+            // (0Announce / Mail / Info / HotTopic) straight to `UNAVAILABLE`, so selecting one
+            // shows the notice and redraws the menu it came from.
+            Action::Unavailable => {
+                screen::feature_unavailable(term).await;
+                MenuReturn::Redraw
+            }
             // `menu_proc.c:157-169`: EULA and License are read with `eof_exit` 0, so the pager
             // waits for `q` or Esc at the end instead of taking any key. The two below it are 1.
             Action::Eula => {
@@ -452,6 +461,11 @@ pub fn bbs_do_choice<'a>(
             // `menu_proc.c:364-381`: the parameter is a board name. Only a board the pool does not
             // have answers `NOREDRAW`; a digest menu that failed to open still redraws.
             Action::ListExSection => {
+                // `menu_proc.c:328-333`: a digest board is a leafok-only feature.
+                if !session.state.feature_available(BackendFeature::Excerption) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 if !browse::list_ex_section(term, session, param).await {
                     return MenuReturn::NoRedraw;
                 }
@@ -460,6 +474,11 @@ pub fn bbs_do_choice<'a>(
             // `menu_proc.c:272-302`: an unknown `AID` or a missing cache is `NOREDRAW`, so the digest
             // menu stays on screen exactly as the item left it.
             Action::ViewExArticle => {
+                // `menu_proc.c:250-256`: the digest article viewer is gated on the same feature.
+                if !session.state.feature_available(BackendFeature::Excerption) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 if !browse::view_ex_article(term, session, param).await {
                     return MenuReturn::NoRedraw;
                 }
@@ -506,20 +525,40 @@ pub fn bbs_do_choice<'a>(
             // neither looks at the menu parameter. C turns a negative return into a `log_error`
             // and still redraws, which [`userlist::user_list_display`] does in place.
             Action::ListUser => {
+                // `menu_proc.c:476-487`.
+                if !session.state.feature_available(BackendFeature::UserList) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 userlist::user_list_display(term, session, false).await;
                 MenuReturn::Redraw
             }
             Action::ListOnlineUser => {
+                // `menu_proc.c:491-504`.
+                if !session.state.feature_available(BackendFeature::UserOnline) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 userlist::user_list_display(term, session, true).await;
                 MenuReturn::Redraw
             }
             // `menu_proc.c:506-538`: the friend list and the search screen ignore the menu
             // parameter and redraw whichever way they answer.
             Action::ListFriend => {
+                // `menu_proc.c:508-521`.
+                if !session.state.feature_available(BackendFeature::Friend) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 friendlist::user_friend_display(term, session).await;
                 MenuReturn::Redraw
             }
             Action::SearchUser => {
+                // `menu_proc.c:525-538`.
+                if !session.state.feature_available(BackendFeature::UserSearch) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 userinfo::user_list_search(term, session).await;
                 MenuReturn::Redraw
             }
@@ -534,6 +573,11 @@ pub fn bbs_do_choice<'a>(
             // return is where [`favorlist::article_favor_display`] already reports each failed query
             // before it gives the list up. Either way the menu comes back.
             Action::FavorTopic => {
+                // `menu_proc.c:461-474`: favourites are gated on the FAVOR feature.
+                if !session.state.feature_available(BackendFeature::Favor) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 favorlist::article_favor_display(term, session).await;
                 MenuReturn::Redraw
             }
@@ -548,12 +592,22 @@ pub fn bbs_do_choice<'a>(
             // negative return with a `log_error` of their own and redraw the menu either way — the
             // cancel, the timeout and the failed query all look the same from here.
             Action::EditIntro => {
+                // `menu_proc.c:540-553`: the profile editors are leafok-only.
+                if !session.state.feature_available(BackendFeature::ProfileEdit) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 if user_info_update::user_intro_edit(term, session).await < 0 {
                     tracing::error!("user_intro_edit({}) error", session.privs.uid);
                 }
                 MenuReturn::Redraw
             }
             Action::EditSign => {
+                // `menu_proc.c:555-568`.
+                if !session.state.feature_available(BackendFeature::ProfileEdit) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 if user_info_update::user_sign_edit(term, session).await < 0 {
                     tracing::error!("user_sign_edit({}) error", session.privs.uid);
                 }
@@ -562,30 +616,47 @@ pub fn bbs_do_choice<'a>(
             // `menu_proc.c:570-628`: each mail screen answers REDRAW whatever its own result,
             // and the negative ones are logged under the view's name.
             Action::MailInbox => {
+                // `menu_proc.c:570-628`: every mail screen is gated on the MAIL feature.
+                if !session.state.feature_available(BackendFeature::Mail) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 if mail::inbox_view(term, session).await < 0 {
                     tracing::error!("mail_inbox_view() error");
                 }
                 MenuReturn::Redraw
             }
             Action::MailSent => {
+                if !session.state.feature_available(BackendFeature::Mail) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 if mail::sent_view(term, session).await < 0 {
                     tracing::error!("mail_sent_view() error");
                 }
                 MenuReturn::Redraw
             }
             Action::MailReplyArticles => {
+                if !session.state.feature_available(BackendFeature::Mail) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 if mail::reply_articles_view(term, session).await < 0 {
                     tracing::error!("mail_reply_articles_view() error");
                 }
                 MenuReturn::Redraw
             }
             Action::MailCompose => {
+                if !session.state.feature_available(BackendFeature::Mail) {
+                    screen::feature_unavailable(term).await;
+                    return MenuReturn::Redraw;
+                }
                 if mail::compose_view(term, session).await < 0 {
                     tracing::error!("mail_compose_view() error");
                 }
                 MenuReturn::Redraw
             }
-            // Of the twenty-four names `Action::TABLE` holds, only `M_FAVOR_SECTION` has no arm here: the menu
+            // Of the twenty-seven names `Action::TABLE` holds, only `M_FAVOR_SECTION` has no arm here: the menu
             // asks it per row and `Session::filter_allows` answers, so it is never dispatched. The wildcard
             // keeps the match total and lets an unwired action report itself instead of looking like a hung key.
             _ => {
@@ -602,6 +673,13 @@ pub fn bbs_do_choice<'a>(
 /// Visible to [`crate::browse`] because `H` inside a board list opens it, as C's
 /// `SHOW_TOP10` arm does, and the board screen is redrawn when it returns.
 pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) {
+    // `menu_proc.c:355-360`: the top-ten board is a leafok-only feature, checked before the
+    // screen is touched. Reached here from the menu and from `H` inside a board list, so one
+    // gate covers both `SHOW_TOP10` entries.
+    if !session.state.feature_available(BackendFeature::Top10) {
+        screen::feature_unavailable(term).await;
+        return;
+    }
     let menus = session.state.top10();
     let mut nav = MenuNav::new(&menus);
     nav.set_allow_exit(true);
@@ -730,7 +808,14 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
     bbs_info(term, session).await;
     bbs_welcome(term, session).await;
 
-    if session.is_ssh {
+    if let Some(client) = session.state.phpbb.clone() {
+        // `bbs_backend_login` (`backend_session.c`) → `backend_phpbb_login`
+        // (`backend_phpbb_login.c:169-277`): the ssh greeting, the phpBB-only registration
+        // notice and the terminal account loop all live inside the backend login.
+        if !phpbb::login::login(term, session, &client).await {
+            return;
+        }
+    } else if session.is_ssh {
         // `backend_leafok_login.c:1167-1168` and `screen.c:148-157`: the transport authenticated the account, so
         // the login prompt is replaced by a greeting — and C hands that greeting to
         // `press_any_key_ex`, which parks the cursor on the bottom row and clears it first.
@@ -760,12 +845,19 @@ pub async fn bbs_main(term: &mut Terminal, session: &mut Session) {
 
     if session.update_eula {
         // C's `user_update_agreement()` falls through to `cleanup`, ending the connection so
-        // the agreement is read from the start.
-        login::update_agreement(term, session).await;
+        // the agreement is read from the start. The phpBB backend claims the update without
+        // touching the site text (`backend_phpbb_login.c:521-524`), which never sets the flag.
+        if session.state.phpbb.is_none() {
+            login::update_agreement(term, session).await;
+        }
         return;
     }
 
-    session.load_user_logs().await;
+    if !session.load_user_logs().await {
+        // `bbs_main.c:414-416`: the phpBB log load refused, so C's `goto cleanup` skipped the
+        // logout block entirely; the transport's own cleanup still runs.
+        return;
+    }
 
     screen::clearscr(term);
     session.display_file(term, VAR_BBS_TOP(), 1).await;

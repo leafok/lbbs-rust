@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 use chrono::Local;
 
+use crate::backend::BackendFeature;
 use crate::db::SID_PREFIX;
 use crate::favorlog::FavorLog;
 use crate::friendlog::FriendLog;
@@ -43,6 +44,8 @@ use crate::state::AppState;
 use crate::term::Terminal;
 use crate::term::key::KEY_NULL;
 use crate::viewlog::ViewLog;
+
+use crate::phpbb;
 
 /// `BBS_current_action_refresh_interval` (`bbs.c:79`): how long an unchanged action may go
 /// without another `UPDATE user_online`.
@@ -119,6 +122,9 @@ pub struct Session {
 
     /// `BBS_article_view_log` (`article_view_log.c:21`): what this reader has seen, loaded
     /// after login and flushed when the menu ends.
+    /// The `backend_phpbb_login.c:31-34` module statics, per session: the C child forked
+    /// them clean, this field is what a phpBB session owns instead. Unused on leafok.
+    pub phpbb_online: crate::phpbb::login::PhpbbOnline,
     pub view_log: ViewLog,
     /// `BBS_article_favor` (`article_favor.c:21`): the same shape for the starred threads.
     pub favor: FavorLog,
@@ -194,6 +200,7 @@ impl Session {
             last_access_tm: now(),
             current_action: String::new(),
             current_action_tm: 0,
+            phpbb_online: crate::phpbb::login::PhpbbOnline::default(),
             view_log: ViewLog::anonymous(),
             favor: FavorLog::anonymous(),
             friend: FriendLog::anonymous(),
@@ -261,14 +268,25 @@ impl Session {
         self.state.db.online_logout(self.privs.uid).await
     }
 
-    /// `user_online_update` (`backend_leafok_login.c:967-1061`, `user_online_update_db`/`backend_leafok_user_online_update`). `None` is C's `NULL`: keep the current action and
+    /// `user_online_update` (`backend_leafok_login.c:967-1061`, `user_online_update_db`/`backend_leafok_user_online_update`) behind
+    /// `bbs_backend_user_online_update` (`backend_session.c`), which routes phpBB daemons to
+    /// `backend_phpbb_user_online_update` (`backend_phpbb_login.c:583-659`). `None` is C's `NULL`: keep the current action and
     /// only refresh the heartbeat. The return is C's `1` for "the row changed".
     ///
     /// The second reason to wake up arrived with the mail boxes: every minute the heartbeat also
     /// consults the unread map, so a reader who stays on one screen still gets the `[有新的信件]`
     /// blink. C's `-3`, which is [`Session::mail_notify_sync`] refusing to read a shared segment it
     /// could not lock, has no counterpart here.
-    pub async fn online_update(&mut self, action: Option<&str>) -> Result<bool, sqlx::Error> {
+    pub async fn online_update(&mut self, action: Option<&str>) -> Result<bool, String> {
+        if let Some(client) = self.state.phpbb.clone() {
+            // The phpBB heartbeat carries the forum marker and session id instead of the
+            // mail notify: no mail stage exists in `backend_phpbb_user_online_update`.
+            return match phpbb::login::user_online_update(&client, self, action).await {
+                -1 => Err("user_online_update() failed".to_string()),
+                ret => Ok(ret > 0),
+            };
+        }
+
         let now = now();
         let unchanged = action.is_none() || action == Some(self.current_action.as_str());
         let action_due =
@@ -297,7 +315,8 @@ impl Session {
             self.state
                 .db
                 .online_action(&self.sid, &self.current_action)
-                .await?;
+                .await
+                .map_err(|e| e.to_string())?;
             changed = true;
         }
 
@@ -480,15 +499,19 @@ impl Session {
         }
     }
 
-    /// `backend_leafok_login.c:1194-1215` (the three loads; `bbs_backend_session_load`'s caller is `bbs_main.c:414`): the three per-user tables the reading, starring and friend screens
-    /// key off. C's `article_view_log_load` / `article_favor_load` failures only aborted the
-    /// child at the `goto cleanup`, so here a database that is briefly unreachable costs the
-    /// reader its `n` marks and `@` stars for this session, not the session itself.
-    ///
-    /// The board reading positions come first, at `bbs_main.c:407-410`, because they are what the
-    /// first board list of the session opens at.
-    pub async fn load_user_logs(&mut self) {
+    /// `bbs_main.c:407-416`: the board reading positions come first because they are what the
+    /// first board list of the session opens at, then the three per-user tables the reading,
+    /// starring and friend screens key off. C's `article_view_log_load` / `article_favor_load`
+    /// failures only aborted the child at the `goto cleanup`, so here a database that is briefly
+    /// unreachable costs the reader's `n` marks and `@` stars for this session, not the session
+    /// itself — a deliberate leafok deviation. The phpBB branch keeps C's answer: a worker that
+    /// cannot load the logs ends the connection (`backend_phpbb_login.c:396-483`).
+    pub async fn load_user_logs(&mut self) -> bool {
         self.load_aid_locations();
+
+        if let Some(client) = self.state.phpbb.clone() {
+            return phpbb::login::session_load(&client, self).await;
+        }
 
         let db = &self.state.db;
 
@@ -515,31 +538,38 @@ impl Session {
                 FriendLog::anonymous()
             }
         };
+        true
     }
 
-    /// `bbs_main.c:432-442` and `bbs_backend_session_save` (`backend_leafok_login.c:1225-1261`):
-    /// the allowance, the three incremental saves and the board positions all run before the
+    /// `bbs_main.c:432-442` and `bbs_backend_session_save`: the leafok save
+    /// (`backend_leafok_login.c:1225-1261`) pays the online allowance and flushes the three
+    /// logs, the phpBB save (`backend_phpbb_login.c:485-495`) only flushes the three through
+    /// the worker and logs each failure itself. Either way the board positions run before the
     /// goodbye file, and from v1.15.0 on none of them can swallow it — the old `bbs_logout_db`
     /// skipped `GOODBYE` and the logout line when `user_online_exp` failed, and C dropped that
     /// function into the backend session save. Reached only from the session loop, as in C —
     /// a login that never got past the prompt skips the whole block.
     pub async fn logout(&mut self, term: &mut Terminal) {
-        if let Err(e) = self.online_exp().await {
-            tracing::error!("user_online_exp() error: {e}");
-        }
+        if let Some(client) = self.state.phpbb.clone() {
+            phpbb::login::session_save(&client, self).await;
+        } else {
+            if let Err(e) = self.online_exp().await {
+                tracing::error!("user_online_exp() error: {e}");
+            }
 
-        // `backend_leafok_login.c:1237-1256`: the reads, stars and friends this session
-        // accumulated.
-        if let Err(e) = self.view_log.save_inc(&self.state.db).await {
-            tracing::error!("article_view_log_save_inc() error: {e}");
-        }
+            // `backend_leafok_login.c:1237-1256`: the reads, stars and friends this session
+            // accumulated.
+            if let Err(e) = self.view_log.save_inc(&self.state.db).await {
+                tracing::error!("article_view_log_save_inc() error: {e}");
+            }
 
-        if let Err(e) = self.favor.save_inc(&self.state.db).await {
-            tracing::error!("article_favor_save_inc() error: {e}");
-        }
+            if let Err(e) = self.favor.save_inc(&self.state.db).await {
+                tracing::error!("article_favor_save_inc() error: {e}");
+            }
 
-        if let Err(e) = self.friend.save_inc(&self.state.db).await {
-            tracing::error!("user_friend_save_inc() error: {e}");
+            if let Err(e) = self.friend.save_inc(&self.state.db).await {
+                tracing::error!("user_friend_save_inc() error: {e}");
+            }
         }
 
         // `bbs_main.c:436-439`: the board reading positions moved behind the three tables.
@@ -557,9 +587,15 @@ impl Session {
         );
     }
 
-    /// `bbs_backend_session_cleanup` (`backend_leafok_login.c:1263-1288`), which every session
-    /// end runs from the `cleanup:` label.
+    /// `bbs_backend_session_cleanup` at the `cleanup:` label, which every session end runs:
+    /// `backend_leafok_login.c:1263-1288` drops the online row, `backend_phpbb_login.c:497-519`
+    /// deletes the phpBB online row through the worker and zeroes the session's online state.
+    /// C also releases its shared client there; the port keeps that in the process-wide state.
     pub async fn cleanup(&mut self) {
+        if let Some(client) = self.state.phpbb.clone() {
+            phpbb::login::session_cleanup(&client, self).await;
+            return;
+        }
         if let Err(e) = self.online_delete().await {
             tracing::error!("user_online_del() error: {e}");
         }
@@ -587,9 +623,13 @@ impl MenuView for Session {
     fn filter_allows(&self, filter: Action, item: &MenuItem) -> bool {
         match filter {
             // `favor_section_filter` (`menu_proc.c:213-223`), where the item's "priv"
-            // field carries the board number to look up.
+            // field carries the board number to look up. The backend feature test
+            // (`:217`) hides the whole favourites menu when the store does not back it;
+            // phpbb keeps FAVOR, so only a hypothetical backend lacks it.
             Action::FavorSectionFilter => {
-                self.privs.is_favor(item.priv_mask as i16) && self.privs.checklevel2(item.level)
+                self.state.feature_available(BackendFeature::Favor)
+                    && self.privs.is_favor(item.priv_mask as i16)
+                    && self.privs.checklevel2(item.level)
             }
             // The parser rejects a `use_filter` menu whose name is not a known action, and
             // the shipped `menu_merged.conf` has only the favourites menu, so today this

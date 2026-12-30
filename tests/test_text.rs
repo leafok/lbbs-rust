@@ -630,7 +630,7 @@ fn sgr_prefix_writes_one_sequence_for_the_state() {
     );
     assert_eq!(
         sgr_prefix(&Sgr::default()),
-        Vec::new(),
+        Vec::<u8>::new(),
         "the default state writes nothing"
     );
     assert_eq!(
@@ -638,7 +638,7 @@ fn sgr_prefix_writes_one_sequence_for_the_state() {
             bold: 0,
             ..Sgr::default()
         }),
-        Vec::new(),
+        Vec::<u8>::new(),
         "turning bold off is the default state"
     );
 }

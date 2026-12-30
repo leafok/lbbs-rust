@@ -66,12 +66,13 @@ pub type MenuId = usize;
 pub type MenuItemId = usize;
 pub type MenuScreenId = usize;
 
-/// `bbs_cmd_list` (`bbs_cmd.c:19`), the twenty-six action names `menu.conf` may bind an `@`
+/// `bbs_cmd_list` (`bbs_cmd.c:19`), the twenty-seven action names `menu.conf` may bind an `@`
 /// item to. Matching is case-sensitive — the trie indexes raw bytes, and `RunMBEM` is the only
 /// mixed-case name — and an unbound name fails the load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     ListSection,
+    Unavailable,
     RunMbem,
     ExitBbs,
     Eula,
@@ -101,8 +102,9 @@ pub enum Action {
 
 /// The table in source order, so [`Action::name`] and [`Action::from_name`] cannot drift apart.
 impl Action {
-    const TABLE: [(&'static str, Action); 26] = [
+    const TABLE: [(&'static str, Action); 27] = [
         ("LIST_SECTION", Action::ListSection),
+        ("UNAVAILABLE", Action::Unavailable),
         ("RunMBEM", Action::RunMbem),
         ("EXITBBS", Action::ExitBbs),
         ("EULA", Action::Eula),

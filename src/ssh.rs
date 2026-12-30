@@ -294,11 +294,21 @@ impl server::Handler for SshHandler {
                 return Ok(reject());
             };
 
-            let outcome = if user == "guest" {
-                login::load_guest_info(session).await;
-                Ok(login::Auth::Success)
-            } else if user == "new" {
+            let outcome = if user == "new" {
+                // `net_server.c:134-138`: registration is a core answer for either backend.
                 session.register_pending = true;
+                Ok(login::Auth::Success)
+            } else if let Some(client) = session.state.phpbb.clone() {
+                // `bbs_backend_ssh_auth` (`backend_session.c:65-77`) → `backend_phpbb_ssh_auth`
+                // (`backend_phpbb_login.c:526-577`): the guest answer, the refusal and the fatal
+                // error all come from the worker.
+                match crate::phpbb::login::ssh_auth(&client, session, user, password).await {
+                    0 => Ok(login::Auth::Success),
+                    1 => Ok(login::Auth::Failed),
+                    _ => Ok(login::Auth::Error),
+                }
+            } else if user == "guest" {
+                login::load_guest_info(session).await;
                 Ok(login::Auth::Success)
             } else {
                 // C printed `check_user`'s messages to the child's stdout, which was not yet the

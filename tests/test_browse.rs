@@ -402,8 +402,15 @@ fn locate_names_the_page_and_row_of_a_post() {
     let board = board_with(&articles);
     let section = board.section(1).unwrap();
 
-    let located =
-        locate_article(&board, section, board.article_index(123).unwrap(), 0, 0).expect("located");
+    let located = locate_article(
+        &board,
+        section,
+        board.article_index(123).unwrap(),
+        0,
+        0,
+        Backend::Leafok,
+    )
+    .expect("located");
     assert_eq!(located.page_id, 1);
     assert_eq!(located.offset, 3);
     // Page 1 is the last indexed one, which carries the sticky tail in its count.
@@ -418,13 +425,23 @@ fn locate_reports_nothing_when_the_walk_leaves_the_thread() {
     let art = |aid: i32| board.article_index(aid).unwrap();
 
     // Every topic head stands alone, so a step in either direction has nowhere to go.
-    assert_eq!(locate_article(&board, section, art(102), 1, 1), None);
-    assert_eq!(locate_article(&board, section, art(102), -1, 1), None);
+    assert_eq!(
+        locate_article(&board, section, art(102), 1, 1, Backend::Leafok),
+        None
+    );
+    assert_eq!(
+        locate_article(&board, section, art(102), -1, 1, Backend::Leafok),
+        None
+    );
     // A direction C never asks for keeps its aid at zero.
-    assert_eq!(locate_article(&board, section, art(102), 2, 1), None);
+    assert_eq!(
+        locate_article(&board, section, art(102), 2, 1, Backend::Leafok),
+        None
+    );
     // … and row 0 of the page is where a plain locate of an existing post lands.
     assert_eq!(
-        locate_article(&board, section, art(100), 0, 0).map(|l| (l.page_id, l.offset)),
+        locate_article(&board, section, art(100), 0, 0, Backend::Leafok)
+            .map(|l| (l.page_id, l.offset)),
         Some((0, 0))
     );
 }
@@ -445,22 +462,35 @@ fn the_topic_walk_counts_only_the_posts_of_its_thread() {
 
     // Forward one step from the topic head lands on its first reply; the thread's own
     // post 102, which sits between them in the board, is not part of the walk.
-    let located = locate_article(&board, section, art(100), 1, 1).expect("next");
+    let located = locate_article(&board, section, art(100), 1, 1, Backend::Leafok).expect("next");
     assert_eq!((located.page_id, located.offset), (0, 1));
 
     // Backward from the first reply reaches the head.
-    let located = locate_article(&board, section, art(101), -1, 1).expect("prior");
+    let located = locate_article(&board, section, art(101), -1, 1, Backend::Leafok).expect("prior");
     assert_eq!((located.page_id, located.offset), (0, 0));
 
     // A whole step finds the newest visible post of the thread.
-    let located = locate_article(&board, section, art(100), 1, ARTICLE_LIMIT_PER_SECTION)
-        .expect("last of thread");
+    let located = locate_article(
+        &board,
+        section,
+        art(100),
+        1,
+        ARTICLE_LIMIT_PER_SECTION,
+        Backend::Leafok,
+    )
+    .expect("last of thread");
     assert_eq!((located.page_id, located.offset), (0, 4));
 
     // Nothing newer, nothing older: the walk comes back to the row it was asked from,
     // which C folds into "not found".
-    assert_eq!(locate_article(&board, section, art(104), 1, 1), None);
-    assert_eq!(locate_article(&board, section, art(100), -1, 1), None);
+    assert_eq!(
+        locate_article(&board, section, art(104), 1, 1, Backend::Leafok),
+        None
+    );
+    assert_eq!(
+        locate_article(&board, section, art(100), -1, 1, Backend::Leafok),
+        None
+    );
 }
 
 #[test]
@@ -470,8 +500,15 @@ fn a_hidden_post_is_stepped_over_inside_the_thread() {
     board.set_article_visible(1, 101, false).expect("hide");
 
     let section = board.section(1).unwrap();
-    let located = locate_article(&board, section, board.article_index(100).unwrap(), 1, 1)
-        .expect("next visible");
+    let located = locate_article(
+        &board,
+        section,
+        board.article_index(100).unwrap(),
+        1,
+        1,
+        Backend::Leafok,
+    )
+    .expect("next visible");
     assert_eq!((located.page_id, located.offset), (0, 1));
 }
 
@@ -1076,7 +1113,7 @@ async fn live_pages_tile_the_list_and_render_it() {
                     rows_of_visible += 1;
                     // The cursor on this row must find this row again: the same page, and
                     // the row of the page's indexed part, which is what the offset counts.
-                    let located = locate_article(&board, section, art, 0, 0)
+                    let located = locate_article(&board, section, art, 0, 0, Backend::Leafok)
                         .unwrap_or_else(|| panic!("locate aid {}", article.aid));
                     assert_eq!((located.page_id, located.offset), (page_id, row as i32));
                 }

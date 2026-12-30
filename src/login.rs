@@ -151,7 +151,7 @@ pub fn eula_mtime(root: &Path) -> i64 {
 }
 
 /// `prints` followed by `iflush`, which is how the original puts a message out.
-async fn say(term: &mut Terminal, text: &str) {
+pub(crate) async fn say(term: &mut Terminal, text: &str) {
     term.print(text);
     let _ = term.flush().await;
 }

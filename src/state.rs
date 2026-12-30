@@ -34,7 +34,7 @@ use tokio::sync::Notify;
 
 use crate::board::Board;
 use crate::bwf::Badwords;
-use crate::config::Config;
+use crate::config::{Backend, Config};
 use crate::db::Db;
 use crate::deny_reg::DenyReg;
 use crate::mail_unread::MailUnreadMap;
@@ -47,6 +47,13 @@ pub struct AppState {
     /// `BBS_*` of `init.c:64-336`. `RELOADCONF` swaps the whole snapshot; a session keeps the
     /// `Arc` it was built with until it next reaches the menu loop.
     config: RwLock<Arc<Config>>,
+    /// `BBS_backend` (`init.c:343-356`): fixed at startup, like the C global the dispatch
+    /// files test.
+    pub backend: Backend,
+    /// `phpbb_shared_backend` (`backend_phpbb_client.c:1425-1441`): the one shared client
+    /// the whole process dispatches through. `None` outside the phpbb backend — and the
+    /// startup refusal in `main.rs` makes `None` unreachable within it.
+    pub phpbb: Option<std::sync::Arc<crate::phpbb::client::PhpbbClient>>,
     pub db: Db,
     /// `data_files[]`: the `data/` texts and `var/bbs_top.txt` the pagers serve from RAM.
     data_files: RwLock<Arc<HashMap<String, Vec<u8>>>>,
@@ -108,6 +115,17 @@ impl AppState {
         Self {
             max_client: AtomicUsize::new(limits.0),
             max_client_per_ip: AtomicUsize::new(limits.1),
+            backend: config.backend,
+            phpbb: if config.backend == Backend::Phpbb {
+                crate::phpbb::client::PhpbbClient::create(
+                    &config.phpbb_worker,
+                    &config.phpbb_root,
+                    &config.phpbb_daemon,
+                )
+                .map(std::sync::Arc::new)
+            } else {
+                None
+            },
             config: RwLock::new(Arc::new(config)),
             data_files: RwLock::new(Arc::new(HashMap::new())),
             db,

@@ -229,6 +229,12 @@ impl IdList {
         Ok((inserted, deleted))
     }
 
+    /// Appends to the increment after a backend-specific flush emptied it, the way the
+    /// full-increment path of `xor_id_list_set` appends at the reset `inc_cnt`.
+    pub(crate) fn push_inc(&mut self, id: i32) {
+        self.inc.push(id);
+    }
+
     /// `xor_id_list_set` made to flush a full increment first, as `mark` in the article log
     /// does.
     pub async fn mark(

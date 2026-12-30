@@ -48,6 +48,7 @@
 //! * `user_online_update(NULL)` on each accepted key is [`Session::record_activity`], as
 //!   elsewhere in the port.
 
+use crate::backend::LogBackend;
 use crate::board::Article;
 use crate::browse;
 use crate::favorlog::Marked;
@@ -156,7 +157,11 @@ impl View {
             tracing::error!("Invalid parameter error");
             return false;
         }
-        if let Err(e) = session.favor.save_inc(&session.state.db).await {
+        if let Err(e) = session
+            .favor
+            .save_via(LogBackend::for_state(&session.state))
+            .await
+        {
             tracing::error!("article_favor_save_inc() error: {e}");
             return false;
         }
@@ -221,8 +226,11 @@ impl View {
         // which writes; the list ends up the same either way, since the toggles it queues are
         // exactly these aids.
         for aid in unstar {
-            let db = session.state.db.clone();
-            if let Err(e) = session.favor.mark(&db, aid, false).await {
+            if let Err(e) = session
+                .favor
+                .mark(LogBackend::for_state(&session.state), aid, false)
+                .await
+            {
                 tracing::error!("article_favor_set(aid={aid}) error: {e}");
             }
         }
@@ -230,10 +238,13 @@ impl View {
             // C names the favorite list's own uid, not the session's (`article_favor.c:350`).
             let uid = session.favor.uid();
             tracing::info!("Skipped {skipped} unavailable favorite articles for uid={uid}");
-            let db = session.state.db.clone();
-            match session.favor.save_inc(&db).await {
+            match session
+                .favor
+                .save_via(LogBackend::for_state(&session.state))
+                .await
+            {
                 Err(e) => tracing::error!("article_favor_save_inc() error: {e}"),
-                Ok(_) => session.favor.merge_inc(),
+                Ok(()) => session.favor.merge_inc(),
             }
             // Removed rows shortened the list; the page count the caller sees follows it.
             let total = session.favor.favor_aids().len() as i32;
@@ -562,7 +573,11 @@ pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
                 let Some((_, aid)) = view.selected_row() else {
                     continue;
                 };
-                match session.favor.mark(&session.state.db, aid, false).await {
+                match session
+                    .favor
+                    .mark(LogBackend::for_state(&session.state), aid, false)
+                    .await
+                {
                     // `article_favor_set` returning 1 is the only answer that falls through to
                     // the refresh, which is where the removal reaches the database.
                     Ok(Marked::Pending) => {}

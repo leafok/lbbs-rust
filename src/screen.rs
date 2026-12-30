@@ -85,6 +85,17 @@ pub fn clearscr(term: &mut Terminal) {
     term.moveto(1, 1);
 }
 
+/// `feature_unavailable` (`menu_proc.c:52-62`): the notice a gated handler shows when the
+/// configured backend does not offer the feature. C's callers all return `REDRAW` after it,
+/// so each one re-draws whatever screen it came from once this returns.
+pub async fn feature_unavailable(term: &mut Terminal) {
+    clearscr(term);
+    term.moveto(1, 1);
+    term.print("该功能在当前后台模式下不可用");
+    let _ = term.flush().await;
+    press_any_key(term).await;
+}
+
 /// `screen_wait_min_size` (`screen.c:118-138`): park the reader on the "window too small" page
 /// until the client reports a usable size. `-1` is C's disconnect or daemon shutdown.
 pub async fn screen_wait_min_size(term: &mut Terminal) -> i32 {

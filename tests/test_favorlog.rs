@@ -118,7 +118,10 @@ async fn a_full_increment_flushes_only_for_an_aid_it_does_not_hold() {
     favor.inc.extend(1..=MAX_FAVOR_AID_INC_CNT as i32);
 
     assert_eq!(
-        favor.mark(&db, 500, false).await.unwrap(),
+        favor
+            .mark(crate::backend::LogBackend::Db(&db), 500, false)
+            .await
+            .unwrap(),
         Marked::Cancelled
     );
     assert_eq!(favor.pending(), MAX_FAVOR_AID_INC_CNT - 1);
@@ -126,7 +129,12 @@ async fn a_full_increment_flushes_only_for_an_aid_it_does_not_hold() {
     let mut favor = favor;
     favor.inc.push(500);
     favor.inc.sort_unstable();
-    assert!(favor.mark(&db, 999_999, true).await.is_err());
+    assert!(
+        favor
+            .mark(crate::backend::LogBackend::Db(&db), 999_999, true)
+            .await
+            .is_err()
+    );
 }
 
 #[test]

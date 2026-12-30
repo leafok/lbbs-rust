@@ -62,6 +62,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::backend;
+use crate::config::Backend;
 use crate::lml;
 use crate::paths::{
     DATA_EDITOR_HELP, DATA_READER_HELP, MAX_SPLIT_FILE_LINES, MAX_USER_IDLE_TIME, TAB_SIZE,
@@ -1631,9 +1633,21 @@ fn editor_col_at_byte(
 /// `editor_preview`'s opening (`editor.c:2557-2627`): the document as one buffer, and how far
 /// into its rendering the editor's window top lies. The window's first line is what the pager
 /// opens on, so the first page holds the text the user was looking at.
-fn preview_source(data: &EditorData, view: &View, cols: usize) -> Option<(Vec<u8>, i64)> {
+///
+/// The C preview runs the buffer through `bbs_backend_content_to_lml` before rendering it
+/// (`editor.c:1959`/`:1969`): under the phpbb backend the editor holds BBCode, which must become
+/// LML first, while a leafok buffer already is LML. The cut walk stays on the raw buffer so the
+/// logical line boundary is the one the user sees; only the two `lml::render` inputs convert.
+fn preview_source(
+    data: &EditorData,
+    view: &View,
+    cols: usize,
+    backend_kind: Backend,
+) -> Option<(Vec<u8>, Vec<u8>, i64)> {
     let src_len: usize = data.rows.iter().map(|r| r.len).sum();
     let src = data.save(src_len + 1)?;
+    // `lml_buf_size` (`editor.c:1913`): big enough that the conversion never truncates the buffer.
+    let lml_buf = src_len * 2 + 64;
 
     // A tag never spans a line end, so the prefix ending just after the previous line feed
     // renders to a prefix of the full rendering, and its length is the offset the pager starts
@@ -1656,8 +1670,10 @@ fn preview_source(data: &EditorData, view: &View, cols: usize) -> Option<(Vec<u8
     }
 
     let rendered_top = if cut > 0 {
+        let prefix =
+            backend::content_to_lml(backend_kind, &String::from_utf8_lossy(&src[..cut]), lml_buf);
         lml::render(
-            &src[..cut],
+            prefix.as_bytes(),
             lml::ARTICLE_CONTENT_MAX_LEN,
             cols as i64,
             false,
@@ -1667,7 +1683,9 @@ fn preview_source(data: &EditorData, view: &View, cols: usize) -> Option<(Vec<u8
     } else {
         0
     };
-    Some((src, rendered_top))
+    let lml_src =
+        backend::content_to_lml(backend_kind, &String::from_utf8_lossy(&src), lml_buf).into_bytes();
+    Some((src, lml_src, rendered_top))
 }
 
 /// The pager's line table for one rendering of the preview, and the row the page opens on.
@@ -1705,7 +1723,9 @@ async fn editor_preview(
     data: &EditorData,
     view: &View,
 ) {
-    let Some((src, rendered_top)) = preview_source(data, view, term.cols()) else {
+    let Some((src, lml_src, rendered_top)) =
+        preview_source(data, view, term.cols(), session.state.backend())
+    else {
         tracing::error!("editor_preview() serialize error");
         return;
     };
@@ -1721,7 +1741,7 @@ async fn editor_preview(
     let mut top_total: i64 = 0;
     loop {
         let render = lml::render(
-            &src,
+            &lml_src,
             lml::ARTICLE_CONTENT_MAX_LEN,
             term.cols() as i64,
             false,

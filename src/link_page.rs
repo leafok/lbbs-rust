@@ -72,8 +72,13 @@ pub async fn show(term: &mut Terminal, session: &mut Session, meta: &TextMeta) -
         buf.extend_from_slice("附件链接:\n".as_bytes());
         for att in &meta.attachments {
             // `link_page.c:176-192`: v1.15.0 asks the backend for the url, and a row whose url
-            // does not fit keeps only the name line.
-            match attachment_url(&session.config.bbs_server, att.file_aid) {
+            // does not fit keeps only the name line. The phpbb worker logs its own reason
+            // (`backend_phpbb_article.c:175-207`) before the shared caller line.
+            let url = match session.state.phpbb_client() {
+                Some(client) => crate::phpbb::article::attachment_url(&client, att.file_aid).await,
+                None => attachment_url(&session.config.bbs_server, att.file_aid),
+            };
+            match url {
                 Some(url) => buf.extend_from_slice(
                     format!(
                         "  * {} ({} 字节)\n    \x1b[4m{url}\x1b[m\n",

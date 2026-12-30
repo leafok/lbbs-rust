@@ -37,11 +37,13 @@
 //!   body that did not fit the buffer) as `Ok(false)`: the callers log the difference and the
 //!   screen is the same either way.
 
+use crate::backend;
 use crate::board::Article;
 use crate::db;
 use crate::editor;
 use crate::lml;
 use crate::paths::{LINE_BUFFER_LEN, MAX_USER_IDLE_TIME};
+use crate::phpbb;
 use crate::privilege::{S_GETEXP, S_POST};
 use crate::screen;
 use crate::session::Session;
@@ -109,7 +111,29 @@ pub async fn article_del(
 
     // `article_del.c:77-103`: one screen per backend outcome, and the leafok backend never fills
     // its `err` buffer, so the ": %s" variants of the failure line are phpbb-only.
-    match delete_transaction(session, &target).await {
+    // `bbs_backend_delete_article` (`backend_article.c:49-57`) on phpbb answers only OK and
+    // ERROR — the digest and already-deleted refusals are leafok's transaction results.
+    let outcome = match session.state.phpbb_client() {
+        Some(client) => {
+            match phpbb::article::delete_article(
+                &client,
+                session.privs.uid,
+                target.aid,
+                &session.hostaddr,
+            )
+            .await
+            {
+                phpbb::article::BackendResult::Ok => Ok(DelOutcome::Deleted),
+                phpbb::article::BackendResult::Refused => Ok(DelOutcome::Refused),
+                phpbb::article::BackendResult::Error(err) => {
+                    backend_failure(term, "删除失败", &err).await;
+                    return Err(sqlx::Error::protocol(err));
+                }
+            }
+        }
+        None => delete_transaction(session, &target).await,
+    };
+    match outcome {
         Err(e) => {
             failure_screen(term, "删除失败").await;
             Err(e)
@@ -543,61 +567,85 @@ pub async fn article_post(
 
     session.state.badwords().mask(&mut content, b'*');
 
-    // `backend_leafok_submit_article` (`backend_leafok_article.c:128-248`): the sign lookup moved
-    // into the backend with the rest of the write, and v1.15.0 gives its failure the red screen.
-    let submitted = async {
-        if sign_id > 0 {
-            let slot = match sign_id {
-                1 => db::SignSlot::One,
-                2 => db::SignSlot::Two,
-                _ => db::SignSlot::Three,
-            };
-            if let Some(sign) = session.state.db.signature(session.privs.uid, slot).await? {
-                let tail = format!("\n\n--\n{sign}\n");
-                let room = lml::ARTICLE_CONTENT_MAX_LEN
-                    .saturating_sub(1)
-                    .saturating_sub(content.len());
-                content.extend_from_slice(&tail.as_bytes()[..tail.len().min(room)]);
-            }
-        }
-
-        let content_display_length = text::display_width(&content, true, fixed) as i32;
-
-        let mut tx = session.state.db.begin().await?;
-
-        // A new post has no `AID` yet, so the body goes in attached to `0` and is linked back
-        // after the article row exists.
-        let cid = db::insert_content(&mut tx, 0, &content).await?;
-
-        let row = db::NewArticleRow {
-            sid,
-            tid: 0,
+    // `bbs_backend_submit_article` (`backend_article.c:26-34`), and the success screen below is
+    // shared: both backends promise the same wait for the next loader pass.
+    if let Some(client) = session.state.phpbb_client() {
+        // `backend_phpbb_submit_article` (`backend_phpbb_article.c:77-123`): the worker gets the
+        // editor text and the `sign_id` as they are — the signature footer and the article row
+        // are phpBB's to make, and the loader brings the post back.
+        let title = String::from_utf8_lossy(&title).into_owned();
+        let content = String::from_utf8_lossy(&content).into_owned();
+        let req = phpbb::article::SubmitReq {
             uid: session.privs.uid,
-            username: session.username.clone(),
-            nickname: session.nickname.clone(),
-            title: String::from_utf8_lossy(&title).into_owned(),
-            cid,
-            transship,
+            sid,
+            reply_to_aid: 0,
+            title: &title,
+            content: &content,
+            sign_id,
             reply_note,
-            exp: session.exp,
-            length: content_display_length,
-            ip: session.hostaddr.clone(),
+            client_ip: &session.hostaddr,
         };
-        let aid = db::insert_article(&mut tx, &row).await?;
-        db::link_content(&mut tx, aid, cid).await?;
-
-        if session.privs.checkpriv(sid, S_GETEXP) {
-            db::add_exp(&mut tx, session.privs.uid, if transship { 5 } else { 15 }).await?;
+        if let Err(err) = phpbb::article::submit_article(&client, req).await {
+            backend_failure(term, "发送失败", &err).await;
+            return Err(sqlx::Error::protocol(err));
         }
+    } else {
+        // `backend_leafok_submit_article` (`backend_leafok_article.c:128-248`): the sign lookup moved
+        // into the backend with the rest of the write, and v1.15.0 gives its failure the red screen.
+        let submitted = async {
+            if sign_id > 0 {
+                let slot = match sign_id {
+                    1 => db::SignSlot::One,
+                    2 => db::SignSlot::Two,
+                    _ => db::SignSlot::Three,
+                };
+                if let Some(sign) = session.state.db.signature(session.privs.uid, slot).await? {
+                    let tail = format!("\n\n--\n{sign}\n");
+                    let room = lml::ARTICLE_CONTENT_MAX_LEN
+                        .saturating_sub(1)
+                        .saturating_sub(content.len());
+                    content.extend_from_slice(&tail.as_bytes()[..tail.len().min(room)]);
+                }
+            }
 
-        db::log_article_op(&mut tx, aid, session.privs.uid, 'A', &session.hostaddr).await?;
+            let content_display_length = text::display_width(&content, true, fixed) as i32;
 
-        tx.commit().await
-    }
-    .await;
-    if let Err(e) = submitted {
-        failure_screen(term, "发送失败").await;
-        return Err(e);
+            let mut tx = session.state.db.begin().await?;
+
+            // A new post has no `AID` yet, so the body goes in attached to `0` and is linked back
+            // after the article row exists.
+            let cid = db::insert_content(&mut tx, 0, &content).await?;
+
+            let row = db::NewArticleRow {
+                sid,
+                tid: 0,
+                uid: session.privs.uid,
+                username: session.username.clone(),
+                nickname: session.nickname.clone(),
+                title: String::from_utf8_lossy(&title).into_owned(),
+                cid,
+                transship,
+                reply_note,
+                exp: session.exp,
+                length: content_display_length,
+                ip: session.hostaddr.clone(),
+            };
+            let aid = db::insert_article(&mut tx, &row).await?;
+            db::link_content(&mut tx, aid, cid).await?;
+
+            if session.privs.checkpriv(sid, S_GETEXP) {
+                db::add_exp(&mut tx, session.privs.uid, if transship { 5 } else { 15 }).await?;
+            }
+
+            db::log_article_op(&mut tx, aid, session.privs.uid, 'A', &session.hostaddr).await?;
+
+            tx.commit().await
+        }
+        .await;
+        if let Err(e) = submitted {
+            failure_screen(term, "发送失败").await;
+            return Err(e);
+        }
     }
 
     notice(
@@ -630,17 +678,34 @@ pub async fn article_modify(
     }
 
     let fixed = term.width_mode();
-    let Some(row) = db::editable_content(&session.state.db, aid, true).await? else {
-        tracing::error!("Article content not found (aid={aid})");
-        return Ok(false);
+    let mut reply_note;
+    // `bbs_backend_article_content` (`backend_article.c:16-24`) with `check_lock = 0`
+    // (`article_post.c:305-311`): the phpbb body comes back as BBCode, and the lock question is
+    // deferred to the update; leafok reads its own content row.
+    let mut content = match session.state.phpbb_client() {
+        Some(client) => match phpbb::article::article_content(&client, aid, false, false).await {
+            Ok(post) => {
+                reply_note = post.reply_note;
+                post.text.into_bytes()
+            }
+            Err(err) => {
+                tracing::error!("Load article content (aid={aid}) error: {err}");
+                return Err(sqlx::Error::protocol(err));
+            }
+        },
+        None => {
+            let Some(row) = db::editable_content(&session.state.db, aid, true).await? else {
+                tracing::error!("Article content not found (aid={aid})");
+                return Ok(false);
+            };
+            reply_note = row.reply_note.unwrap_or(0) != 0;
+            row.content.unwrap_or_default().into_bytes()
+        }
     };
-
-    let mut content = row.content.unwrap_or_default().into_bytes();
     // The stored body carries the colours the last render added; the editor starts from the
     // text underneath them.
     text::str_filter(&mut content, false);
     let mut data = editor::EditorData::load(&content, fixed, term.cols());
-    let mut reply_note = row.reply_note.unwrap_or(0) != 0;
     let mut ch: u32 = KEY_E;
 
     while !session.state.is_exiting() && upper(ch) == KEY_E {
@@ -693,6 +758,51 @@ pub async fn article_modify(
     };
 
     session.state.badwords().mask(&mut content, b'*');
+
+    if let Some(client) = session.state.phpbb_client() {
+        // `backend_phpbb_update_article` (`backend_phpbb_article.c:125-151`): the arena row's own
+        // `lock` answers with `REFUSED`, the title it sends is the one already stored, and the
+        // footer and length figures are leafok's alone.
+        let (title, locked) = {
+            let board = session.state.board();
+            board.article_by_aid(aid).map_or_else(
+                || (String::new(), false),
+                |article| (article.title.clone(), article.lock),
+            )
+        };
+        let content = String::from_utf8_lossy(&content).into_owned();
+        match phpbb::article::update_article(
+            &client,
+            session.privs.uid,
+            aid,
+            locked,
+            &title,
+            &content,
+            reply_note,
+            &session.hostaddr,
+        )
+        .await
+        {
+            phpbb::article::BackendResult::Ok => {}
+            phpbb::article::BackendResult::Refused => {
+                notice(term, "该主题已锁定，无法编辑").await;
+                return Ok(false);
+            }
+            phpbb::article::BackendResult::Error(err) => {
+                backend_failure(term, "修改失败", &err).await;
+                return Err(sqlx::Error::protocol(err));
+            }
+        }
+        notice(
+            term,
+            &format!(
+                "修改完成，新内容通常会在{}秒后可见",
+                session.state.config().section_list_load_interval
+            ),
+        )
+        .await;
+        return Ok(true);
+    }
 
     // `3c13005`: the marker reads the same as the web version's format P, which puts a colon
     // in the UTC offset (`+08:00`, not `+0800`).
@@ -796,18 +906,57 @@ pub async fn article_reply(
     } else {
         target.tid
     };
-    if db::topic_lock(&session.state.db, root_aid).await? {
-        notice(term, "该主题谢绝回复").await;
-        return Ok(false);
-    }
 
-    let Some(row) = db::editable_content(&session.state.db, target.aid, false).await? else {
-        tracing::error!("Article content not found (aid={})", target.aid);
-        return Ok(false);
+    // `article_post.c:493-514`: the quoted body is read through `bbs_backend_article_content`
+    // with `check_lock = 1` on both backends, but phpbb answers the lock question from the
+    // quoted row's own `lock` flag and fetches the body from the worker, while leafok resolves
+    // the thread root's; only then comes `bbs_backend_content_to_lml` and the quote render.
+    let quoted = match session.state.phpbb_client() {
+        Some(client) => {
+            let locked = session
+                .state
+                .board()
+                .article_by_aid(target.aid)
+                .is_some_and(|article| article.lock);
+            match phpbb::article::article_content(&client, target.aid, locked, true).await {
+                Ok(post) if post.locked => {
+                    notice(term, "该主题谢绝回复").await;
+                    return Ok(false);
+                }
+                Ok(post) => {
+                    let lml = backend::content_to_lml(
+                        session.state.backend(),
+                        &post.text,
+                        lml::ARTICLE_CONTENT_MAX_LEN,
+                    );
+                    crate::compose::quote_render(
+                        lml.as_bytes(),
+                        lml::ARTICLE_CONTENT_MAX_LEN,
+                        fixed,
+                    )
+                }
+                Err(err) => {
+                    tracing::error!("Load article content (aid={}) error: {err}", target.aid);
+                    return Err(sqlx::Error::protocol(err));
+                }
+            }
+        }
+        None => {
+            if db::topic_lock(&session.state.db, root_aid).await? {
+                notice(term, "该主题谢绝回复").await;
+                return Ok(false);
+            }
+
+            let Some(row) = db::editable_content(&session.state.db, target.aid, false).await?
+            else {
+                tracing::error!("Article content not found (aid={})", target.aid);
+                return Ok(false);
+            };
+            // The quote is what a reader would have seen: rendered, then stripped back to text (`886-890`).
+            let body = row.content.unwrap_or_default();
+            crate::compose::quote_render(body.as_bytes(), lml::ARTICLE_CONTENT_MAX_LEN, fixed)
+        }
     };
-    // The quote is what a reader would have seen: rendered, then stripped back to text (`886-890`).
-    let body = row.content.unwrap_or_default();
-    let quoted = crate::compose::quote_render(body.as_bytes(), lml::ARTICLE_CONTENT_MAX_LEN, fixed);
 
     // The editor data is built on the first accepted prompt and kept across a title change
     // (`c45218f`): rebuilding it there would throw away what the user already typed.
@@ -1005,88 +1154,109 @@ pub async fn article_reply(
 
     session.state.badwords().mask(&mut content, b'*');
 
-    // `backend_leafok_submit_article` (`backend_leafok_article.c:128-248`) with `p_reply_to` set:
-    // v1.15.0 gives a failed write the red screen before returning `-1`.
-    let submitted = async {
-        if sign_id > 0 {
-            let slot = match sign_id {
-                1 => db::SignSlot::One,
-                2 => db::SignSlot::Two,
-                _ => db::SignSlot::Three,
-            };
-            if let Some(sign) = session.state.db.signature(session.privs.uid, slot).await? {
-                let tail = format!("\n\n--\n{sign}\n");
-                let room = lml::ARTICLE_CONTENT_MAX_LEN
-                    .saturating_sub(1)
-                    .saturating_sub(content.len());
-                content.extend_from_slice(&tail.as_bytes()[..tail.len().min(room)]);
-            }
-        }
-
-        let content_display_length = text::display_width(&content, true, fixed) as i32;
-
-        let mut tx = session.state.db.begin().await?;
-
-        let cid = db::insert_content(&mut tx, 0, &content).await?;
-
-        let row = db::NewArticleRow {
-            sid,
-            tid: root_aid,
+    if let Some(client) = session.state.phpbb_client() {
+        // `article_post.c:687-712`: the reply submit routes to the worker's `reply_post` with the
+        // quoted article's `aid`, and the worker owns the signature, the notices and the rows.
+        let title = String::from_utf8_lossy(&title).into_owned();
+        let content = String::from_utf8_lossy(&content).into_owned();
+        let req = phpbb::article::SubmitReq {
             uid: session.privs.uid,
-            username: session.username.clone(),
-            nickname: session.nickname.clone(),
-            title: String::from_utf8_lossy(&title).into_owned(),
-            cid,
-            transship: false,
+            sid,
+            reply_to_aid: target.aid,
+            title: &title,
+            content: &content,
+            sign_id,
             reply_note,
-            exp: session.exp,
-            length: content_display_length,
-            ip: session.hostaddr.clone(),
+            client_ip: &session.hostaddr,
         };
-        let aid = db::insert_article(&mut tx, &row).await?;
+        if let Err(err) = phpbb::article::submit_article(&client, req).await {
+            backend_failure(term, "发送失败", &err).await;
+            return Err(sqlx::Error::protocol(err));
+        }
+    } else {
+        // `backend_leafok_submit_article` (`backend_leafok_article.c:128-248`) with `p_reply_to` set:
+        // v1.15.0 gives a failed write the red screen before returning `-1`.
+        let submitted = async {
+            if sign_id > 0 {
+                let slot = match sign_id {
+                    1 => db::SignSlot::One,
+                    2 => db::SignSlot::Two,
+                    _ => db::SignSlot::Three,
+                };
+                if let Some(sign) = session.state.db.signature(session.privs.uid, slot).await? {
+                    let tail = format!("\n\n--\n{sign}\n");
+                    let room = lml::ARTICLE_CONTENT_MAX_LEN
+                        .saturating_sub(1)
+                        .saturating_sub(content.len());
+                    content.extend_from_slice(&tail.as_bytes()[..tail.len().min(room)]);
+                }
+            }
 
-        db::touch_topic(
-            &mut tx,
-            root_aid,
-            session.privs.uid,
-            &session.username,
-            &session.nickname,
-        )
-        .await?;
-        db::link_content(&mut tx, aid, cid).await?;
+            let content_display_length = text::display_width(&content, true, fixed) as i32;
 
-        // Both the thread root and the article that was replied to ask to be told, unless they are
-        // the reader themself.
-        let notice_uids =
-            db::reply_notice_uids(&mut tx, target.tid, target.aid, session.privs.uid).await?;
-        let message = format!(
-            "有人回复了您所发表/回复的文章，快来[article {aid}]看看[/article]《{}》吧！\n",
-            String::from_utf8_lossy(&title)
-        );
-        let message = crate::board::trunc_bytes(&message, MSG_MAX_LEN - 1);
-        for to_uid in notice_uids {
-            db::insert_message(
+            let mut tx = session.state.db.begin().await?;
+
+            let cid = db::insert_content(&mut tx, 0, &content).await?;
+
+            let row = db::NewArticleRow {
+                sid,
+                tid: root_aid,
+                uid: session.privs.uid,
+                username: session.username.clone(),
+                nickname: session.nickname.clone(),
+                title: String::from_utf8_lossy(&title).into_owned(),
+                cid,
+                transship: false,
+                reply_note,
+                exp: session.exp,
+                length: content_display_length,
+                ip: session.hostaddr.clone(),
+            };
+            let aid = db::insert_article(&mut tx, &row).await?;
+
+            db::touch_topic(
                 &mut tx,
-                session.config.sys_id,
-                to_uid,
-                &message,
-                &session.hostaddr,
+                root_aid,
+                session.privs.uid,
+                &session.username,
+                &session.nickname,
             )
             .await?;
+            db::link_content(&mut tx, aid, cid).await?;
+
+            // Both the thread root and the article that was replied to ask to be told, unless they are
+            // the reader themself.
+            let notice_uids =
+                db::reply_notice_uids(&mut tx, target.tid, target.aid, session.privs.uid).await?;
+            let message = format!(
+                "有人回复了您所发表/回复的文章，快来[article {aid}]看看[/article]《{}》吧！\n",
+                String::from_utf8_lossy(&title)
+            );
+            let message = crate::board::trunc_bytes(&message, MSG_MAX_LEN - 1);
+            for to_uid in notice_uids {
+                db::insert_message(
+                    &mut tx,
+                    session.config.sys_id,
+                    to_uid,
+                    &message,
+                    &session.hostaddr,
+                )
+                .await?;
+            }
+
+            if session.privs.checkpriv(sid, S_GETEXP) {
+                db::add_exp(&mut tx, session.privs.uid, 3).await?;
+            }
+
+            db::log_article_op(&mut tx, aid, session.privs.uid, 'A', &session.hostaddr).await?;
+
+            tx.commit().await
         }
-
-        if session.privs.checkpriv(sid, S_GETEXP) {
-            db::add_exp(&mut tx, session.privs.uid, 3).await?;
+        .await;
+        if let Err(e) = submitted {
+            failure_screen(term, "发送失败").await;
+            return Err(e);
         }
-
-        db::log_article_op(&mut tx, aid, session.privs.uid, 'A', &session.hostaddr).await?;
-
-        tx.commit().await
-    }
-    .await;
-    if let Err(e) = submitted {
-        failure_screen(term, "发送失败").await;
-        return Err(e);
     }
 
     notice(
@@ -1171,6 +1341,16 @@ async fn notice(term: &mut Terminal, message: &str) {
 /// backend filled its error buffer — which leafok never does (`backend_leafok_article.c:244`).
 async fn failure_screen(term: &mut Terminal, message: &str) {
     notice(term, &format!("\x1b[1;31m{message}\x1b[m")).await;
+}
+
+/// The same red screen with the phpBB worker's text appended — C prints `发送失败: %s` only
+/// when the backend filled its error buffer (`article_del.c:99-104`, `article_post.c:243-249`).
+async fn backend_failure(term: &mut Terminal, message: &str, err: &str) {
+    if err.is_empty() {
+        failure_screen(term, message).await;
+    } else {
+        failure_screen(term, &format!("{message}: {err}")).await;
+    }
 }
 
 #[cfg(test)]

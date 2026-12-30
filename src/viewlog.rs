@@ -24,6 +24,7 @@
 //!   [`ViewLog::flushable`], rather than a half-initialised struct every caller has to
 //!   guard before calling [`ViewLog::save_inc`].
 
+use crate::backend::LogBackend;
 use crate::db::Db;
 
 /// `MAX_VIEWED_AID_INC_CNT` (`include/article_view_log.h:16`): rows buffered before a flush.
@@ -87,6 +88,11 @@ impl ViewLog {
         self.inc.len() >= MAX_VIEWED_AID_INC_CNT
     }
 
+    /// The account this increment flushes under (`ARTICLE_VIEW_LOG::uid`).
+    pub fn uid(&self) -> i32 {
+        self.uid
+    }
+
     /// Whether [`save_inc`](Self::save_inc) has anything to write, which is C's guard at
     /// `article_view_log.c:196-198` — an unauthenticated session must not put uid 0 rows in
     /// `view_article_log`, where they would make every article read by every guest "viewed".
@@ -142,14 +148,28 @@ impl ViewLog {
         Ok(affected)
     }
 
+    /// [`save_inc`](Self::save_inc) under whichever backend the daemon runs: the leafok
+    /// table, or the phpBB worker's `view_log_save` — C attaches the worker by swapping
+    /// this log's `save_inc` pointer at session load (`backend_phpbb_login.c:410`).
+    pub async fn save_via(&self, via: LogBackend<'_>) -> Result<(), String> {
+        match via {
+            LogBackend::Db(db) => self
+                .save_inc(db)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            LogBackend::Phpbb(client) => crate::phpbb::login::view_log_save_inc(client, self).await,
+        }
+    }
+
     /// `article_view_log.c:379-401`: make room if the increment is full, then mark.
-    pub async fn mark_viewed(&mut self, db: &Db, aid: i32) -> Result<Marked, sqlx::Error> {
+    pub async fn mark_viewed(&mut self, via: LogBackend<'_>, aid: i32) -> Result<Marked, String> {
         if self.is_viewed(aid) {
             return Ok(Marked::Already);
         }
 
         if self.is_full() {
-            self.save_inc(db).await?;
+            self.save_via(via).await?;
             self.merge_inc();
             // C appends at `aid_inc_cnt`, which the merge just reset to zero.
             self.inc.push(aid);

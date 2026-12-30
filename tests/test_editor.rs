@@ -3487,12 +3487,13 @@ fn the_preview_renders_the_document_the_way_the_reader_will() {
     let data = doc(&text);
 
     // The window still at the top with the caret ten rows down: the pager starts at the top.
-    let (src, top) = preview_source(&data, &preview_view(0), SCREEN_COLS).unwrap();
+    let (src, lml_src, top) =
+        preview_source(&data, &preview_view(0), SCREEN_COLS, Backend::Leafok).unwrap();
     assert_eq!(src, text.as_bytes(), "the whole document is previewed");
     assert_eq!(top, 0, "the first line renders to nothing before it");
 
     let render = lml::render(
-        &src,
+        &lml_src,
         lml::ARTICLE_CONTENT_MAX_LEN,
         SCREEN_COLS as i64,
         false,
@@ -3537,9 +3538,10 @@ fn a_scrolled_window_previews_from_its_first_line() {
     let data = doc(&text);
     // Page down clamps the window to its last page (`paint_line = 31 - 23 = 8`), so the editor's
     // first text row holds display line 7 and the pager opens on row 8, "line 09".
-    let (src, top) = preview_source(&data, &preview_view(8), SCREEN_COLS).unwrap();
+    let (_, lml_src, top) =
+        preview_source(&data, &preview_view(8), SCREEN_COLS, Backend::Leafok).unwrap();
     let render = lml::render(
-        &src,
+        &lml_src,
         lml::ARTICLE_CONTENT_MAX_LEN,
         SCREEN_COLS as i64,
         false,
@@ -3565,9 +3567,10 @@ fn ansi_sequences_take_no_columns_in_the_preview_layout() {
     text.extend(std::iter::repeat_n(b'x', 78));
     text.push(b'\n');
     let data = EditorData::load(&text, false, SCREEN_COLS);
-    let (src, top) = preview_source(&data, &preview_view(0), SCREEN_COLS).unwrap();
+    let (_, lml_src, top) =
+        preview_source(&data, &preview_view(0), SCREEN_COLS, Backend::Leafok).unwrap();
     let render = lml::render(
-        &src,
+        &lml_src,
         lml::ARTICLE_CONTENT_MAX_LEN,
         SCREEN_COLS as i64,
         false,

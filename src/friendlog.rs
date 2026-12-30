@@ -7,6 +7,7 @@
 //! written only when the increment is full or the session ends. A friend page resolves the
 //! merged uid list against the roster, queueing the removal of uids that no longer exist.
 
+use crate::backend::LogBackend;
 use crate::db::Db;
 use crate::idlist::{IdList, MAX_INC_CNT, Marked};
 use crate::roster::{Roster, UserInfo};
@@ -98,13 +99,41 @@ impl FriendLog {
         self.list.merge_inc_capped(MAX_FRIEND_UID_BASE_CNT);
     }
 
+    /// The uids [`save_inc`](Self::save_inc) would insert and delete, exposed for the
+    /// phpBB session save, which diffs the increment itself
+    /// (`backend_phpbb_login.c:349-394`).
+    pub fn pending_changes(&self) -> (Vec<i32>, Vec<i32>) {
+        self.list.pending_changes()
+    }
+
     /// `user_friend_save_inc` (`:64-76`).
     pub async fn save_inc(&self, db: &Db) -> Result<(u64, u64), sqlx::Error> {
         self.list.save_inc(db, TABLE, OWNER_COL, ID_COL).await
     }
 
+    /// [`save_inc`](Self::save_inc) under whichever backend the daemon runs: the leafok
+    /// table, or the phpBB worker's `friend_save` — C swaps this log's `save_inc` pointer
+    /// at session load (`backend_phpbb_login.c:426`).
+    pub async fn save_via(&self, via: LogBackend<'_>) -> Result<(), String> {
+        match via {
+            LogBackend::Db(db) => self
+                .save_inc(db)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            LogBackend::Phpbb(client) => crate::phpbb::login::friend_save_inc(client, self).await,
+        }
+    }
+
     /// A full increment flushes and merges before the new toggle, as C's xor engine does.
-    pub async fn mark(&mut self, db: &Db, fuid: i32, state: bool) -> Result<Marked, sqlx::Error> {
+    /// The phpBB branch keeps the same ladder — the C engine is shared and only the
+    /// `save_inc` pointer differs — flushing through the worker instead of the table.
+    pub async fn mark(
+        &mut self,
+        via: LogBackend<'_>,
+        fuid: i32,
+        state: bool,
+    ) -> Result<Marked, String> {
         if state && fuid == self.uid() {
             return Ok(Marked::Unchanged);
         }
@@ -116,9 +145,25 @@ impl FriendLog {
                 return Ok(Marked::Limited);
             }
         }
-        self.list
-            .mark(db, TABLE, OWNER_COL, ID_COL, fuid, state)
-            .await
+        match via {
+            LogBackend::Db(db) => self
+                .list
+                .mark(db, TABLE, OWNER_COL, ID_COL, fuid, state)
+                .await
+                .map_err(|e| e.to_string()),
+            LogBackend::Phpbb(client) => {
+                if self.list.is_set(fuid) == state {
+                    return Ok(Marked::Unchanged);
+                }
+                if self.list.is_full() {
+                    crate::phpbb::login::friend_save_inc(client, self).await?;
+                    self.merge_inc();
+                    self.list.push_inc(fuid);
+                    return Ok(Marked::Pending);
+                }
+                Ok(self.list.set(fuid, state))
+            }
+        }
     }
 
     /// `user_friend_load` (`:35-48`): the saved friends for a logged-in uid. Guest id 0 gets

@@ -6,6 +6,7 @@
 //! replaces the process-global state (`BBS_*`, shared memory segments, `UTF8_fixed_width`)
 //! with an explicit [`session::Session`] plus [`state::AppState`] shared by tasks.
 
+pub mod backend;
 pub mod batch;
 pub mod bbs;
 pub mod bbsnet;
@@ -42,6 +43,7 @@ pub mod menu;
 pub mod money;
 pub mod net;
 pub mod paths;
+pub mod phpbb;
 pub mod post;
 pub mod privilege;
 pub mod roster;

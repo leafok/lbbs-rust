@@ -49,8 +49,11 @@ use std::time::Duration;
 
 use chrono::TimeZone;
 
+use crate::backend::BackendFeature;
+use crate::backend::LogBackend;
 use crate::board::{Article, Artp, Board, Section};
 use crate::cache::{self, Cached};
+use crate::config::Backend;
 use crate::favorlog::{FavorLog, Marked as FavorMarked};
 use crate::menu::{Menu, MenuId, MenuItem, MenuSet};
 use crate::paths::{
@@ -318,7 +321,10 @@ pub struct Located {
     pub count: i32,
 }
 
-/// `locate_article_in_section` for the three `direction` values the C callers use:
+/// `locate_article_in_section` for the three `direction` values the C callers use. The `backend`
+/// picks the neighbour walker of `section_list_loader.c:313-327`: leafok follows the arena's
+/// topic chains in AID order, phpbb the ring in phpBB's arbitrary post order
+/// (`backend_phpbb_locate_article_aid`).
 ///
 /// * `0` — the page and row holding `cur` itself, which is how a `LOCATE_ARTICLE` menu item, a
 ///   saved reading position and every scan result find their place.
@@ -331,12 +337,20 @@ pub fn locate_article(
     cur: Artp,
     direction: i32,
     step: i32,
+    backend: Backend,
 ) -> Option<Located> {
     let articles = board.articles();
     let current = articles.get(cur)?;
 
     let aid = match direction {
         0 => current.aid,
+        1 | -1 if backend == Backend::Phpbb => crate::phpbb::section::locate_article_aid(
+            articles,
+            section,
+            current.aid,
+            direction,
+            step,
+        ),
         1 => {
             let mut last = cur;
             let mut art = current.topic_next;
@@ -843,7 +857,9 @@ impl Listing {
                     let article = &board.articles()[at];
                     if aid > 0 && !article.visible && article.sid == sid {
                         listing.deleted_article = Some((article.aid, article.cid));
-                    } else if let Some(located) = locate_article(&board, section, at, 0, 0) {
+                    } else if let Some(located) =
+                        locate_article(&board, section, at, 0, 0, session.state.backend())
+                    {
                         (listing.page_id, listing.selected) =
                             view_position(located.page_id, located.offset, page_size);
                     }
@@ -1306,6 +1322,12 @@ impl Listing {
                 Ok(Flow::Redraw)
             }
             SelectCmd::SetFavorArticle | SelectCmd::UnsetFavorArticle => {
+                // `section_list_display.c:1444-1448/1476-1480`: starring a topic needs the
+                // FAVOR feature; without it the notice shows and the list is drawn again.
+                if !session.state.feature_available(BackendFeature::Favor) {
+                    screen::feature_unavailable(term).await;
+                    return Ok(Flow::Redraw);
+                }
                 // A reply stars its whole thread, which is what `tid == 0 ? aid : tid` says.
                 let set = cmd == SelectCmd::SetFavorArticle;
                 let target = {
@@ -1320,7 +1342,11 @@ impl Listing {
                         article.tid
                     }
                 };
-                match session.favor.mark(&session.state.db, target, set).await {
+                match session
+                    .favor
+                    .mark(LogBackend::for_state(&session.state), target, set)
+                    .await
+                {
                     Ok(FavorMarked::Limited) => {
                         screen::clearscr(term);
                         term.print("收藏数量已达上限");
@@ -1388,6 +1414,11 @@ impl Listing {
                 self.jump_scanned(term, session, located).await
             }
             SelectCmd::ViewExDir => {
+                // `section_list_display.c:1793-1801`: the digest directory is a leafok feature.
+                if !session.state.feature_available(BackendFeature::Excerption) {
+                    screen::feature_unavailable(term).await;
+                    return Ok(Flow::Redraw);
+                }
                 self.view_ex_dir(term, session).await;
                 Ok(Flow::Redraw)
             }
@@ -1489,6 +1520,12 @@ impl Listing {
                 Ok(Flow::Redraw)
             }
             SelectCmd::SetExcerptionArticle => {
+                // `section_list_display.c:1497-1503`: the excerpting feature is refused before
+                // the privilege test, with the notice and a redraw of the list.
+                if !session.state.feature_available(BackendFeature::Excerption) {
+                    screen::feature_unavailable(term).await;
+                    return Ok(Flow::Redraw);
+                }
                 // `section_list_display.c:1463-1474`: the gate is `S_POST | S_MAN_S`, and a user
                 // who fails it is refused in silence — no message, no beep, the list as it was.
                 if !session.privs.checkpriv(self.sid, S_POST | S_MAN_S) {
@@ -1536,6 +1573,12 @@ impl Listing {
                 Ok(Flow::Redraw)
             }
             SelectCmd::QueryUser => {
+                // `section_list_display.c:1418-1421`: reading a user card needs the USER_LIST
+                // feature; without it the notice shows and the list is drawn again.
+                if !session.state.feature_available(BackendFeature::UserList) {
+                    screen::feature_unavailable(term).await;
+                    return Ok(Flow::Redraw);
+                }
                 let uid = {
                     let board = session.state.board();
                     let Some(article) = self.current().and_then(|art| board.article(art)) else {
@@ -1561,7 +1604,13 @@ impl Listing {
                 Ok(Flow::Redraw)
             }
             SelectCmd::SearchUser => {
-                crate::userinfo::user_list_search(term, session).await;
+                // `section_list_display.c:1769-1777`: search runs when the feature is present,
+                // otherwise the notice; either way the list redraws.
+                if session.state.feature_available(BackendFeature::UserSearch) {
+                    crate::userinfo::user_list_search(term, session).await;
+                } else {
+                    screen::feature_unavailable(term).await;
+                }
                 Ok(Flow::Redraw)
             }
         }
@@ -1586,8 +1635,15 @@ impl Listing {
             .section(self.sid)
             .ok_or(BrowseError::SectionNotFound)?;
         let cur = self.row_under_cursor()?;
-        Ok(locate_article(&board, section, cur, direction, step)
-            .map(|at| self.on_grid(at, term.list_rows() as i32)))
+        Ok(locate_article(
+            &board,
+            section,
+            cur,
+            direction,
+            step,
+            session.state.backend(),
+        )
+        .map(|at| self.on_grid(at, term.list_rows() as i32)))
     }
 
     /// [`locate_article`] for an article the scan handed back.
@@ -1603,8 +1659,15 @@ impl Listing {
         let section = board
             .section(self.sid)
             .ok_or(BrowseError::SectionNotFound)?;
-        Ok(locate_article(&board, section, art, direction, step)
-            .map(|at| self.on_grid(at, term.list_rows() as i32)))
+        Ok(locate_article(
+            &board,
+            section,
+            art,
+            direction,
+            step,
+            session.state.backend(),
+        )
+        .map(|at| self.on_grid(at, term.list_rows() as i32)))
     }
 
     /// A 20-per-page location written on the current window's grid: C's
@@ -1904,7 +1967,11 @@ impl Listing {
                 line_top = 0;
             }
 
-            if let Err(e) = session.view_log.mark_viewed(&session.state.db, aid).await {
+            if let Err(e) = session
+                .view_log
+                .mark_viewed(LogBackend::for_state(&session.state), aid)
+                .await
+            {
                 tracing::error!("article_view_log_set_viewed(aid={aid}) error: {e}");
             }
 
@@ -2104,7 +2171,11 @@ impl Listing {
                 line_top = 0;
             }
 
-            if let Err(e) = session.view_log.mark_viewed(&session.state.db, aid).await {
+            if let Err(e) = session
+                .view_log
+                .mark_viewed(LogBackend::for_state(&session.state), aid)
+                .await
+            {
                 tracing::error!("article_view_log_set_viewed(aid={aid}) error: {e}");
             }
 
@@ -2629,7 +2700,11 @@ async fn ex_article_display_once(
         *line_top = 0;
     }
 
-    if let Err(e) = session.view_log.mark_viewed(&session.state.db, aid).await {
+    if let Err(e) = session
+        .view_log
+        .mark_viewed(LogBackend::for_state(&session.state), aid)
+        .await
+    {
         tracing::error!("article_view_log_set_viewed(aid={aid}) error: {e}");
     }
 
@@ -3063,7 +3138,11 @@ pub async fn view_ex_article(term: &mut Terminal, session: &mut Session, param: 
         }
     }
 
-    if let Err(e) = session.view_log.mark_viewed(&session.state.db, aid).await {
+    if let Err(e) = session
+        .view_log
+        .mark_viewed(LogBackend::for_state(&session.state), aid)
+        .await
+    {
         tracing::error!("article_view_log_set_viewed(aid={aid}) error: {e}");
     }
 

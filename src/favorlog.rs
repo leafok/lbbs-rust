@@ -25,6 +25,7 @@
 //! * The overflow path in C returns -2 and keeps appending past the end of the array when
 //!   the flush fails. The port propagates the error and leaves the arrays alone.
 
+use crate::backend::LogBackend;
 use crate::db::Db;
 
 /// `MAX_FAVOR_AID_INC_CNT` (`include/article_favor.h:18`): toggles buffered before a flush.
@@ -204,9 +205,28 @@ impl FavorLog {
         Ok((inserted, deleted))
     }
 
+    /// [`save_inc`](Self::save_inc) under whichever backend the daemon runs: the leafok
+    /// table, or the phpBB worker's `favorite_save` — C swaps this log's `save_inc`
+    /// pointer at session load (`backend_phpbb_login.c:418`).
+    pub async fn save_via(&self, via: LogBackend<'_>) -> Result<(), String> {
+        match via {
+            LogBackend::Db(db) => self
+                .save_inc(db)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            LogBackend::Phpbb(client) => crate::phpbb::login::favorite_save_inc(client, self).await,
+        }
+    }
+
     /// `article_favor.c:245-258`: v1.15.0 makes room only when the increment is full *and* this
     /// aid is not already in it — an aid the toggle is about to remove needs no flush.
-    pub async fn mark(&mut self, db: &Db, aid: i32, state: bool) -> Result<Marked, sqlx::Error> {
+    pub async fn mark(
+        &mut self,
+        via: LogBackend<'_>,
+        aid: i32,
+        state: bool,
+    ) -> Result<Marked, String> {
         if self.is_favor(aid) == state {
             return Ok(Marked::Unchanged);
         }
@@ -215,7 +235,7 @@ impl FavorLog {
         }
 
         if self.is_full() && self.inc.binary_search(&aid).is_err() {
-            self.save_inc(db).await?;
+            self.save_via(via).await?;
             self.merge_inc();
         }
 
