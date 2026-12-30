@@ -26,13 +26,13 @@ use crate::phpbb::text::text_to_lml;
 use crate::privilege::P_USER;
 use crate::text_meta::{Attachment, FILENAME_MAX_LEN, MAX_ATTACHMENTS};
 
-/// `phpbb_changes_cursor` (`:32`): the durable watermark between poll passes. C keeps it
+/// `phpbb_changes_cursor` (`backend_phpbb_loader.c:32`): the durable watermark between poll passes. C keeps it
 /// as a module static; the port holds it in [`PhpbbLoader`].
 pub struct PhpbbLoader {
     pub changes_cursor: String,
 }
 
-/// `PENDING_REPARENT` (`:38-45`): an appended article whose destination root had not
+/// `PENDING_REPARENT` (`backend_phpbb_loader.c:38-45`): an appended article whose destination root had not
 /// been loaded yet, retried once the whole batch is in.
 struct PendingReparent {
     sid: i16,
@@ -41,7 +41,7 @@ struct PendingReparent {
     visible: bool,
 }
 
-/// `APPLY_CTX` (`:47-53`).
+/// `APPLY_CTX` (`backend_phpbb_loader.c:47-53`).
 struct ApplyCtx {
     /// True on the boot pass; gates the pending-reparent queue only.
     global_locked: bool,
@@ -71,10 +71,10 @@ pub struct CacheEnv<'a> {
 }
 
 /// `BBS_BACKEND_MODERATOR_MAX` joined into the section's buffer budget: the C stack
-/// buffer is `(BBS_username_max_len + 1) * 3 + 1` (`:163`).
+/// buffer is `(BBS_username_max_len + 1) * 3 + 1` (`backend_phpbb_loader.c:163`).
 const MASTER_LIST_BUF: usize = MASTER_LIST_BYTES + 1;
 
-/// `phpbb_make_cid` (`:99-118`): FNV-1a over `"%lld:%s"`, forced to an odd positive
+/// `phpbb_make_cid` (`backend_phpbb_loader.c:99-118`): FNV-1a over `"%lld:%s"`, forced to an odd positive
 /// value. C builds the key through `snprintf(key, 224, …)`; the port reproduces the
 /// 223-byte cut.
 pub fn make_cid(article_id: i64, revision: &str) -> i32 {
@@ -87,7 +87,7 @@ pub fn make_cid(article_id: i64, revision: &str) -> i32 {
     ((h & 0x7fff_ffff) | 1) as i32
 }
 
-/// `phpbb_build_master_list` (`:120-147`): up to three moderators, each clipped to the
+/// `phpbb_build_master_list` (`backend_phpbb_loader.c:120-147`): up to three moderators, each clipped to the
 /// username buffer, space-joined with a trailing space, skipping any name that does not
 /// fit the remaining budget.
 pub fn build_master_list(board: &BackendBoard) -> String {
@@ -108,7 +108,7 @@ fn section_pos(board: &Board, sid: i16) -> Option<usize> {
     board.sections.iter().position(|s| s.sid == sid)
 }
 
-/// `phpbb_section_cb` (`:150-217`) for one board record; returns whether the section
+/// `phpbb_section_cb` (`backend_phpbb_loader.c:150-217`) for one board record; returns whether the section
 /// count grew. Boards with non-post types are skipped silently, as C's callback does.
 fn apply_board(board: &mut Board, b: &BackendBoard) -> Result<(), String> {
     if b.board_type != 1 {
@@ -165,7 +165,7 @@ fn apply_board(board: &mut Board, b: &BackendBoard) -> Result<(), String> {
     Ok(())
 }
 
-/// `phpbb_loader_load_sections` (`:219-231`). The uid/client-ip arguments C passes are
+/// `phpbb_loader_load_sections` (`backend_phpbb_loader.c:219-231`). The uid/client-ip arguments C passes are
 /// fixed (`0`, `"127.0.0.1"`). The reply arrives before the pool is touched, so no board
 /// guard is held across the worker call.
 pub async fn load_sections(
@@ -191,7 +191,7 @@ pub async fn load_sections(
     Ok(())
 }
 
-/// `prepare_article` (`:233-295`): the article projection, its LML content, and the
+/// `prepare_article` (`backend_phpbb_loader.c:233-295`): the article projection, its LML content, and the
 /// masked source ip. `visible` is cleared together with `tid` when a visible reply's
 /// root is missing or hidden.
 fn prepare_article(board: &Board, rec: &BackendArticle, sid: i16) -> (Article, String, String) {
@@ -239,7 +239,7 @@ fn prepare_article(board: &Board, rec: &BackendArticle, sid: i16) -> (Article, S
     (article, content_lml, sub_ip)
 }
 
-/// `phpbb_sync_attachment_meta` (`:297-320`).
+/// `phpbb_sync_attachment_meta` (`backend_phpbb_loader.c:297-320`).
 fn sync_attachment_meta(
     env: &CacheEnv<'_>,
     article: &Article,
@@ -257,7 +257,7 @@ fn sync_attachment_meta(
     cache::update_meta_attachments(env.cache_dir, article, &attachments).map_err(|e| e.to_string())
 }
 
-/// `phpbb_attachments_differ` (`:322-355`).
+/// `phpbb_attachments_differ` (`backend_phpbb_loader.c:322-355`).
 fn attachments_differ(
     env: &CacheEnv<'_>,
     existing: &Article,
@@ -293,7 +293,7 @@ fn attachments_differ(
     false
 }
 
-/// `phpbb_apply_article` (`:357-692`): the whole dispatch ladder. Returns the C `ret`:
+/// `phpbb_apply_article` (`backend_phpbb_loader.c:357-692`): the whole dispatch ladder. Returns the C `ret`:
 /// a negative outcome aborts the batch like the aborting line callback.
 fn apply_article(
     ctx: &mut ApplyCtx,
@@ -661,7 +661,7 @@ fn apply_article(
     ret
 }
 
-/// `phpbb_apply_change` (`:694-742`): a change record only ever hides its article.
+/// `phpbb_apply_change` (`backend_phpbb_loader.c:694-742`): a change record only ever hides its article.
 fn apply_change(ctx: &mut ApplyCtx, board: &mut Board, rec: &BackendArticle) -> i32 {
     if rec.article_id <= 0 {
         return 0;
@@ -688,7 +688,7 @@ fn apply_change(ctx: &mut ApplyCtx, board: &mut Board, rec: &BackendArticle) -> 
     0
 }
 
-/// `phpbb_article_cb` (`:744-755`).
+/// `phpbb_article_cb` (`backend_phpbb_loader.c:744-755`).
 fn apply_record(
     ctx: &mut ApplyCtx,
     board: &mut Board,
@@ -702,7 +702,7 @@ fn apply_record(
     }
 }
 
-/// `phpbb_drain_pending_reparent` (`:757-794`): C pushes onto a list head and walks it,
+/// `phpbb_drain_pending_reparent` (`backend_phpbb_loader.c:757-794`): C pushes onto a list head and walks it,
 /// so records drain in reverse append order.
 fn drain_pending_reparent(ctx: &mut ApplyCtx, board: &mut Board) -> i32 {
     let mut ret = 0;
@@ -743,7 +743,7 @@ fn drain_pending_reparent(ctx: &mut ApplyCtx, board: &mut Board) -> i32 {
     ret
 }
 
-/// `(batch_limit > 0) ? clamp : BBS_phpbb_batch_limit` (`:812`, `:869`).
+/// `(batch_limit > 0) ? clamp : BBS_phpbb_batch_limit` (`backend_phpbb_loader.c:812`, `:869`).
 fn clamped_limit(batch_limit: i64) -> i64 {
     if batch_limit > 0 {
         batch_limit.min(1000)
@@ -752,7 +752,7 @@ fn clamped_limit(batch_limit: i64) -> i64 {
     }
 }
 
-/// `phpbb_loader_initial_snapshot` (`:796-861`): the whole board, projected under the
+/// `phpbb_loader_initial_snapshot` (`backend_phpbb_loader.c:796-861`): the whole board, projected under the
 /// global lock, ending with the watermark set to the *baseline* — so the poll pass re-
 /// reads whatever changed during the snapshot.
 pub async fn initial_snapshot(
@@ -830,7 +830,7 @@ pub async fn initial_snapshot(
     Ok(())
 }
 
-/// `phpbb_loader_poll_changes` (`:863-903`): one bounded catch-up pass over the change
+/// `phpbb_loader_poll_changes` (`backend_phpbb_loader.c:863-903`): one bounded catch-up pass over the change
 /// log; the watermark advances even through a partial drain.
 pub async fn poll_changes(
     loader: &mut PhpbbLoader,

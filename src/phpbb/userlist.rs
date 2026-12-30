@@ -17,7 +17,7 @@ use crate::paths::{
 use crate::phpbb::client::{BackendOnlineUser, BackendUserListItem, PhpbbClient};
 use crate::roster::{OnlineList, OnlineUser, Roster, UserInfo};
 
-/// `backend_phpbb_user_list_load` (`:128-160`): the callback's cap and one-shot
+/// `backend_phpbb_user_list_load` (`backend_phpbb_user_list.c:128-160`): the callback's cap and one-shot
 /// overflow log (`:98-106`) applied to the fetched records, then the shared
 /// [`Roster::load`] sort and index.
 pub async fn user_list_load(client: &PhpbbClient) -> Result<Roster, String> {
@@ -33,7 +33,7 @@ pub async fn user_list_load(client: &PhpbbClient) -> Result<Roster, String> {
     Ok(roster)
 }
 
-/// The `phpbb_user_list_cb` body (`:89-126`) as rows the roster already understands.
+/// The `phpbb_user_list_cb` body (`backend_phpbb_user_list.c:89-126`) as rows the roster already understands.
 pub fn roster_from(items: &[BackendUserListItem]) -> Roster {
     let mut rows: Vec<UserRow> = Vec::new();
     let mut overflow_logged = false;
@@ -65,7 +65,7 @@ pub fn roster_from(items: &[BackendUserListItem]) -> Roster {
     Roster::load(&rows)
 }
 
-/// `backend_phpbb_user_online_list_load` (`:205-246`). The `login_count` out-parameter
+/// `backend_phpbb_user_online_list_load` (`backend_phpbb_user_list.c:205-246`). The `login_count` out-parameter
 /// of C is never written there, so the port does not carry it.
 pub async fn online_list_load(client: &PhpbbClient) -> Result<OnlineList, String> {
     let (entries, guest_count) = match client.online_list().await {
@@ -84,7 +84,7 @@ pub async fn online_list_load(client: &PhpbbClient) -> Result<OnlineList, String
     Ok(list)
 }
 
-/// The `phpbb_online_cb` body (`:168-203`): `uid <= 0` skipped without guest counting,
+/// The `phpbb_online_cb` body (`backend_phpbb_user_list.c:168-203`): `uid <= 0` skipped without guest counting,
 /// the cap with its one-shot log, then [`OnlineList::prepare_users`] — C's shared
 /// prepare pass runs for this backend too (`src/backend_user_list.c:104`).
 pub fn online_from(entries: &[BackendOnlineUser], guest_count: i32) -> OnlineList {

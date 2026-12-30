@@ -26,9 +26,9 @@ const PHPBB_BATCH_LIMIT_MIN: i64 = 1;
 const PHPBB_BATCH_LIMIT_MAX: i64 = 1000;
 /// `BBS_phpbb_worker_count_default/min/max` (`bbs.h:73-75`): `phpbb_worker_count` accepts
 /// 1..=64 (`init.c:385-395`).
-const PHPBB_WORKER_COUNT_DEFAULT: i64 = 4;
-const PHPBB_WORKER_COUNT_MIN: i64 = 1;
-const PHPBB_WORKER_COUNT_MAX: i64 = 64;
+pub const PHPBB_WORKER_COUNT_DEFAULT: i64 = 4;
+pub const PHPBB_WORKER_COUNT_MIN: i64 = 1;
+pub const PHPBB_WORKER_COUNT_MAX: i64 = 64;
 /// `BBS_section_list_load_interval` (`bbs.c:58`): `section_list_load_interval` accepts
 /// 1..=3600 seconds (`init.c:397-406`).
 const SECTION_LIST_LOAD_INTERVAL_DEFAULT: i64 = 1;

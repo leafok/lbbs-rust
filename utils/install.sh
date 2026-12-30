@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install the built server as a runnable server root, the way the C tree's `make install` does:
-# the five binaries go to <prefix>/bin, the configuration templates and data to <prefix>/conf and
+# the seven binaries go to <prefix>/bin, the configuration templates and data to <prefix>/conf and
 # <prefix>/data, the directories the daemon and the generators expect are created empty, and the
-# two service units and the logrotate drop-in are rendered from conf/*.in for the chosen prefix
+# three service units and the logrotate drop-in are rendered from conf/*.in for the chosen prefix
 # and account.
 #
 # What git does not hold belongs to the machine and is never copied: conf/bbsd.conf,
@@ -18,12 +18,13 @@ usage() {
 usage: $prog [options]
 
 Install the server into PREFIX as a server root (bin/, conf/, data/, log/, var/) and render
-conf/lbbs.service, conf/lbbs-innbbsd.service and conf/lbbs.logrotate from the templates in conf/.
+conf/lbbs.service, conf/lbbs-innbbsd.service, conf/lbbs-phpbbd.service and conf/lbbs.logrotate
+from the templates in conf/.
 
 options:
   --prefix DIR         server root to install into (default /usr/local/lbbs)
   --destdir DIR        stage every path under DIR (packaging; the unit still names PREFIX)
-  --bin-dir DIR        where the five binaries are (default <tree>/target/release)
+  --bin-dir DIR        where the seven binaries are (default <tree>/target/release)
   --user USER          account the unit runs as, and the owner logrotate creates (default bbs)
   --group GROUP        group of the same (default bbs)
   --systemd-dir DIR    where the units are installed (default /etc/systemd/system on Linux)
@@ -109,7 +110,7 @@ case $prefix$user$group in
 esac
 
 pkg_root=$destdir$prefix
-bins="bbsd gen_top gen_section_menu gen_ex_list innbbsd"
+bins="bbsd gen_top gen_section_menu gen_ex_list innbbsd phpbbd gen_section_menu_phpbb"
 # Named one by one, like the reference's dist_ lists: a glob would also take a file a
 # developer left in conf/ or data/, and the installed tree is meant to be reproducible.
 conf_files=(conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/deny_reg.conf.default conf/menu.conf)
@@ -126,9 +127,11 @@ if [ "$action" = uninstall ]; then
 	for file in "${conf_files[@]}" "${data_files[@]}"; do
 		rm -f "$pkg_root/$file"
 	done
-	rm -f "$pkg_root/conf/lbbs.service" "$pkg_root/conf/lbbs-innbbsd.service" "$pkg_root/conf/lbbs.logrotate"
+	rm -f "$pkg_root/conf/lbbs.service" "$pkg_root/conf/lbbs-innbbsd.service" \
+		"$pkg_root/conf/lbbs-phpbbd.service" "$pkg_root/conf/lbbs.logrotate"
 	if [ -n "$systemd_dir" ]; then
-		rm -f "$destdir$systemd_dir/lbbs.service" "$destdir$systemd_dir/lbbs-innbbsd.service"
+		rm -f "$destdir$systemd_dir/lbbs.service" "$destdir$systemd_dir/lbbs-innbbsd.service" \
+			"$destdir$systemd_dir/lbbs-phpbbd.service"
 	fi
 	if [ -n "$logrotate_dir" ]; then
 		rm -f "$destdir$logrotate_dir/lbbs"
@@ -172,13 +175,16 @@ render() {
 }
 render "$source_root/conf/lbbs.service.in" >"$pkg_root/conf/lbbs.service"
 render "$source_root/conf/lbbs-innbbsd.service.in" >"$pkg_root/conf/lbbs-innbbsd.service"
+render "$source_root/conf/lbbs-phpbbd.service.in" >"$pkg_root/conf/lbbs-phpbbd.service"
 render "$source_root/conf/lbbs.logrotate.in" >"$pkg_root/conf/lbbs.logrotate"
-chmod 0644 "$pkg_root/conf/lbbs.service" "$pkg_root/conf/lbbs-innbbsd.service" "$pkg_root/conf/lbbs.logrotate"
+chmod 0644 "$pkg_root/conf/lbbs.service" "$pkg_root/conf/lbbs-innbbsd.service" \
+	"$pkg_root/conf/lbbs-phpbbd.service" "$pkg_root/conf/lbbs.logrotate"
 
 if [ -n "$systemd_dir" ]; then
 	install -d -m 0755 "$destdir$systemd_dir"
 	install -m 0644 "$pkg_root/conf/lbbs.service" "$destdir$systemd_dir/lbbs.service"
 	install -m 0644 "$pkg_root/conf/lbbs-innbbsd.service" "$destdir$systemd_dir/lbbs-innbbsd.service"
+	install -m 0644 "$pkg_root/conf/lbbs-phpbbd.service" "$destdir$systemd_dir/lbbs-phpbbd.service"
 fi
 if [ -n "$logrotate_dir" ]; then
 	install -d -m 0755 "$destdir$logrotate_dir"
@@ -187,10 +193,10 @@ fi
 
 echo "Installed $prefix${destdir:+ (staged under $destdir)}:"
 echo "  bin/    $bins"
-echo "  conf/   ${conf_files[*]#conf/}, and the rendered lbbs.service / lbbs-innbbsd.service / lbbs.logrotate"
+echo "  conf/   ${conf_files[*]#conf/}, and the rendered lbbs.service / lbbs-innbbsd.service / lbbs-phpbbd.service / lbbs.logrotate"
 echo "  data/   ${#data_files[@]} texts"
 echo "  log/, var/{articles,chicken,gen_ex}"
-[ -z "$systemd_dir" ] || echo "  unit    $destdir$systemd_dir/lbbs.service $destdir$systemd_dir/lbbs-innbbsd.service"
+[ -z "$systemd_dir" ] || echo "  unit    $destdir$systemd_dir/lbbs.service $destdir$systemd_dir/lbbs-innbbsd.service $destdir$systemd_dir/lbbs-phpbbd.service"
 [ -z "$logrotate_dir" ] || echo "  rotate  $destdir$logrotate_dir/lbbs"
 cat <<EOF
 
@@ -202,4 +208,5 @@ Before the first start:
 With the unit installed:
   systemctl daemon-reload && systemctl enable --now lbbs
   systemctl enable --now lbbs-innbbsd    # the NNTP bridge, once news_server/innd_port are set
+  systemctl enable --now lbbs-phpbbd     # phpBB worker pool, when phpbb_daemon is set
 EOF

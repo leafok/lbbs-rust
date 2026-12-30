@@ -10,7 +10,7 @@
 use crate::phpbb::client::PhpbbClient;
 use crate::phpbb::text::post_text_to_bbcode;
 
-/// `BBS_BACKEND_URL_MAX_LEN` (`include/backend.h:24`), the attachment URL buffer.
+/// `BBS_BACKEND_URL_MAX_LEN` (`include/backend.h:27`), the attachment URL buffer.
 pub const URL_MAX_LEN: usize = 1024;
 
 /// The `BBS_BACKEND_RESULT_*` codes (`include/backend.h:19-22`) the write operations
@@ -23,7 +23,7 @@ pub enum BackendResult {
     Error(String),
 }
 
-/// What `backend_phpbb_article_content` (`:24-75`) writes back through its out
+/// What `backend_phpbb_article_content` (`backend_phpbb_article.c:24-75`) writes back through its out
 /// parameters: `buf` is the BBCode of the post body, `reply_note` the fetched flag, and
 /// `locked` set when `check_lock` refused a locked article (empty text, not an error).
 #[derive(Debug, Clone, Default)]
@@ -33,7 +33,7 @@ pub struct ArticleContent {
     pub locked: bool,
 }
 
-/// `backend_phpbb_article_content` (`:24-75`).
+/// `backend_phpbb_article_content` (`backend_phpbb_article.c:24-75`).
 pub async fn article_content(
     client: &PhpbbClient,
     aid: i32,
@@ -72,7 +72,7 @@ pub struct SubmitReq<'a> {
     pub client_ip: &'a str,
 }
 
-/// `backend_phpbb_submit_article` (`:77-123`): the new post id becomes the article aid
+/// `backend_phpbb_submit_article` (`backend_phpbb_article.c:77-123`): the new post id becomes the article aid
 /// on success; the `String` is the `p_req->error` text.
 pub async fn submit_article(client: &PhpbbClient, req: SubmitReq<'_>) -> Result<i64, String> {
     let result = if req.reply_to_aid != 0 {
@@ -106,7 +106,7 @@ pub async fn submit_article(client: &PhpbbClient, req: SubmitReq<'_>) -> Result<
     }
 }
 
-/// `backend_phpbb_update_article` (`:125-151`).
+/// `backend_phpbb_update_article` (`backend_phpbb_article.c:125-151`).
 pub async fn update_article(
     client: &PhpbbClient,
     uid: i32,
@@ -136,7 +136,7 @@ pub async fn update_article(
     }
 }
 
-/// `backend_phpbb_delete_article` (`:153-173`): C always passes an empty reason.
+/// `backend_phpbb_delete_article` (`backend_phpbb_article.c:153-173`): C always passes an empty reason.
 pub async fn delete_article(
     client: &PhpbbClient,
     uid: i32,
@@ -149,7 +149,7 @@ pub async fn delete_article(
     }
 }
 
-/// `backend_phpbb_attachment_url` (`:175-207`): `"%s/download/file.php?id=%d"` over the
+/// `backend_phpbb_attachment_url` (`backend_phpbb_article.c:175-207`): `"%s/download/file.php?id=%d"` over the
 /// cached board URL, refused (and cleared) when it will not fit the caller's buffer.
 pub async fn attachment_url(client: &PhpbbClient, file_aid: i32) -> Option<String> {
     let board_url = match client.board_url().await {

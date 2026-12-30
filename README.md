@@ -19,7 +19,9 @@ Binaries built by the Cargo package `lbbs`:
 | --- | --- |
 | `bbsd` | the BBS daemon: telnet, SSH, WebSocket |
 | `innbbsd` | the standalone NNTP bridge (`utils/innbbsd/`) |
+| `phpbbd` | the shared phpBB worker daemon for `backend phpbb` (`utils/phpbb/phpbbd.c`) |
 | `gen_top`, `gen_section_menu`, `gen_ex_list` | batch generators replacing the PHP scripts under `utils/bin/` |
+| `gen_section_menu_phpbb` | phpBB menu generator replacing `utils/bin/gen_section_menu_phpbb.php` |
 
 ## Status
 
@@ -27,7 +29,9 @@ The server is complete: startup and signals, login, menus, board and article lis
 the editor, post/reply/modify/delete, favourites, digest trees, rosters and profiles, private mail,
 the attachment/article link page, the friend list, terminal registration (with temporary
 passwords), the chicken game, the loader and article cache, the three generators and the NNTP
-bridge. Everything listed
+bridge. The v1.15.0 pluggable backend layer is complete too: the `leafok` MySQL backend plus the
+`phpbb` backend (`lbbs-connector-phpbb`), its shared `phpbbd` worker daemon and the phpBB menu
+generator — see [PHPBB.md](PHPBB.md) for setup, behaviour and limitations. Everything listed
 works and is covered by tests. Remaining work is Phase 2 polish: GBK corner cases and a final
 screen-by-screen comparison with C. Details of a round's changes live in the source comments and
 commit history, not here.
@@ -52,19 +56,26 @@ cargo fmt                  # the tree is rustfmt-clean
 Run from a server root (`bbsd` looks two levels up from the executable):
 
 ```bash
-mkdir -p bin && cp target/release/{bbsd,innbbsd,gen_top,gen_section_menu,gen_ex_list} bin/
+mkdir -p bin && cp target/release/{bbsd,innbbsd,phpbbd,gen_top,gen_section_menu,gen_ex_list,gen_section_menu_phpbb} bin/
 cp conf/bbsd.conf.default conf/bbsd.conf        # then fill in db_host/db_username/db_password/db_database
 for k in rsa ed25519 ecdsa; do ssh-keygen -t $k -f conf/ssh_host_${k}_key -N '' -q; done
 ./bin/bbsd --foreground
 ```
 
 The template uses the standard ports (23/22/2345); set `bbs_port` / `bbs_ssh_port` /
-`bbs_ws_port` for unprivileged ones. `bbsd` and `innbbsd` take `--config-dir DIR`,
+`bbs_ws_port` for unprivileged ones. `bbsd`, `innbbsd` and `phpbbd` take `--config-dir DIR`,
 `--data-dir DIR` and `--log-dir DIR` (defaults `conf`, `var`, `log`); on startup the daemon
-creates `<data-dir>/data` and seeds the shipped screens into it. Generate the menus and digest
-trees once with `./bin/gen_top`, `./bin/gen_section_menu` and `./bin/gen_ex_list` after copying
-them beside `bbsd`; each takes an optional `[data-dir]` argument (default `var/` under the server
-root).
+creates `<data-dir>/data` and seeds the shipped screens into it. Two instances can share one
+install as long as their data directories differ (each gets its own pools, lock and runtime
+screens); give the second instance its own config directory too, point the menu generators at
+its data directory with the optional `[data-dir]` argument, and install a per-instance systemd
+unit with the three directory options appended to `ExecStart`.
+
+With the default `leafok` backend, generate the menus and digest trees once with `./bin/gen_top`,
+`./bin/gen_section_menu` and `./bin/gen_ex_list` after copying them beside `bbsd`; each takes an
+optional `[data-dir]` argument (default `var/` under the server root). With `backend phpbb`, run
+`./bin/gen_section_menu_phpbb` instead, and optionally start `./bin/phpbbd` when `phpbb_daemon`
+is set; see [PHPBB.md](PHPBB.md).
 
 Database-backed tests are opt-in and touch the real database or files:
 
@@ -110,8 +121,8 @@ sudo make uninstall PREFIX=/usr/local/lbbs
 ```
 
 `PREFIX`, `DESTDIR`, `BBS_USER`, `BBS_GROUP`, `SYSTEMD_UNIT_DIR` and `LOGROTATE_DIR` match
-`utils/install.sh`; an empty unit or logrotate directory skips that file. Two units are installed:
-`lbbs.service` (`bbsd`) and `lbbs-innbbsd.service` (`innbbsd`).
+`utils/install.sh`; an empty unit or logrotate directory skips that file. Three units are installed:
+`lbbs.service` (`bbsd`), `lbbs-innbbsd.service` (`innbbsd`) and `lbbs-phpbbd.service` (`phpbbd`).
 
 ## Configuration and data
 
@@ -121,6 +132,7 @@ sudo make uninstall PREFIX=/usr/local/lbbs
 | --- | --- |
 | identity and listeners | `bbs_id`, `bbs_name`, `bbs_server`, `bbs_address`, `bbs_port`, `bbs_ssh_port`, `bbs_ws_port` (0 closes), `bbs_max_client`, `bbs_max_client_per_ip`, `bbs_start_dt`, `bbs_sys_id` |
 | database | `db_host`, `db_username`, `db_password`, `db_database`, `db_timezone`, `db_use_tls` (default 0; TLS costs memory) |
+| phpBB backend | `backend` (`leafok`/`mysql`/`phpbb`), `phpbb_worker`, `phpbb_root`, `phpbb_daemon`, `phpbb_worker_count` (1-64, default 4), `phpbb_batch_limit` (1-1000, default 1000); see [PHPBB.md](PHPBB.md) |
 | NNTP bridge | `news_server`, `news_port`, `innd_port`, `innd_uid`, `innd_interval`, `innd_out_mode`, `innd_timeout`, `innd_peer_idle`, `innd_max_article` |
 
 Layout of a server root:

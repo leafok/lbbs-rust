@@ -86,7 +86,7 @@ fn find_promotable_root(articles: &[Article], section: &Section, new_root_aid: i
     Promotable::Failed
 }
 
-/// `backend_phpbb_promote_root_in_place` (`:80-102`): the ring keeps its order, the new
+/// `backend_phpbb_promote_root_in_place` (`backend_phpbb_section.c:80-102`): the ring keeps its order, the new
 /// head gets `tid == 0` and every other member is rebound to its aid; the visible-topic
 /// bookkeeping follows the two roots' visibility differing.
 fn promote_root_in_place(
@@ -113,7 +113,7 @@ fn promote_root_in_place(
     }
 }
 
-/// `backend_phpbb_detach_topic_node_as_root` (`:104-123`): cut the node out of its ring
+/// `backend_phpbb_detach_topic_node_as_root` (`backend_phpbb_section.c:104-123`): cut the node out of its ring
 /// and re-make it a one-node root of its own topic.
 fn detach_node_as_root(section: &mut Section, articles: &mut [Article], art: Artp) {
     let prior = articles[art].topic_prior;
@@ -131,7 +131,7 @@ fn detach_node_as_root(section: &mut Section, articles: &mut [Article], art: Art
     }
 }
 
-/// `backend_phpbb_reroot_topic` (`:125-140`): hand the topic to one of its replies and
+/// `backend_phpbb_reroot_topic` (`backend_phpbb_section.c:125-140`): hand the topic to one of its replies and
 /// leave the old root as a standalone one-node topic — the shape of a phpBB
 /// "delete first post, promote a reply" event.
 pub fn reroot_topic(section: &mut Section, articles: &mut [Article], new_root_aid: i32) -> i32 {
@@ -146,7 +146,7 @@ pub fn reroot_topic(section: &mut Section, articles: &mut [Article], new_root_ai
     }
 }
 
-/// `backend_phpbb_promote_topic_root` (`:145-159`): promote a reply without splitting
+/// `backend_phpbb_promote_topic_root` (`backend_phpbb_section.c:145-159`): promote a reply without splitting
 /// the topic circle — every member stays in one ring, rooted at the new head.
 pub fn promote_topic_root(
     section: &mut Section,
@@ -163,7 +163,7 @@ pub fn promote_topic_root(
     }
 }
 
-/// `backend_phpbb_merge_topics` (`:163-228`): splice one topic ring in front of the
+/// `backend_phpbb_merge_topics` (`backend_phpbb_section.c:163-228`): splice one topic ring in front of the
 /// destination root and rebind every source member to it, so the source root becomes a
 /// reply.
 pub fn merge_topics(
@@ -226,7 +226,7 @@ pub fn merge_topics(
     0
 }
 
-/// `backend_phpbb_move_article` (`:230-327`): re-parent one article. A reply is first
+/// `backend_phpbb_move_article` (`backend_phpbb_section.c:230-327`): re-parent one article. A reply is first
 /// detached into its own one-node topic, an actual section change runs through
 /// [`crate::board::Board::move_topic`], and a non-zero `dest_tid` merges the standalone
 /// root into the destination circle — the same order as C, each step re-borrowing the
@@ -338,7 +338,7 @@ fn position_of(board: &crate::board::Board, sid: i16) -> Option<usize> {
     board.sections.iter().position(|s| s.sid == sid)
 }
 
-/// `backend_phpbb_locate_article_aid` (`:329-418`): the neighbour walker for reading a
+/// `backend_phpbb_locate_article_aid` (`backend_phpbb_section.c:329-418`): the neighbour walker for reading a
 /// topic in phpBB's arbitrary post order. A step of a whole board's worth jumps between
 /// topic roots; otherwise each step picks the nearest visible ring member in the
 /// requested direction.

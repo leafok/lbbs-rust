@@ -29,19 +29,19 @@ use tokio::sync::Mutex;
 use tokio::time::{Duration, Instant, timeout};
 
 /// `BBS_BACKEND_WORKER_TIMEOUT_SEC` (`backend_phpbb_client.h:25`): each request gets
-/// this deadline for its write phase and again for its read phase (`:943`, `:977`).
+/// this deadline for its write phase and again for its read phase (`backend_phpbb_client.c:943`, `:977`).
 const WORKER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `BBS_BACKEND_MODERATOR_MAX` (`backend_phpbb_client.h:27`): the board record only
-/// reads `moderator_1`…`moderator_3` (`:1637-1650`).
+/// reads `moderator_1`…`moderator_3` (`backend_phpbb_client.c:1637-1650`).
 pub const MODERATOR_MAX: usize = 3;
 
 /// `BBS_BACKEND_ATTACHMENT_MAX` (`backend_phpbb_client.h:26`): attachment fields are
-/// read as `attach_%d_id`/`attach_%d_filename`/`attach_%d_size` up to this count (`:1729-1746`).
+/// read as `attach_%d_id`/`attach_%d_filename`/`attach_%d_size` up to this count (`backend_phpbb_client.c:1729-1746`).
 pub const ATTACHMENT_MAX: usize = 64;
 
 /// `run_cursor_action` clamps an explicit limit to 1000 and falls back to
-/// `BBS_phpbb_batch_limit_default` (`backend_phpbb_client.h:51`, `:1815`).
+/// `BBS_phpbb_batch_limit_default` (`backend_phpbb_client.h:51`, `backend_phpbb_client.c:1815`).
 const BATCH_LIMIT_CLAMP: i64 = 1000;
 const BATCH_LIMIT_DEFAULT: i64 = 1000;
 
@@ -230,7 +230,7 @@ pub struct BackendPost {
 type WorkerResult<T> = Result<T, String>;
 
 /// The record visitor: return non-zero to abort with `callback_aborted`, as the C
-/// line callbacks' non-zero return does (`:1063-1067`, `:1292-1296`).
+/// line callbacks' non-zero return does (`backend_phpbb_client.c:1063-1067`, `:1292-1296`).
 type LineHandler<'a> = &'a mut (dyn FnMut(&Value) -> i32 + Send);
 
 /// `build_action_request` (`backend_phpbb_client.c:1353-1365`) plus the
@@ -249,7 +249,7 @@ pub(crate) struct RequestBuilder {
 
 impl RequestBuilder {
     pub fn str(mut self, key: &str, value: &str) -> Self {
-        // C passes "" for a NULL field (`:1372`).
+        // C passes "" for a NULL field (`backend_phpbb_client.c:1372`).
         self.fields.insert(key.into(), value.into());
         self
     }
@@ -271,7 +271,7 @@ impl RequestBuilder {
         for (k, v) in self.fields {
             obj.insert(k, v);
         }
-        // C's manual builder emits no spaces (`:1357`); serde_json's compact form matches.
+        // C's manual builder emits no spaces (`backend_phpbb_client.c:1357`); serde_json's compact form matches.
         serde_json::to_string(&Value::Object(obj)).expect("json object serialises")
     }
 }
@@ -310,7 +310,7 @@ impl LineReader {
             if text.is_empty() {
                 continue;
             }
-            // C compares the type through a 16-byte buffer (`:1045`, `:1056`), which
+            // C compares the type through a 16-byte buffer (`backend_phpbb_client.c:1045`, `:1056`), which
             // only ever matches the exact word: a longer "end…" cannot equal it.
             let record: Value = serde_json::from_slice(&text).unwrap_or(Value::Null);
             if json_get_string(&record, "type").is_some_and(|t| t == "end") {
@@ -345,7 +345,7 @@ struct DirectWorker {
 }
 
 enum Transport {
-    /// The resident `php lbbs-worker.php` child (`run_worker_direct`, `:897-1136`).
+    /// The resident `php lbbs-worker.php` child (`run_worker_direct`, `backend_phpbb_client.c:897-1136`).
     Direct(Mutex<Option<DirectWorker>>),
     /// Connect to the phpbbd Unix socket per request (`run_daemon`, `:1138-1338`).
     #[cfg(unix)]
@@ -378,7 +378,7 @@ impl std::fmt::Debug for PhpbbClient {
 }
 
 /// The end line of one exchange: the parsed record plus the raw text, which C
-/// substring-searches for `"lbbs_change_log":true` (`:1497`).
+/// substring-searches for `"lbbs_change_log":true` (`backend_phpbb_client.c:1497`).
 pub struct EndLine {
     pub raw: String,
     pub value: Value,
@@ -448,7 +448,7 @@ impl PhpbbClient {
         };
         let mut guard = state.lock().await;
 
-        // `:938-948`: a child that already died is discarded, then one is started.
+        // `backend_phpbb_client.c:938-948`: a child that already died is discarded, then one is started.
         if let Some(w) = guard.as_mut() {
             match w.child.try_wait() {
                 Ok(Some(_)) | Err(_) => {
@@ -462,7 +462,7 @@ impl PhpbbClient {
             *guard = Some(self.worker_start()?);
         }
 
-        // Write phase: a fresh 30 s deadline (`:943-962`); zero bytes written without
+        // Write phase: a fresh 30 s deadline (`backend_phpbb_client.c:943-962`); zero bytes written without
         // a timeout retry once after a restart (`:951-960`, `:1127-1129`).
         let req_line = format!("{request}\n");
         let mut attempt = 0;
@@ -501,7 +501,7 @@ impl PhpbbClient {
         let w = guard.as_mut().expect("request written to worker");
         let result = self.response_direct(w, cb).await;
         if result.is_err() {
-            // `response_abort` (`:1127-1129`) kills the child; the next call restarts it.
+            // `response_abort` (`backend_phpbb_client.c:1127-1129`) kills the child; the next call restarts it.
             kill_worker(w).await;
             *guard = None;
         }
@@ -619,7 +619,7 @@ impl PhpbbClient {
         match abort {
             Some(e) => Err(e),
             None => {
-                // `:1098-1113`: only without an end line and without a prior error
+                // `backend_phpbb_client.c:1098-1113`: only without an end line and without a prior error
                 // does the collected stderr become `worker_exit`.
                 let stderr_text = String::from_utf8_lossy(&errbuf).into_owned();
                 let trimmed = stderr_text.trim_end();
@@ -647,7 +647,7 @@ impl PhpbbClient {
 
         let req_line = format!("{request}\n");
         // C runs connect and write against one deadline that starts before the
-        // connect (`:1176`), and retries once when the connect or a zero-byte write
+        // connect (`backend_phpbb_client.c:1176`), and retries once when the connect or a zero-byte write
         // fails without a timeout (`:1183-1191`, `:1200-1206`).
         let mut retries = 0;
         loop {
@@ -682,7 +682,7 @@ impl PhpbbClient {
                 Err(_) => return Err(set_err("worker_timeout", "daemon timed out")),
             }
 
-            // Fresh deadline for the read phase (`:1209`).
+            // Fresh deadline for the read phase (`backend_phpbb_client.c:1209`).
             let read_deadline = Instant::now() + WORKER_TIMEOUT;
             let mut reader = LineReader::new();
             loop {
@@ -851,7 +851,7 @@ impl PhpbbClient {
         limit: i64,
         articles: &mut Vec<BackendArticle>,
     ) -> WorkerResult<(String, i32)> {
-        // limit <= 0 uses the default, > 1000 the clamp (`:1815`).
+        // limit <= 0 uses the default, > 1000 the clamp (`backend_phpbb_client.c:1815`).
         let limit_use = if limit > 0 {
             limit.min(BATCH_LIMIT_CLAMP)
         } else {

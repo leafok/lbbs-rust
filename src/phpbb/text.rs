@@ -25,7 +25,7 @@
 /// pushed at all, and `phpbb_frame_close` can only see the retained ones (`:396-400`).
 const FRAME_MAX: usize = 32;
 
-/// `PHPBB_TEXT_TAG_MAX_LEN` (`:24`): how far a `[` may search for its `]` (`:887-891`).
+/// `PHPBB_TEXT_TAG_MAX_LEN` (`backend_phpbb_text.c:24`): how far a `[` may search for its `]` (`:887-891`).
 const TAG_MAX_LEN: usize = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,14 +74,14 @@ impl Ctx {
         self.dst.extend_from_slice(s);
     }
 
-    /// `phpbb_text_append_quote_prefix` (`:78-86`): `quote_depth` copies of `": "`.
+    /// `phpbb_text_append_quote_prefix` (`backend_phpbb_text.c:78-86`): `quote_depth` copies of `": "`.
     fn append_quote_prefix(&mut self) {
         for _ in 0..self.quote_depth {
             self.append_raw(b": ");
         }
     }
 
-    /// `phpbb_text_append_n` (`:88-131`): the only path that honours the quote
+    /// `phpbb_text_append_n` (`backend_phpbb_text.c:88-131`): the only path that honours the quote
     /// skip/prefix state.
     fn append(&mut self, s: &[u8]) {
         for &c in s {
@@ -118,7 +118,7 @@ impl Ctx {
         self.append(&[c]);
     }
 
-    /// `phpbb_text_append_cp` (`:196-202`).
+    /// `phpbb_text_append_cp` (`backend_phpbb_text.c:196-202`).
     fn append_cp(&mut self, cp: u32) {
         match char::from_u32(cp) {
             Some(ch) => self.append(ch.encode_utf8(&mut [0u8; 4]).as_bytes()),
@@ -128,7 +128,7 @@ impl Ctx {
         }
     }
 
-    /// `phpbb_frame_push` (`:391-411`): silently dropped at depth 32; `open_start` is
+    /// `phpbb_frame_push` (`backend_phpbb_text.c:391-411`): silently dropped at depth 32; `open_start` is
     /// the offset the caller captured before emitting its opening tag, while
     /// `content_start` is the output position now (`:406`).
     fn frame_push(
@@ -152,7 +152,7 @@ impl Ctx {
         });
     }
 
-    /// `phpbb_frame_close` (`:413-482`): closes the innermost frame with this name,
+    /// `phpbb_frame_close` (`backend_phpbb_text.c:413-482`): closes the innermost frame with this name,
     /// if any; inner frames above it are dropped like C's shift-out does.
     fn frame_close(&mut self, name: &str) {
         let Some(idx) = self.frames.iter().rposition(|f| f.name == name) else {
@@ -193,7 +193,7 @@ impl Ctx {
         }
     }
 
-    /// `phpbb_open_simple` (`:484-491`).
+    /// `phpbb_open_simple` (`backend_phpbb_text.c:484-491`).
     fn open_simple(&mut self, name: &str, open_lml: &str, close_lml: &str) {
         let open_start = self.dst.len();
         self.append_str(open_lml);
@@ -204,7 +204,7 @@ impl Ctx {
 /// `phpbb_text_encode_utf8` needs no twin: the port round-trips code points through
 /// `char::from_u32` in [`Ctx::append_cp`].
 
-/// `phpbb_text_hex_value` (`:204-219`).
+/// `phpbb_text_hex_value` (`backend_phpbb_text.c:204-219`).
 fn hex_value(c: u8) -> Option<u32> {
     match c {
         b'0'..=b'9' => Some((c - b'0') as u32),
@@ -214,7 +214,7 @@ fn hex_value(c: u8) -> Option<u32> {
     }
 }
 
-/// `phpbb_text_parse_entity` (`:221-319`): the six named entities, the three apostrophe
+/// `phpbb_text_parse_entity` (`backend_phpbb_text.c:221-319`): the six named entities, the three apostrophe
 /// spellings, `&nbsp;`, and decimal/hex numeric refs bounded to U+10FFFF. Returns the
 /// consumed length and the code point.
 fn parse_entity(src: &[u8]) -> Option<(usize, u32)> {
@@ -273,7 +273,7 @@ fn parse_entity(src: &[u8]) -> Option<(usize, u32)> {
         } else {
             break;
         };
-        // C's two overflow guards (`:298-306`), keeping the digits already read.
+        // C's two overflow guards (`backend_phpbb_text.c:298-306`), keeping the digits already read.
         if cp > 0x10ffff / base {
             break;
         }
@@ -287,7 +287,7 @@ fn parse_entity(src: &[u8]) -> Option<(usize, u32)> {
     (digits > 0 && i < src.len() && src[i] == b';').then_some((i + 1, cp))
 }
 
-/// `phpbb_text_decode_into` (`:321-354`): entity decode into a buffer, used for tag
+/// `phpbb_text_decode_into` (`backend_phpbb_text.c:321-354`): entity decode into a buffer, used for tag
 /// parameters and image targets. An entity straddling the window's end is copied
 /// literally (`used <= len - i`, `:337`).
 fn decode_into(src: &[u8], window: std::ops::Range<usize>) -> String {
@@ -314,11 +314,11 @@ fn decode_into(src: &[u8], window: std::ops::Range<usize>) -> String {
 }
 
 fn is_space(c: u8) -> bool {
-    // isspace() in the C locale (`:362`).
+    // isspace() in the C locale (`backend_phpbb_text.c:362`).
     c == b' ' || (0x09..=0x0d).contains(&c)
 }
 
-/// `phpbb_text_trim` (`:356-377`).
+/// `phpbb_text_trim` (`backend_phpbb_text.c:356-377`).
 fn trim_space(s: &str) -> &str {
     let start = s.bytes().position(|b| !is_space(b)).unwrap_or(s.len());
     let end = s
@@ -329,7 +329,7 @@ fn trim_space(s: &str) -> &str {
     &s[start..end]
 }
 
-/// `phpbb_text_unquote` (`:379-389`): matching outer quotes, then trim.
+/// `phpbb_text_unquote` (`backend_phpbb_text.c:379-389`): matching outer quotes, then trim.
 fn unquote(s: &str) -> String {
     let b = s.as_bytes();
     if b.len() >= 2
@@ -341,7 +341,7 @@ fn unquote(s: &str) -> String {
     }
 }
 
-/// `phpbb_quote_parse_author` (`:493-541`): the quoted-or-word prefix of a
+/// `phpbb_quote_parse_author` (`backend_phpbb_text.c:493-541`): the quoted-or-word prefix of a
 /// `[quote=…]` parameter.
 fn quote_parse_author(param: &str) -> String {
     let b = param.as_bytes();
@@ -365,7 +365,7 @@ fn quote_parse_author(param: &str) -> String {
     trim_space(&String::from_utf8_lossy(&out)).to_string()
 }
 
-/// `phpbb_quote_break_line` (`:543-571`): strip this line's trailing blanks and end it.
+/// `phpbb_quote_break_line` (`backend_phpbb_text.c:543-571`): strip this line's trailing blanks and end it.
 fn quote_break_line(ctx: &mut Ctx) {
     if ctx.at_line_start {
         return;
@@ -388,7 +388,7 @@ fn quote_break_line(ctx: &mut Ctx) {
     ctx.at_line_start = true;
 }
 
-/// `phpbb_open_quote` (`:573-600`).
+/// `phpbb_open_quote` (`backend_phpbb_text.c:573-600`).
 fn open_quote(ctx: &mut Ctx, param: &str) {
     let mut author = quote_parse_author(param);
     if author.is_empty() {
@@ -411,7 +411,7 @@ fn open_quote(ctx: &mut Ctx, param: &str) {
     }
 }
 
-/// `phpbb_color_lookup` (`:602-738`): named colours fold onto the LBBS palette, hex
+/// `phpbb_color_lookup` (`backend_phpbb_text.c:602-738`): named colours fold onto the LBBS palette, hex
 /// colours are matched to the nearest saturated palette entry, and greys/whites are
 /// refused (returning no colour).
 fn color_lookup(param: &str) -> Option<&'static str> {
@@ -485,7 +485,7 @@ fn color_lookup(param: &str) -> Option<&'static str> {
         .and_then(|(_, out)| (!out.is_empty()).then_some(*out))
 }
 
-/// `phpbb_open_color` (`:740-757`).
+/// `phpbb_open_color` (`backend_phpbb_text.c:740-757`).
 fn open_color(ctx: &mut Ctx, param: &str) {
     let open_start = ctx.dst.len();
     match color_lookup(param) {
@@ -497,7 +497,7 @@ fn open_color(ctx: &mut Ctx, param: &str) {
     }
 }
 
-/// `phpbb_open_url` (`:759-783`).
+/// `phpbb_open_url` (`backend_phpbb_text.c:759-783`).
 fn open_url(ctx: &mut Ctx, param: &str) {
     let target = unquote(trim_space(param));
     let open_start = ctx.dst.len();
@@ -509,7 +509,7 @@ fn open_url(ctx: &mut Ctx, param: &str) {
     }
 }
 
-/// `phpbb_open_email` (`:785-809`).
+/// `phpbb_open_email` (`backend_phpbb_text.c:785-809`).
 fn open_email(ctx: &mut Ctx, param: &str) {
     let target = unquote(trim_space(param));
     let open_start = ctx.dst.len();
@@ -521,7 +521,7 @@ fn open_email(ctx: &mut Ctx, param: &str) {
     }
 }
 
-/// `phpbb_append_bullet` (`:811-818`).
+/// `phpbb_append_bullet` (`backend_phpbb_text.c:811-818`).
 fn append_bullet(ctx: &mut Ctx) {
     if !ctx.dst.is_empty() && *ctx.dst.last().expect("non-empty checked") != b'\n' {
         ctx.append_char(b'\n');
@@ -529,7 +529,7 @@ fn append_bullet(ctx: &mut Ctx) {
     ctx.append_str("- ");
 }
 
-/// `phpbb_bbcode_tag_known` (`:820-870`).
+/// `phpbb_bbcode_tag_known` (`backend_phpbb_text.c:820-870`).
 fn tag_known(name: &str) -> bool {
     [
         "b",
@@ -571,7 +571,7 @@ fn tag_known(name: &str) -> bool {
     .contains(&name)
 }
 
-/// `phpbb_parse_bbcode_tag` (`:872-964`): a `[name=param]` head, closing forms
+/// `phpbb_parse_bbcode_tag` (`backend_phpbb_text.c:872-964`): a `[name=param]` head, closing forms
 /// included. Returns `(next, name, param, closing)`; `param` arrives entity-decoded
 /// and trimmed, and the name is lower-cased.
 fn parse_bbcode_tag(src: &[u8], start: usize) -> Option<(usize, String, String, bool)> {
@@ -646,7 +646,7 @@ fn parse_bbcode_tag(src: &[u8], start: usize) -> Option<(usize, String, String, 
     ))
 }
 
-/// `phpbb_find_ci` (`:966-979`): the next `[`-anchored case-insensitive needle.
+/// `phpbb_find_ci` (`backend_phpbb_text.c:966-979`): the next `[`-anchored case-insensitive needle.
 fn find_ci(src: &[u8], start: usize, needle: &[u8]) -> Option<usize> {
     (start..src.len()).find(|&i| {
         src[i] == b'['
@@ -655,7 +655,7 @@ fn find_ci(src: &[u8], start: usize, needle: &[u8]) -> Option<usize> {
     })
 }
 
-/// `phpbb_append_plain_range` (`:981-1007`): verbatim text with `\r` dropped and
+/// `phpbb_append_plain_range` (`backend_phpbb_text.c:981-1007`): verbatim text with `\r` dropped and
 /// entities decoded, routed through the quote-aware appender.
 fn append_plain_range(ctx: &mut Ctx, src: &[u8], start: usize, end: usize) {
     let mut i = start;

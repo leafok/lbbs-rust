@@ -31,11 +31,23 @@ path = "src/bin/gen_ex_list.rs"
 name = "innbbsd"
 path = "src/bin/innbbsd.rs"
 
+[[bin]]
+name = "phpbbd"
+path = "src/bin/phpbbd.rs"
+
+[[bin]]
+name = "gen_section_menu_phpbb"
+path = "src/bin/gen_section_menu_phpbb.rs"
+
 # The real daemon E2E test lives in its own integration-test crate; the other tests/test_*.rs
 # files are module test blocks pulled into `src` with `#[path]`.
 [[test]]
 name = "test_e2e_bbsd"
 path = "tests/test_e2e_bbsd.rs"
+
+[[test]]
+name = "test_phpbbd_cli"
+path = "tests/test_phpbbd_cli.rs"
 
 [dependencies]
 chrono = "0.4.45"

@@ -19,6 +19,10 @@
 /conf/lbbs.logrotate~
 /conf/lbbs.service
 /conf/lbbs.service~
+/conf/lbbs-innbbsd.service
+/conf/lbbs-innbbsd.service~
+/conf/lbbs-phpbbd.service
+/conf/lbbs-phpbbd.service~
 
 /tools
 

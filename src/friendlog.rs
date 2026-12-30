@@ -112,8 +112,9 @@ impl FriendLog {
     }
 
     /// [`save_inc`](Self::save_inc) under whichever backend the daemon runs: the leafok
-    /// table, or the phpBB worker's `friend_save` — C swaps this log's `save_inc` pointer
-    /// at session load (`backend_phpbb_login.c:426`).
+    /// table, or the phpBB worker's `friend_save` — C routes the friend flush through
+    /// `backend_phpbb_friend_save_inc` at session save (`backend_phpbb_login.c:493`), the
+    /// friend analogue of the `save_inc` pointers view/favor get at load (`:414`, `:420`).
     pub async fn save_via(&self, via: LogBackend<'_>) -> Result<(), String> {
         match via {
             LogBackend::Db(db) => self

@@ -63,6 +63,8 @@ pub struct PathSet {
     pub log_file_error: String,
     pub log_file_innbbsd_info: String,
     pub log_file_innbbsd_error: String,
+    pub log_file_phpbbd_info: String,
+    pub log_file_phpbbd_error: String,
 
     /// `data_dir_paths` (`common.c:69-85`), minus the five `*.~` shm anchors and
     /// `trie_dict_shm_innbbsd.~`: the port's pools are ordinary memory.
@@ -107,6 +109,8 @@ impl PathSet {
             log_file_error: rebased(log_dir, "error.log"),
             log_file_innbbsd_info: rebased(log_dir, "innbbsd.log"),
             log_file_innbbsd_error: rebased(log_dir, "innbbsd_error.log"),
+            log_file_phpbbd_info: rebased(log_dir, "phpbbd.log"),
+            log_file_phpbbd_error: rebased(log_dir, "phpbbd_error.log"),
 
             conf_menu: rebased(data_dir, "menu_merged.conf"),
             conf_top10_menu: rebased(data_dir, "bbs_top_menu.conf"),
@@ -211,6 +215,16 @@ pub fn LOG_FILE_INNBBSD_INFO() -> &'static str {
 #[allow(non_snake_case)]
 pub fn LOG_FILE_INNBBSD_ERROR() -> &'static str {
     current().log_file_innbbsd_error.as_str()
+}
+/// `LOG_FILE_PHPBBD_INFO` (`common.c:122`).
+#[allow(non_snake_case)]
+pub fn LOG_FILE_PHPBBD_INFO() -> &'static str {
+    current().log_file_phpbbd_info.as_str()
+}
+/// `LOG_FILE_PHPBBD_ERROR` (`common.c:123`).
+#[allow(non_snake_case)]
+pub fn LOG_FILE_PHPBBD_ERROR() -> &'static str {
+    current().log_file_phpbbd_error.as_str()
 }
 /// `CONF_MENU` (`common.c:108`).
 #[allow(non_snake_case)]
@@ -461,7 +475,7 @@ fn refuse_long(
     data_dir: &str,
     log_dir: &str,
 ) -> Result<(), PathSetupError> {
-    let joined: [(&str, &str, &String); 33] = [
+    let joined: [(&str, &str, &String); 35] = [
         ("Configuration", config_dir, &set.conf_bbsd),
         ("Configuration", config_dir, &set.conf_bbsnet),
         ("Configuration", config_dir, &set.conf_bwf),
@@ -473,6 +487,8 @@ fn refuse_long(
         ("Log", log_dir, &set.log_file_error),
         ("Log", log_dir, &set.log_file_innbbsd_info),
         ("Log", log_dir, &set.log_file_innbbsd_error),
+        ("Log", log_dir, &set.log_file_phpbbd_info),
+        ("Log", log_dir, &set.log_file_phpbbd_error),
         ("Data", data_dir, &set.conf_menu),
         ("Data", data_dir, &set.conf_top10_menu),
         ("Data", data_dir, &set.ssh_known_hosts),

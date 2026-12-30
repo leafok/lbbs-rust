@@ -1,4 +1,4 @@
-# `make install` stages the built server as a server root and renders the two service units and the
+# `make install` stages the built server as a server root and renders the three service units and the
 # logrotate drop-in, the way the C tree's `make install` does. The steps live in utils/install.sh so they can be read and
 # run without make; the variables below are that script's options.
 #
