@@ -135,7 +135,7 @@ fn an_empty_board_has_a_page_of_nothing() {
     assert_eq!(page.ontop_start_offset, ROWS as i32);
 }
 
-/// `query_section_articles` reads `page_size` from the window (`section_list_loader.c:1266`),
+/// `query_section_articles` takes the window size (`section_list_display.c:91`),
 /// so a 30-row window's 26 rows per page hold a different set than the 20-row grid did.
 #[test]
 fn a_page_is_as_tall_as_the_window_it_is_drawn_in() {
@@ -178,7 +178,7 @@ fn a_sticky_list_can_span_the_page_break() {
     assert_eq!(page.page_count, 2);
 }
 
-/// `section_list_locate` (`section_list_display.c:128`): a position counted twenty to the
+/// `section_list_locate` (`section_list_display.c:131`): a position counted twenty to the
 /// page becomes the window's page and row, which is what `KEY_RESIZE` re-derives.
 #[test]
 fn a_twenty_row_index_position_maps_onto_the_window_grid() {
@@ -189,7 +189,7 @@ fn a_twenty_row_index_position_maps_onto_the_window_grid() {
     assert_eq!(view_position(3, 0, 10), (6, 0));
 }
 
-/// `section_list_display.c:1018-1051`: the first key read applies the transport's new size,
+/// `section_list_display.c:1019-1052`: the first key read applies the transport's new size,
 /// answers `KEY_RESIZE`, and the list repaints at the new grid — the page is rebuilt around
 /// the selected row, so a 30-row window shows 26 rows of the same page.
 #[tokio::test]
@@ -234,7 +234,7 @@ fn shown_aids(board: &Board, listing: &Listing) -> Vec<i32> {
         .collect()
 }
 
-/// `section_list_display.c:1018-1051` with the helper answering `0` (`108-111`): a window whose
+/// `section_list_display.c:1019-1052` with the helper answering `0` (`108-111`): a window whose
 /// row count is the one the page was built for repaints its frame and leaves the rows alone —
 /// the re-read the old arm ran unconditionally is what C dropped.
 #[tokio::test]
@@ -287,7 +287,7 @@ async fn a_wider_window_of_the_same_height_keeps_the_page_on_screen() {
     );
 }
 
-/// `section_list_display.c:1633-1645`: the prompt took a window resize, and since
+/// `section_list_display.c:1668-1680`: the prompt took a window resize, and since
 /// `section_list_locate` maps the match onto the window's grid (`134`), a search that lands on
 /// the page number the cursor already holds still re-reads its rows — the page itself moved.
 #[tokio::test]
@@ -340,7 +340,7 @@ async fn a_search_answered_in_a_taller_window_requeries_on_the_new_grid() {
     assert_eq!(shown.len(), 26);
 }
 
-/// `section_list_display.c:1659-1665`: the repaint follows the read, not the match, so a search
+/// `section_list_display.c:1694-1700`: the repaint follows the read, not the match, so a search
 /// cancelled at the prompt still puts the heading back over the notice the resize left there.
 #[tokio::test]
 async fn a_cancelled_search_repaints_the_heading_the_prompt_overwrote() {
@@ -1359,7 +1359,7 @@ fn type_later(client: Pipe, delay: u64, keys: &[u8]) -> tokio::task::JoinHandle<
     })
 }
 
-/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1409`
+/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1410`
 /// with `query_user_info_by_uid` answering 0).
 #[tokio::test]
 async fn the_author_key_of_a_row_no_roster_holds_says_so() {
@@ -1389,7 +1389,7 @@ async fn the_author_key_of_a_row_no_roster_holds_says_so() {
     assert!(drawn.contains("按任意键继续"), "{drawn}");
 }
 
-/// `u` (`section_list_display.c:1710-1717`): the search screen prompts, and a prefix nothing
+/// `u` (`section_list_display.c:1745-1752`): the search screen prompts, and a prefix nothing
 /// starts with is answered where it was typed.
 #[tokio::test]
 async fn the_search_key_prompts_and_answers_a_prefix_nothing_matches() {
@@ -1568,7 +1568,7 @@ fn digest_session(name: &str) -> (Session, std::path::PathBuf) {
     (session, root)
 }
 
-/// `section_list_display.c:2103-2110`: a board the generator never stamped is not an empty
+/// `section_list_display.c:2149-2156`: a board the generator never stamped is not an empty
 /// digest tree — it is one line and a key press, and the menu never opens.
 #[tokio::test]
 async fn a_board_that_was_never_stamped_says_its_digest_is_closed() {
@@ -1644,7 +1644,7 @@ fn drawn_row(wire: &str, row: usize) -> String {
     rest[..end].to_string()
 }
 
-/// `section_list_display.c:645-664`: the digest article reader's own bar and article-at-a-time
+/// `section_list_display.c:646-665`: the digest article reader's own bar and article-at-a-time
 /// navigation, mirrored from `tests/test_section_list_display.c`.
 #[test]
 fn the_digest_directory_article_reader_has_its_own_bar_and_keys() {
@@ -1691,7 +1691,7 @@ fn the_digest_directory_article_reader_has_its_own_bar_and_keys() {
     assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 0);
 }
 
-/// `section_list_display.c:1902-2047`: the digest directory draws its own 80-column rows,
+/// `section_list_display.c:1948-2093`: the digest directory draws its own 80-column rows,
 /// taking directory dates from the item name, names from the item text, and article titles and
 /// attachment markers from the article block.
 #[tokio::test]
@@ -1917,10 +1917,10 @@ async fn term_rows(_session: &mut Session) -> usize {
     crate::term::Terminal::new(crate::term::ByteIo::Pipe(crate::term::Pipe::new().1)).list_rows()
 }
 
-/// `menu_proc.c:306-311`: the parameter is a board name, and a name the pool does not have is
+/// `menu_proc.c:364-374`: the parameter is a board name, and a name the pool does not have is
 /// the handler's `-1` — `menu_control` hands it to the caller's `NOREDRAW` arm, which leaves
 /// the menu that ran it untouched. A board that is there but whose menu never loaded is C's
-/// `-3`, which its caller logs and still answers `REDRAW` with (`:313-318`).
+/// `-3`, which its caller logs and still answers `REDRAW` with (`342-347`).
 #[tokio::test]
 async fn a_missing_digest_board_redraws_nothing_and_a_broken_menu_does() {
     use crate::menu::Action;
@@ -1957,7 +1957,7 @@ async fn a_missing_digest_board_redraws_nothing_and_a_broken_menu_does() {
     assert_eq!(answered, MenuReturn::Redraw, "a stamped board with no menu");
 }
 
-/// `menu_proc.c:228-242`: a parameter that is not a number is `atoi`'s 0, and a post whose
+/// `menu_proc.c:258-279`: a parameter that is not a number is `atoi`'s 0, and a post whose
 /// cache file the loader never wrote both answer `NOREDRAW` — no screen, no database.
 #[tokio::test]
 async fn a_digest_post_that_is_not_there_leaves_the_screen_alone() {
@@ -1996,7 +1996,7 @@ async fn a_digest_post_that_is_not_there_leaves_the_screen_alone() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// `section_list_display.c:870-877` (`b3d1d27`): a saved position whose post has left the pool is
+/// `section_list_display.c:871-878` (`b3d1d27`): a saved position whose post has left the pool is
 /// forgotten and the board opens at its head. It used to be C's `-3`, which closed the list the
 /// reader had just asked to see.
 #[tokio::test]

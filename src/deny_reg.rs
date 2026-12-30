@@ -4,7 +4,7 @@
 //!
 //! The file holds one extra caseless pattern per line. Registration also asks three fixed
 //! format patterns: a username, an email address and a QQ number. An empty word file allows
-//! everything; a missing or broken one is a startup refusal in `main.c:344-348`.
+//! everything; a missing or broken one is a startup refusal in `main.c:340-344`.
 
 use std::path::Path;
 

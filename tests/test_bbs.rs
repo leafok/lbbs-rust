@@ -180,7 +180,7 @@ async fn the_roster_items_open_the_two_pages() {
     }
 }
 
-/// `@FAVOR_TOPIC` (`menu_proc.c:426-434`) passes its parameter to the screen, which ignores
+/// `@FAVOR_TOPIC` (`menu_proc.c:461-474`) passes its parameter to the screen, which ignores
 /// it, and redraws the menu whatever the list does on the way out. With nothing starred the
 /// page has only its header and key line to show.
 #[tokio::test]
@@ -231,7 +231,7 @@ async fn the_data_item_draws_the_list_it_asks_a_number_for() {
 
 /// `@EDIT_INTRO` and `@EDIT_SIGN` both begin with a query, so on a session with nothing behind
 /// it they fail before either screen is drawn — and the menu still comes back, which is C's
-/// `REDRAW` after the `log_error` of a negative return (`menu_proc.c:456-474`).
+/// `REDRAW` after the `log_error` of a negative return (`menu_proc.c:540-568`).
 #[tokio::test]
 async fn the_profile_items_give_the_menu_back_when_their_query_fails() {
     let (_client, server) = Pipe::new();
@@ -376,7 +376,7 @@ async fn an_empty_top10_menu_ends_with_the_press_it_asks_for() {
     assert!(painted.contains("没有可选项"), "{painted}");
 }
 
-/// The other half of `menu_proc.c:339-397`: a menu that *does* open a read loop closes it on
+/// The other half of `menu_proc.c:372-433`: a menu that *does* open a read loop closes it on
 /// the idle clock, exactly like `bbs_center` does. The timeout alone did not end the visit —
 /// only a timeout with `BBS_max_user_idle_time` gone by since the last key does — and a loop
 /// that never ends holds one of `MaxClient` slots with nobody at the keyboard.
@@ -472,7 +472,7 @@ async fn a_session_waits_on_the_client_not_on_the_shutdown() {
     drop(client);
 }
 
-/// `bbs_main.c:482-483` hands the greeting to `press_any_key_ex`, and `screen.c:119-122` moves
+/// `backend_leafok_login.c:1167-1168` hands the greeting to `press_any_key_ex`, and `screen.c:119-122` moves
 /// to the bottom row and clears that row *before* printing. Printing the greeting at whatever
 /// cursor position the welcome left, and then clearing the row for an empty prompt, is what
 /// made the line never reach the client.
@@ -508,7 +508,7 @@ async fn the_ssh_greeting_is_the_bottom_row_prompt() {
     );
 }
 
-/// `bbs_main.c:241-255`: the key reader applies a size the transport recorded and answers
+/// `bbs_main.c:174-188`: the key reader applies a size the transport recorded and answers
 /// `KEY_RESIZE`, and the center repaints header, panel, footer and menu at the new grid —
 /// the footer of the second frame is on its new bottom row.
 #[tokio::test]
@@ -545,7 +545,7 @@ async fn a_window_change_repaints_the_center_page_at_the_new_grid() {
     );
 }
 
-/// `bbs_main.c:299-305`: a resize that lands mid-charset-question parks on the minimum-size
+/// `bbs_main.c:232-238`: a resize that lands mid-charset-question parks on the minimum-size
 /// page only if the new grid is unusable, then clears and reissues the same question — the
 /// client gets its five seconds again, not a silently skipped choice.
 #[tokio::test]
@@ -580,7 +580,7 @@ async fn a_resize_during_the_charset_prompt_reissues_the_question() {
     assert!(!term.fixed_width(), "the width default is variable");
 }
 
-/// `bbs_main.c:334-340` through `screen_wait_min_size` (`screen.c:118-138`): a width-question
+/// `bbs_main.c:200-206` through `screen_wait_min_size` (`screen.c:118-138`): a width-question
 /// resize to a grid under 80x24 parks on the too-small notice until a usable size arrives,
 /// then reissues the width question only — the charset answer already stood.
 #[tokio::test]

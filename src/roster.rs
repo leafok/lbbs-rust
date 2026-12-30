@@ -11,8 +11,9 @@
 //! Two identities are kept apart throughout, exactly as the C structs do:
 //!
 //! * `uid` is the database key (`user_list.UID`), and
-//! * `id` is the position of a user in [`Roster::users`], which is ordered by `username`
-//!   because that is the `ORDER BY` of the load query — so an `id` is only meaningful for as
+//! * `id` is the position of a user in [`Roster::users`], which [`Roster::load`] orders by
+//!   `(strcasecmp(username), uid)` — the C pool's own sort from v1.15.0 on, where the load
+//!   query's `ORDER BY username` was not enough — so an `id` is only meaningful for as
 //!   long as the roster version it came from is current. Sessions carry an `id` for this
 //!   reason, and every lookup that survives a reload goes through `uid`.
 
@@ -22,7 +23,7 @@ use crate::board::{Article, trunc_bytes};
 use crate::db::{OnlineRow, UserRow};
 use crate::paths::{
     CURRENT_ACTION_MAX_LEN, IP_ADDR_LEN, MAX_USER_COUNT, MAX_USER_ONLINE_COUNT, NICKNAME_MAX_LEN,
-    SESSION_ID_LEN, USERNAME_MAX_LEN,
+    SESSION_ID_LEN, USER_INTRO_BUF_LEN, USER_INTRO_MAX_LEN, USERNAME_MAX_LEN,
 };
 
 /// `USER_ACTION_MAP` (`user_list.c:100`): the code a session writes into
@@ -49,7 +50,8 @@ pub const USER_ACTIONS: [(&str, &str); 18] = [
 ];
 
 /// `trie_dict_get(p_trie_action_dict, ...)`. `None` is an action the daemon does not know,
-/// and [`OnlineList::load`] drops those rows the way `user_online_list_load` does.
+/// and the prepare half of [`OnlineList::load`] drops those rows the way `user_list.c:618-624`
+/// does.
 pub fn action_title(action: &str) -> Option<&'static str> {
     USER_ACTIONS
         .iter()
@@ -57,7 +59,7 @@ pub fn action_title(action: &str) -> Option<&'static str> {
         .map(|(_, title)| *title)
 }
 
-/// `USER_INFO` (`include/user_list.h:26`).
+/// `USER_INFO` (`include/user_list.h:43`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UserInfo {
     /// Position in [`Roster::users`]; the C pool's array index.
@@ -82,7 +84,7 @@ pub struct UserInfo {
 
 impl UserInfo {
     /// One row of the roster query. `id` is assigned by [`Roster::load`], which knows the
-    /// order; the buffers are the `strncpy` bounds of `user_list.c:209-225`.
+    /// order; the buffers are the `strncpy` bounds of `backend_leafok_user_list.c:81-84`.
     fn from_row(id: i32, row: &UserRow) -> Self {
         Self {
             id,
@@ -110,7 +112,7 @@ struct UidIndex {
     id: i32,
 }
 
-/// `USER_LIST` (`include/user_list.h:52`).
+/// `USER_LIST` (`include/user_list.h:59`).
 #[derive(Debug, Clone, Default)]
 pub struct Roster {
     pub users: Vec<UserInfo>,
@@ -119,23 +121,62 @@ pub struct Roster {
 }
 
 impl Roster {
-    /// `user_list_load` (`:145`) over the rows its query returned.
+    /// `backend_leafok_user_list_load` (`backend_leafok_user_list.c:21-126`) and
+    /// `user_list_prepare` (`user_list.c:447-565`) in one pass: the rows the query answered,
+    /// with the `uid <= 0` rows compacted out (`user_list.c:470-485`), ordered by
+    /// `(strcasecmp(username), uid)` — the sort C added in v1.15.0, where the pool used to trust
+    /// the query's `ORDER BY username` alone — and renumbered so `id` is the position again.
     ///
-    /// The C code only rebuilds `index_uid` when the user count or the last `uid` moved,
-    /// because a sort of 100000 entries is not free in a 200-process server; rebuilding it
-    /// every load costs microseconds here and cannot go stale, so the port always does.
+    /// Each intro is capped at `BBS_user_intro_max_len` bytes and packed into the pool's shared
+    /// `user_intro_buf`: from the row that no longer fits (`user_list.c:501-509`) the roster
+    /// keeps no intro, which is the point of the `intro = ""` continue `backend_leafok_user_list.c:103-107`
+    /// changed out of a load-breaking `break`. The port owns each string, so the pack is only an
+    /// accounting total; it runs in query order like the C load rather than the sorted order of
+    /// the C repack, which changes the outcome solely for the rows within one intro of the
+    /// buffer's ceiling.
+    ///
+    /// The C code only rebuilt `index_uid` when the user count or the last `uid` moved, because
+    /// a sort of 100000 entries is not free in a 200-process server; rebuilding it every load
+    /// costs microseconds here and cannot go stale, so the port always does — which is also what
+    /// C does from v1.15.0 on, without the two `Rebuild index` debug lines the old pass printed.
     pub fn load(rows: &[UserRow]) -> Self {
-        // `:229`: the query answered with more accounts than the pool holds, and the tail is
+        // `backend_leafok_user_list.c:72-76`: the query answered with more accounts than the pool holds, and the tail is
         // dropped on the floor.
         if rows.len() > MAX_USER_COUNT {
             tracing::error!("Too many users, exceed limit {MAX_USER_COUNT}");
         }
-        let users: Vec<UserInfo> = rows
-            .iter()
-            .enumerate()
-            .take(MAX_USER_COUNT)
-            .map(|(id, row)| UserInfo::from_row(id as i32, row))
-            .collect();
+        let mut users: Vec<UserInfo> = Vec::new();
+        let mut intro_total: usize = 0;
+        let mut loaded = 0usize;
+        for row in rows.iter().take(MAX_USER_COUNT) {
+            loaded += 1;
+            // `user_list.c:470-473`: a row without a usable `UID` never reaches the pool.
+            if row.uid <= 0 {
+                continue;
+            }
+            let mut user = UserInfo::from_row(0, row);
+            // `backend_leafok_user_list.c:95-107`: `strnlen(intro, BBS_user_intro_max_len)`, then the shared buffer.
+            user.intro = trunc_bytes(&user.intro, USER_INTRO_MAX_LEN);
+            if intro_total + user.intro.len() + 1 <= USER_INTRO_BUF_LEN {
+                intro_total += user.intro.len() + 1;
+            } else {
+                tracing::error!(
+                    "OOM for user introduction: len={}, i={}",
+                    user.intro.len(),
+                    users.len()
+                );
+                user.intro = String::new();
+            }
+            users.push(user);
+        }
+        // `user_list.c:489` with `user_info_username_comp` (`user_list.c:407-426`).
+        users.sort_by(|a, b| {
+            cmp_username_full(&a.username, &b.username).then_with(|| a.uid.cmp(&b.uid))
+        });
+        for (id, user) in users.iter_mut().enumerate() {
+            // `user_list.c:501`: the repack numbers the users in their final order.
+            user.id = id as i32;
+        }
         let mut index_uid: Vec<UidIndex> = users
             .iter()
             .map(|u| UidIndex {
@@ -144,13 +185,9 @@ impl Roster {
             })
             .collect();
         index_uid.sort_by(|a, b| a.uid.cmp(&b.uid).then(a.id.cmp(&b.id)));
-        // `:252` and `:257`: the two lines that say what the sort covered.
-        let last_uid = users.last().map(|u| u.uid).unwrap_or_default();
-        tracing::debug!(
-            "Rebuild index of {} users, last_uid={last_uid}",
-            users.len()
-        );
-        tracing::debug!("Loaded {} users", users.len());
+        // `backend_leafok_user_list.c:116`: the load pass counts what it fetched, before
+        // `user_list_prepare` compacts the `uid <= 0` rows out of the published count.
+        tracing::debug!("Loaded {loaded} users",);
         Self { users, index_uid }
     }
 
@@ -230,13 +267,29 @@ fn cmp_username(prefix: &str, name: &str) -> Ordering {
     Ordering::Equal
 }
 
+/// `strcasecmp(a, b)`, the first key of `user_info_username_comp` (`user_list.c:407`).
+fn cmp_username_full(a: &str, b: &str) -> Ordering {
+    let mut a = a.bytes();
+    let mut b = b.bytes();
+    loop {
+        let (x, y) = (a.next().unwrap_or(0), b.next().unwrap_or(0));
+        let order = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+        if order != Ordering::Equal {
+            return order;
+        }
+        if x == 0 {
+            return Ordering::Equal;
+        }
+    }
+}
+
 /// `query_user_list` / `query_user_online_list` paging:
 /// `MIN(page_size, count - page_id * page_size)` entries, or none at all when the page id is
 /// outside `[0, page_count)`. A non-positive `page_size` is C's `Invalid parameter error`, read
 /// as no rows like every other range error here.
 fn page_window<T>(items: &[T], page_id: i32, page_size: i32) -> Option<&[T]> {
     let per_page = usize::try_from(page_size).ok()?;
-    // The C parameter test is `page_size <= 0` (`user_list.c:1116`), an invalid argument
+    // The C parameter test is `page_size <= 0` (`user_list.c:1128`), an invalid argument
     // rather than an empty page.
     if per_page == 0 {
         return None;
@@ -248,7 +301,7 @@ fn page_window<T>(items: &[T], page_id: i32, page_size: i32) -> Option<&[T]> {
     Some(&items[start..(start + per_page).min(items.len())])
 }
 
-/// `USER_ONLINE_INFO` (`include/user_list.h:61`).
+/// `USER_ONLINE_INFO` (`include/user_list.h:72`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OnlineUser {
     /// Position in [`OnlineList::users`].
@@ -277,49 +330,87 @@ pub struct OnlineList {
 }
 
 impl OnlineList {
-    /// `user_online_list_load` (`:265`). A row is skipped when its user is no longer in the
-    /// roster or its action is not one the daemon knows, which is what the C `continue`s do.
+    /// `backend_leafok_user_online_list_load` (`backend_leafok_user_list.c:128-259`) followed by
+    /// `user_online_list_prepare` (`user_list.c:567-642`), kept as two stages so the pool limit
+    /// lands where C's does: on the *loaded* rows, before a missing user or an unknown action is
+    /// resolved away. A row past the limit is skipped, not fatal — the one-shot
+    /// `Too many online users` (`backend_leafok_user_list.c:186-192`) replaced the old `break` that also stopped counting
+    /// later guests — and the action label is looked up in the prepare stage, where v1.15.0
+    /// widened the drop test from `trie_dict_get(...) < 0` to `<= 0`, logging the row it drops.
+    /// The port's `action_title` has no zero-valued hit, so unknown-is-dropped is the whole rule.
     ///
-    /// One deliberate difference: the C code raises `user_count` before it resolves the row,
-    /// so a dropped row leaves the list claiming a user it never stored — and then sorts an
-    /// index over those missing slots. The port counts the entries it actually has.
+    /// The old deviation is gone with it: C's `user_count` now names only kept rows, exactly as
+    /// the port's does.
     pub fn load(rows: &[OnlineRow], roster: &Roster) -> Self {
         let mut users: Vec<OnlineUser> = Vec::new();
         let mut guest_count = 0;
+        let mut too_many_logged = false;
 
         for row in rows {
-            if row.uid == 0 {
+            // `backend_leafok_user_list.c:179-184`: a NULL `UID` reads as the guest's 0.
+            let uid = row.uid;
+            if uid == 0 {
                 guest_count += 1;
                 continue;
             }
-            let Some(user) = roster.by_uid(row.uid) else {
+            if users.len() >= MAX_USER_ONLINE_COUNT {
+                if !too_many_logged {
+                    tracing::error!("Too many online users, exceed limit {MAX_USER_ONLINE_COUNT}");
+                    too_many_logged = true;
+                }
+                continue;
+            }
+            let Some(user) = roster.by_uid(uid) else {
+                // `backend_leafok_user_list.c:194-197`: the user left the roster since the last pass.
+                tracing::error!("query_user_info_by_uid({uid}) error");
                 continue;
             };
-            let current_action = trunc_bytes(&row.current_action, CURRENT_ACTION_MAX_LEN);
-            let current_action_title = if current_action.is_empty() {
-                Some("")
-            } else {
-                match action_title(&current_action) {
-                    Some(title) => Some(title),
-                    None => continue,
-                }
-            };
-
+            let mut user = user.clone();
+            // `backend_leafok_user_list.c:200-204`: the entry is zeroed, keeps the roster row's fields, and carries no intro.
+            user.id = users.len() as i32;
+            user.intro = String::new();
             users.push(OnlineUser {
                 id: users.len() as i32,
                 session_id: trunc_bytes(&row.sid, SESSION_ID_LEN),
-                user: user.clone(),
+                user,
                 ip: trunc_bytes(&row.ip, IP_ADDR_LEN),
-                current_action,
-                current_action_title,
+                current_action: trunc_bytes(&row.current_action, CURRENT_ACTION_MAX_LEN),
+                // `backend_leafok_user_list.c:214`: the title stays NULL until the prepare pass resolves it.
+                current_action_title: None,
                 login_tm: row.login_tm,
                 last_tm: row.last_tm.unwrap_or(0),
             });
-            if users.len() >= MAX_USER_ONLINE_COUNT {
-                // `:382`: the list stops at the pool's limit and says so.
-                tracing::error!("Too many online users, exceed limit {MAX_USER_ONLINE_COUNT}");
-                break;
-            }
+        }
+
+        // `user_list.c:589-642`: the prepare pass — `uid <= 0` compaction (impossible here, the
+        // roster only holds positive ids), string re-copies (owned already), the title rule, and
+        // the renumbering.
+        let mut users: Vec<OnlineUser> = users
+            .into_iter()
+            .filter_map(|mut u| {
+                u.current_action_title = if u.current_action.is_empty() {
+                    // `user_list.c:614-617`: a session without an action yet reads as the empty title.
+                    Some("")
+                } else {
+                    match action_title(&u.current_action) {
+                        Some(title) => Some(title),
+                        None => {
+                            tracing::error!(
+                                "trie_dict_get(p_trie_action_dict, {}) error on session_id={}",
+                                u.current_action,
+                                u.session_id
+                            );
+                            return None;
+                        }
+                    }
+                };
+                Some(u)
+            })
+            .collect();
+        for (id, u) in users.iter_mut().enumerate() {
+            // `user_list.c:597-599`: both ids are the position in the compacted list.
+            u.id = id as i32;
+            u.user.id = id as i32;
         }
 
         let mut index_uid: Vec<UidIndex> = users
@@ -331,6 +422,7 @@ impl OnlineList {
             .collect();
         index_uid.sort_by(|a, b| a.uid.cmp(&b.uid).then(a.id.cmp(&b.id)));
 
+        // `user_list.c:558`: the prepare pass's `out_cnt` is the published count.
         let user_count = users.len() as i32;
         Self {
             users,
@@ -357,7 +449,7 @@ impl OnlineList {
         let Ok(start) = usize::try_from(start_id) else {
             return Vec::new();
         };
-        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1618`)
+        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1628-1632`)
         // before its copy loop gives up; the empty answer is what that loop would have returned.
         let Some(rest) = self.index_uid.get(start..) else {
             return Vec::new();

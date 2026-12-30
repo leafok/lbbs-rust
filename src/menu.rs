@@ -14,7 +14,7 @@
 //!
 //! Parsing is all-or-nothing, as in the original: a syntax error, an overlong field, a
 //! depleted screen buffer, or a name the post-pass cannot resolve aborts the whole file,
-//! because `main.c:492-496` treats a failed `load_menu` as a reason not to start.
+//! because `main.c:488-492` treats a failed `load_menu` as a reason not to start.
 //!
 //! Two of the guards C added to this layer are structural here instead of code: a menu id
 //! reaches its entry through [`MenuSet::menu`] and a menu name through the name dictionary, so
@@ -149,7 +149,7 @@ impl Action {
 }
 
 /// `menu_return_t` from `include/bbs_cmd.h`. Handlers return these to the session loop, whose
-/// switch is `bbs_center` (`bbs_main.c:258`).
+/// switch is `bbs_center` (`bbs_main.c:113`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuReturn {
     Ok,
@@ -310,7 +310,7 @@ impl Menu {
 }
 
 /// The parsed tables: one per config file, shared by every session and swapped whole on a
-/// reload, which is what `net_server.c:1052-1064` does with `unload_menu` and `load_menu`.
+/// reload, which is what `net_server.c:1079-1092` does with `unload_menu` and `load_menu`.
 #[derive(Debug, Clone, Default)]
 pub struct MenuSet {
     pub menus: Vec<Menu>,
@@ -385,13 +385,13 @@ pub trait MenuView {
     /// the handler returned 0.
     fn filter_allows(&self, filter: Action, item: &MenuItem) -> bool;
     fn bbs_name(&self) -> &str;
-    /// `BBS_mail_notify_flags`, which `show_top` (`screen.c:1068-1100`) blinks into the middle field
+    /// `BBS_mail_notify_flags`, which `show_top` (`screen.c:1115-1137`) blinks into the middle field
     /// of the top row whenever the menu title occupies it.
     fn mail_notify(&self) -> u32;
 }
 
 /// Everything visible, for callers that have no privilege model to consult yet, such as the
-/// top-ten menu, which `main.c:497-502` loads with `allow_exit` and no filtering.
+/// top-ten menu, which `main.c:496-500` loads with `allow_exit` and no filtering.
 pub struct Public;
 
 impl MenuView for Public {

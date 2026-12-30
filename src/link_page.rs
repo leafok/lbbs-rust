@@ -5,7 +5,7 @@
 //! `(F5)`-style attachment viewing is a web thing; the terminal server instead keeps a pager over
 //! the two lists a document's [`TextMeta`] describes: the files attached to it, with the download
 //! URL the web side serves, and the articles its `[article N]` links point at, which the reader can
-//! jump to by number (`link_page.c:118-282`).
+//! jump to by number (`link_page.c:119-294`).
 //!
 //! # Deviations from C
 //!
@@ -29,6 +29,18 @@ struct Jump {
     aid: i32,
     username: String,
     title: String,
+}
+
+/// `BBS_BACKEND_URL_MAX_LEN` (`backend.h:27`), the size of the buffer C builds each
+/// download URL into.
+const BACKEND_URL_MAX_LEN: usize = 1024;
+
+/// `backend_leafok_attachment_url` (`backend_leafok_article.c:554-594`):
+/// `https://{server}/bbs/dl_file.php?aid={aid}`; `None` is C's `-1`, which the leafok
+/// builder only gives when the assembled URL reaches the buffer.
+fn attachment_url(server: &str, file_aid: i32) -> Option<String> {
+    let url = format!("https://{server}/bbs/dl_file.php?aid={file_aid}");
+    (url.len() < BACKEND_URL_MAX_LEN).then_some(url)
 }
 
 /// `link_page_show` (`:118`). The return value is C's, but no caller uses it beyond the log line.
@@ -59,13 +71,23 @@ pub async fn show(term: &mut Terminal, session: &mut Session, meta: &TextMeta) -
     if !meta.attachments.is_empty() {
         buf.extend_from_slice("附件链接:\n".as_bytes());
         for att in &meta.attachments {
-            buf.extend_from_slice(
-                format!(
-                    "  * {} ({} 字节)\n    \x1b[4mhttps://{}/bbs/dl_file.php?aid={}\x1b[m\n",
-                    att.filename, att.size, session.config.bbs_server, att.file_aid
-                )
-                .as_bytes(),
-            );
+            // `link_page.c:176-192`: v1.15.0 asks the backend for the url, and a row whose url
+            // does not fit keeps only the name line.
+            match attachment_url(&session.config.bbs_server, att.file_aid) {
+                Some(url) => buf.extend_from_slice(
+                    format!(
+                        "  * {} ({} 字节)\n    \x1b[4m{url}\x1b[m\n",
+                        att.filename, att.size
+                    )
+                    .as_bytes(),
+                ),
+                None => {
+                    tracing::error!("bbs_backend_attachment_url(aid={}) error", att.file_aid);
+                    buf.extend_from_slice(
+                        format!("  * {} ({} 字节)\n", att.filename, att.size).as_bytes(),
+                    );
+                }
+            }
         }
     }
     if !jumps.is_empty() {
@@ -186,7 +208,7 @@ fn jump_to<'a>(
     })
 }
 
-/// The file-statics of `link_page.c:28-30`.
+/// The file-statics of `link_page.c:29-31`.
 #[derive(Debug, Default)]
 struct State {
     input: String,
@@ -259,3 +281,7 @@ impl PagerHooks for Hooks<'_> {
         self.session.display_file(term, help_filename, 1).await
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/test_link_page.rs"]
+mod tests;

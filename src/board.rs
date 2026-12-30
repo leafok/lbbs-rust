@@ -79,7 +79,7 @@ pub struct Article {
 }
 
 impl Default for Article {
-    /// What the loader starts from (`section_list_loader.c:424` memsets the whole struct).
+    /// What the loader starts from (`backend_leafok_loader.c:415` memsets the whole struct).
     /// The four links are placeholders: [`Section::append_article`] overwrites all of them
     /// before the article can be reached, so an unlinked article's links are never read.
     fn default() -> Self {
@@ -115,7 +115,7 @@ impl Article {
     }
 
     /// `strncpy` into the pool's `username` / `nickname` / `title` buffers
-    /// (`section_list_loader.c:440-445`), which is where the 12 / 40 / 160-byte limits bite.
+    /// (`backend_leafok_loader.c:431-436`), which is where the 12 / 40 / 160-byte limits bite.
     /// The C original feeds `strncpy` whatever the server returned, so a `NULL` column would
     /// crash it; the port reads an absent value as empty.
     pub fn set_labels(
@@ -169,8 +169,8 @@ pub struct Section {
     /// `p_ontop_articles`, ascending by `aid`.
     pub ontop: Vec<Artp>,
     /// `MENU_SET ex_menu_set` (`section_list.h:79`): the board's digest menu, the parsed
-    /// `var/gen_ex/<sid>` that `section_list_loader.c:322-339` swaps in. C re-attached its shared
-    /// memory per reader (`section_list_display.c:2112-2121`); the port shares the parsed tree
+    /// `var/gen_ex/<sid>` that `backend_leafok_loader.c:313-330` swaps in. C re-attached its shared
+    /// memory per reader (`section_list_display.c:2158-2167`); the port shares the parsed tree
     /// behind an `Arc`. `None` with a non-zero [`Section::ex_menu_tm`] is a failed `load_menu`.
     pub ex_menu_set: Option<std::sync::Arc<crate::menu::MenuSet>>,
     pub ex_menu_tm: i64,
@@ -392,7 +392,7 @@ impl Section {
     }
 
     /// The flag assignment C took out of `section_list.c` in `c92c83c`; what is left of it in the
-    /// reference is the loader's `E`/`O` write (`section_list_loader.c:949-954`), the same test
+    /// reference is the loader's `E`/`O` write (`backend_leafok_loader.c:940-945`), the same test
     /// without the audit trail. 1 if the flag changed, 0 if it was already set.
     pub fn set_article_excerption(
         &mut self,
@@ -923,7 +923,7 @@ impl Board {
         self.sections[index].set_article_visible(&mut self.articles, aid, visible, &mut self.stats)
     }
 
-    /// `user_stat_update` (`user_list.c:1700`) and the map update it drives: widen the
+    /// `user_stat_update` (`user_list.c:1722`) and the map update it drives: widen the
     /// counters with the users the roster gained and fold in the articles the previous pass
     /// did not see.
     ///
@@ -983,8 +983,8 @@ impl Board {
     }
 
     /// `section_list_move_topic`: walk the topic and re-thread every article into the
-    /// destination list, re-indexing the destination pages every
-    /// [`CALCULATE_PAGE_THRESHOLD`] articles and both boards at the end.
+    /// destination list, re-indexing the destination every [`CALCULATE_PAGE_THRESHOLD`]
+    /// articles and — when inserts remain — a last time at the end, with the source at the end.
     pub fn move_topic(&mut self, src_sid: i16, dest_sid: i16, aid: i32) -> Result<i32, BoardError> {
         // `src and dest section are the same` is rejected before either is looked up, which
         // also keeps the split below from asking for one board twice.
@@ -1050,7 +1050,9 @@ fn move_topic_at(
 
     let dest_article_count_old = dest.article_count;
     let mut move_counter = 0i32;
-    let mut first_inserted_aid_dest = aid;
+    // `section_list.c:1594`: v1.15.0 starts the tracking empty — the aid recorded for the next
+    // re-index is the *minimum* inserted since the last one, not the topic head's aid.
+    let mut first_inserted_aid_dest = 0i32;
     let mut art = start;
 
     loop {
@@ -1113,6 +1115,13 @@ fn move_topic_at(
                         dest.tail = Some(moving);
                     }
                 }
+                if dest.head == Some(moving) {
+                    // `section_list.c:1664-1667`: an article threaded ahead of the old head is
+                    // the first article of page 0 too, or the index starts one behind the list.
+                    if let Some(first) = dest.page_first.first_mut() {
+                        *first = moving;
+                    }
+                }
                 let prior = articles[next].prior;
                 articles[moving].prior = prior;
                 articles[moving].next = next;
@@ -1143,13 +1152,19 @@ fn move_topic_at(
             dest.last_page_visible_article_count = i32::from(articles[moving].visible);
         }
 
+        // `section_list.c:1709-1712`: the re-index must start at the smallest aid inserted
+        // since the last one, so every moved article lands in a recalculated page.
+        if first_inserted_aid_dest == 0 || articles[moving].aid < first_inserted_aid_dest {
+            first_inserted_aid_dest = articles[moving].aid;
+        }
+
         art = articles[art].topic_next;
         move_counter += 1;
         if move_counter % CALCULATE_PAGE_THRESHOLD == 0 {
             // A failed re-index is only logged in the C original: the list links, which are
             // what the next iteration relies on, are already consistent.
             let _ = dest.calculate_page(articles, first_inserted_aid_dest);
-            first_inserted_aid_dest = articles[art].aid;
+            first_inserted_aid_dest = 0;
         }
         if articles[art].aid == aid {
             break;
@@ -1164,7 +1179,9 @@ fn move_topic_at(
 
     // Both page indexes are rebuilt from the first article that the moves left alone.
     let _ = src.calculate_page(articles, last_unaffected_aid_src);
-    if move_counter % CALCULATE_PAGE_THRESHOLD != 0 {
+    // `section_list.c:1733-1736`: v1.15.0 recalculates the destination only when inserts are
+    // outstanding since the last threshold re-index, not on a move-count remainder.
+    if first_inserted_aid_dest > 0 {
         let _ = dest.calculate_page(articles, first_inserted_aid_dest);
     }
 

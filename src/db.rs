@@ -19,7 +19,7 @@
 //!   has no read or write timeout and no separate connect one, only the pool's `acquire_timeout`.
 //!   The port spends the [`DB_IO_TIMEOUT`] figure on that wait, which is the one it can bound, and
 //!   leaves the socket itself uncapped: a task parked in a read is the session the shutdown drain
-//!   has to escalate over (`net_server.c:972-1011`, mirrored by `Gateway::drain` in net.rs).
+//!   has to escalate over (`net_server.c:894-936`, mirrored by `Gateway::drain` in net.rs).
 //! * Column aliases were added where the original selected a bare `UNIX_TIMESTAMP(...)`;
 //!   the expressions themselves are unchanged.
 //!
@@ -45,9 +45,9 @@ const POOL_SIZE: u32 = 8;
 /// refused in microseconds by one resolver and retried through a whole search list by another.
 const DETACHED_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// `DB_io_timeout_second` (`database.h:33`), the value C installs as both `DB_read_timeout`
-/// (`database.h:53`) and `DB_write_timeout` (`database.h:54`) (`database.c:31-32`) beside the
-/// three-second `DB_connect_timeout` (`database.h:32`, `database.c:30`) it hands to the client
+/// `DB_io_timeout_second` (`database.h:35`), the value C installs as both `DB_read_timeout` (`:55`)
+/// and `DB_write_timeout` (`database.h:56`, `database.c:32-33`) beside the
+/// three-second `DB_connect_timeout` (`database.h:34`, `database.c:31`) it hands to the client
 /// before the first packet moves.
 const DB_IO_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -64,8 +64,8 @@ pub const SID_PREFIX: &str = "Telnet_Process_";
 pub const SQL_BUFFER_LEN: usize = 10240;
 
 /// How many rows one of the incremental `INSERT IGNORE` statements carries. The C writers
-/// count this out inline — `(i + 1) % 100 == 0` (`article_view_log.c:167`) and
-/// `cnt_pending_add >= 100` (`article_favor.c:175`) — and both use the same number, so the
+/// count this out inline — `(i + 1) % 100 == 0` (`article_view_log.c:161`) and
+/// `cnt_pending_add >= 100` (`xor_id_list.c:233`) — and both use the same number, so the
 /// port names it once. The increment that holds these rows is capped at
 /// [`crate::viewlog::MAX_VIEWED_AID_INC_CNT`], which is a multiple of it.
 const ROWS_PER_STATEMENT: usize = 100;
@@ -149,7 +149,7 @@ impl Db {
 // Bulk load: `section_list_loader.c`
 // ---------------------------------------------------------------------------
 
-/// `load_section_config_from_db` (`section_list_loader.c:195-220`).
+/// `load_section_config_from_db` (`backend_leafok_loader.c:186-211`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SectionRow {
     #[sqlx(rename = "SID")]
@@ -165,7 +165,7 @@ pub struct SectionRow {
     #[sqlx(rename = "write_user_level")]
     pub write_user_level: i16,
     /// `section_config.enable * section_class.enable`, which MySQL widens to `int unsigned`.
-    /// The original feeds it through `atoi` and only tests it for truth (`:313`), and the
+    /// The original feeds it through `atoi` and only tests it for truth (`backend_leafok_loader.c:312`), and the
     /// product of two `tinyint unsigned` flags is 0 or 1, so it is read as a flag.
     #[sqlx(rename = "enable")]
     pub enable: bool,
@@ -244,7 +244,7 @@ struct SectionMasterRow {
     username: Option<String>,
 }
 
-/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`section_list_loader.c:202`): one
+/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`backend_leafok_loader.c:193`): one
 /// run of up to three masters, the NUL excluded.
 const MASTER_LIST_BYTES: usize = crate::paths::MASTER_LIST_BYTES;
 
@@ -261,7 +261,7 @@ fn append_bounded(dst: &mut String, src: &str, cap: usize) {
     dst.push_str(&src[..end]);
 }
 
-/// `section_list_loader.c:265-275`: the board's masters become one `"name "`-separated string,
+/// `backend_leafok_loader.c:256-266`: the board's masters become one `"name "`-separated string,
 /// each append bounded by the room left in the buffer, so a third long name is cut short and
 /// loses its trailing space. `user_list.username` is `varchar(20)`, wider than the 12 the buffer
 /// budgets, which is what makes the truncation reachable; a `NULL` name is skipped, as C's
@@ -303,7 +303,7 @@ impl Db {
         .await
     }
 
-    /// Every board's masters in one query (`section_list_loader.c:237-244`): the window numbers each
+    /// Every board's masters in one query (`backend_leafok_loader.c:228-235`): the window numbers each
     /// board's rows in C's old per-board order — `major DESC, begin_dt ASC` — and `rn <= 3` is that
     /// query's `LIMIT 3`, so one round trip replaces one per section_config row. The result comes
     /// back ordered by `(SID, rn)`, which is what lets [`master_lists`] merge it into the ascending
@@ -390,7 +390,7 @@ impl Db {
 // Users and presence: `user_list.c`, `login.c`
 // ---------------------------------------------------------------------------
 
-/// The enabled roster (`user_list.c:188-193`). The username ordering is load-bearing: it fixes both the
+/// The enabled roster (`backend_leafok_user_list.c:46-51`). The username ordering is load-bearing: it fixes both the
 /// display order and the index the binary search runs over.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct UserRow {
@@ -440,8 +440,8 @@ pub struct OnlineRow {
     pub last_tm: Option<i64>,
 }
 
-/// `load_user_info` (`login.c:483-495`). All five columns answer `NULL` in the schema, which is what
-/// the five `row[i] == NULL` tests of `login.c:510-519` are for.
+/// `load_user_info` (`backend_leafok_login.c:792-812`). All five columns answer `NULL` in the schema, which is what
+/// the five `row[i] == NULL` tests of `backend_leafok_login.c:514-523` are for.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PubInfoRow {
     #[sqlx(rename = "life")]
@@ -485,7 +485,7 @@ impl Db {
     }
 
     /// The "login count" shown on the top page is the highest log id, not a row count
-    /// (`user_list.c:401`).
+    /// (`backend_leafok_user_list.c:227`).
     pub async fn login_count(&self) -> Result<Option<i32>, sqlx::Error> {
         sqlx::query("SELECT ID FROM user_login_log ORDER BY ID DESC LIMIT 1")
             .fetch_optional(&self.pool)
@@ -511,7 +511,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// `user_online_login`: insert, and the caller deletes on logout (`login.c:613`).
+    /// `user_online_login`: insert, and the caller deletes on logout (`backend_leafok_login.c:617`).
     pub async fn online_login(&self, sid: &str, uid: i32, ip: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO user_online(SID, UID, ip, current_action, login_tm, last_tm)
@@ -537,7 +537,7 @@ impl Db {
     ///
     /// Most callers pass a section name, which is text a user picked when the section was
     /// created, so C concatenates it into the statement after `db_escape_string`
-    /// (`login.c:621-629`); a bound parameter is the same guarantee with no buffer to size.
+    /// (`backend_leafok_login.c:625-633`); a bound parameter is the same guarantee with no buffer to size.
     pub async fn online_action(&self, sid: &str, action: &str) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_online SET current_action = ?, last_tm = NOW() WHERE SID = ?")
             .bind(action)
@@ -547,7 +547,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// The logout bookkeeping (`login.c:648`): one exp per 300 seconds online, capped at
+    /// The logout bookkeeping (`backend_leafok_login.c:946`): one exp per 300 seconds online, capped at
     /// 288, computed by the server from the two timestamps.
     pub async fn online_logout(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query(
@@ -563,7 +563,7 @@ impl Db {
 }
 
 // ---------------------------------------------------------------------------
-// Login: `login.c:193-449`
+// Login: `backend_leafok_login.c:197-453`
 // ---------------------------------------------------------------------------
 
 /// The row `check_user` looks for (`:381`). The password is hashed by the server, so the
@@ -678,7 +678,7 @@ pub async fn record_login_error(
 }
 
 impl Db {
-    /// `login.c:440`, run after the login transaction has committed.
+    /// `backend_leafok_login.c:743`, run after the login transaction has committed.
     pub async fn mark_login(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_pubinfo SET visit_count = visit_count + 1, last_login_dt = NOW() WHERE UID = ?")
             .bind(uid)
@@ -789,7 +789,7 @@ impl Db {
             })
     }
 
-    /// `article_view_log_load` (`article_view_log.c:58-61`): every thread this reader has
+    /// `article_view_log_load` (`article_view_log.c:60-63`): every thread this reader has
     /// opened, ascending. The `ORDER BY` is what lets the C code binary-search its array, so
     /// it stays in the query rather than becoming a sort afterwards.
     pub async fn view_log_aids(&self, uid: i32) -> Result<Vec<i32>, sqlx::Error> {
@@ -804,7 +804,7 @@ impl Db {
             })
     }
 
-    /// `article_view_log_save_inc` (`article_view_log.c:157-184`): the aids this session read,
+    /// `article_view_log_save_inc` (`article_view_log.c:160-187`): the aids this session read,
     /// as [`ROWS_PER_STATEMENT`] `-row` statements. `INSERT IGNORE` because the key is
     /// `(AID, UID)` and a reader can reach the same thread from another session — or, after
     /// the merge C logs as a duplicate, from this one.
@@ -887,7 +887,7 @@ impl Db {
         Ok((inserted, deleted))
     }
 
-    /// `article_favor_load` (`article_favor.c:56-59`): the topic-root aids this account
+    /// `article_favor_load` (`xor_id_list.c:120-124`): the topic-root aids this account
     /// starred, ascending, with C's 10 001st-record cap dropped.
     pub async fn favor_aids(&self, uid: i32) -> Result<Vec<i32>, sqlx::Error> {
         sqlx::query("SELECT AID FROM article_favorite WHERE UID = ? ORDER BY AID")
@@ -901,7 +901,7 @@ impl Db {
             })
     }
 
-    /// `article_favor_save_inc` (`article_favor.c:143-215`): the stars added this session as
+    /// `article_favor_save_inc` (`xor_id_list.c:168-277`): the stars added this session as
     /// batched `INSERT IGNORE`s, and the ones it removed as `DELETE ... AID IN (...)`
     /// statements, which is the pair C builds side by side in one walk of the increment.
     ///
@@ -1098,7 +1098,7 @@ impl SignSlot {
 // ladder maps onto `?` without any explicit rollback.
 // ---------------------------------------------------------------------------
 
-/// The two flags `article_del.c:108-110` re-reads from the database while holding the row.
+/// The two flags `backend_leafok_article.c:420-422` re-reads from the database while holding the row.
 #[derive(Debug, Clone, Copy, sqlx::FromRow)]
 pub struct ArticleStatusRow {
     #[sqlx(rename = "visible")]
@@ -1119,7 +1119,7 @@ pub async fn lock_article_status(
 }
 
 /// `UPDATE bbs SET visible = 0, reply_count = 0, m_del = %d WHERE (AID = %d OR TID = %d) AND
-/// visible` (`article_del.c:157-161`): the whole thread at once, which is why `reply_count`
+/// visible` (`backend_leafok_article.c:452-456`): the whole thread at once, which is why `reply_count`
 /// is zeroed rather than decremented. `m_del` is 0 for an author and 1 for a moderator.
 pub async fn hide_thread(
     tx: &mut Transaction<'_, MySql>,
@@ -1135,7 +1135,7 @@ pub async fn hide_thread(
         .map(|r| r.rows_affected())
 }
 
-/// `UPDATE bbs SET reply_count = reply_count - 1 WHERE AID = %d` (`article_del.c:243-245`),
+/// `UPDATE bbs SET reply_count = reply_count - 1 WHERE AID = %d` (`backend_leafok_article.c:522-524`),
 /// only for a reply; the topic root keeps the zeroed count from [`hide_thread`].
 pub async fn dec_reply_count(tx: &mut Transaction<'_, MySql>, tid: i32) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE bbs SET reply_count = reply_count - 1 WHERE AID = ?")
@@ -1387,8 +1387,8 @@ pub async fn apply_edit(
         .map(|_| ())
 }
 
-/// `SELECT `lock` FROM bbs WHERE AID = %d` (`article_reply` at `article_post.c:697-698`), asked of the
-/// topic root. No row reads as unlocked, which is C's `if ((row = mysql_fetch_row(rs)))`.
+/// `SELECT `lock` FROM bbs WHERE AID = %d` (`backend_leafok_article.c:64-65`), which `article_reply`
+/// asks of the topic root (`article_post.c:493-494`); no row is unlocked (`backend_leafok_article.c:76-79`).
 pub async fn topic_lock(db: &Db, aid: i32) -> Result<bool, sqlx::Error> {
     sqlx::query("SELECT `lock` FROM bbs WHERE AID = ?")
         .bind(aid)
@@ -1401,8 +1401,8 @@ pub async fn topic_lock(db: &Db, aid: i32) -> Result<bool, sqlx::Error> {
         })
 }
 
-/// The joined content row both `article_modify` (`article_post.c:359-362`) and `article_reply`
-/// (`:737-740`) ask for; `reply_note` is the third column only of the former.
+/// The joined content row both `article_modify` (`article_post.c:271`, read at `:305-306`) and
+/// `article_reply` (`article_post.c:433`, read at `:493-494`) ask for (`backend_leafok_article.c:93-97`); only the former reads `reply_note`.
 #[derive(Debug, Clone)]
 pub struct EditableContent {
     pub cid: i32,
@@ -1814,7 +1814,7 @@ impl Db {
         .await
     }
 
-    /// `user_mail_watermark_load` (`login.c:107-168`): the newest letter of each tracked type, which
+    /// `user_mail_watermark_load` (`backend_leafok_login.c:373-434`): the newest letter of each tracked type, which
     /// a session compares against [`crate::mail_unread`] to decide whether the top row blinks. Only
     /// a row that is not unread, or that is deleted, advances a maximum — an unread newest letter is
     /// exactly the one the reader has not seen, which the shared map reports instead.
@@ -1866,7 +1866,7 @@ impl Db {
         .await
     }
 
-    /// `load_article_attachments_from_db` (`section_list_loader.c:39-52`): the files one post
+    /// `load_article_attachments_from_db` (`backend_leafok_loader.c:39-52`): the files one post
     /// carries, in `AID` order, capped at the metadata table's own limit.
     pub async fn article_attachments(
         &self,
@@ -1883,7 +1883,7 @@ impl Db {
         .await
     }
 
-    /// `sync_article_meta_attachments_batch` (`section_list_loader.c:84`): every attachment of a
+    /// `sync_article_meta_attachments_batch` (`backend_leafok_loader.c:84`): every attachment of a
     /// batch of newly loaded articles in one query, ordered so the caller can walk the rows beside
     /// its own aid list. An empty batch is C's early `return 0` (`:99-102`).
     pub async fn articles_attachments(
@@ -1950,7 +1950,7 @@ pub struct MailMessageRow {
     pub to_nickname: Option<String>,
 }
 
-/// One row of `user_mail_watermark_load` (`login.c:107-168`).
+/// One row of `user_mail_watermark_load` (`backend_leafok_login.c:373-434`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct MailWatermarkRow {
     #[sqlx(rename = "type")]
@@ -1963,7 +1963,7 @@ pub struct MailWatermarkRow {
     pub deleted: bool,
 }
 
-/// One `upload_file` row of `load_article_attachments_from_db` (`section_list_loader.c:39-52`).
+/// One `upload_file` row of `load_article_attachments_from_db` (`backend_leafok_loader.c:39-52`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AttachmentRow {
     #[sqlx(rename = "AID")]
@@ -1975,7 +1975,7 @@ pub struct AttachmentRow {
 }
 
 /// The same columns plus the article they hang off, from the batch query
-/// (`section_list_loader.c:112-115`).
+/// (`backend_leafok_loader.c:112-115`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AttachmentBatchRow {
     #[sqlx(rename = "ref_AID")]
@@ -2013,7 +2013,7 @@ pub async fn insert_letter(
     .map(|_| ())
 }
 
-/// `article_del`'s notice to the author (`article_del.c:191-220`): a removal by somebody else is
+/// The backend's notice to the author (`backend_leafok_article.c:480-506`): a removal by somebody else is
 /// announced as a `sysop` letter, the type the inbox lists beside a private one. The empty
 /// `subject` is C's `''`, which is why the row shows its content as its title.
 pub async fn insert_sysop_notice(

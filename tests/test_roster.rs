@@ -35,32 +35,61 @@ fn online_row(sid: &str, uid: i32, action: &str) -> OnlineRow {
 }
 
 fn roster() -> Roster {
-    // The load query is `ORDER BY username`, and the collation is case-insensitive, so
-    // this is the order the pool holds them in.
+    // From v1.15.0 the pool sorts the rows itself by `(strcasecmp(username), uid)`
+    // (`user_list.c:489`), so the order the query answered in no longer matters. Deliberately
+    // unsorted here to show it.
     Roster::load(&[
-        user_row(30, "amy"),
-        user_row(10, "Ann"),
-        user_row(11, "anna"),
-        user_row(12, "annabelle"),
         user_row(20, "bob"),
+        user_row(11, "anna"),
+        user_row(30, "amy"),
+        user_row(12, "annabelle"),
+        user_row(10, "Ann"),
     ])
 }
 
-/// `user_list.c:262` and `:267`: the load reports what it sorted and how many it kept. Both
-/// are `log_debug()`, which is the error stream here.
+/// The load debug line counts the rows the query answered (`backend_leafok_user_list.c:116`,
+/// before the publish), and `user_list_prepare` (`user_list.c:447-484`) compacts the rows without
+/// a usable `UID` out of the pool. The old `Rebuild index of N users, last_uid=N` line is gone in
+/// v1.15.0. Both lines are `log_debug()`, which is the error stream here.
 #[test]
-fn the_load_reports_the_user_count_and_the_last_uid() {
+fn the_load_counts_what_it_fetched_and_drops_rows_without_a_uid() {
     let (common, error) = crate::log::captured(|| {
-        let roster = roster();
-        assert_eq!(roster.count(), 5);
+        let roster = Roster::load(&[
+            user_row(0, "ghost"),
+            user_row(30, "amy"),
+            user_row(-5, "void"),
+            user_row(10, "Ann"),
+            user_row(11, "anna"),
+            user_row(12, "annabelle"),
+            user_row(20, "bob"),
+        ]);
+        assert_eq!(roster.count(), 5, "the two unusable rows are compacted out");
     });
 
-    assert!(
-        error.contains("Rebuild index of 5 users, last_uid=20\n"),
-        "{error}"
-    );
-    assert!(error.contains("Loaded 5 users\n"), "{error}");
+    assert!(error.contains("Loaded 7 users\n"), "{error}");
+    assert!(!error.contains("Rebuild index"), "{error}");
     assert_eq!(common, "", "{common}");
+}
+
+/// `user_info_username_comp` (`user_list.c:407-426`): names collide case-insensitively and the
+/// `uid` breaks the tie; `id` is then the position in that order (`user_list.c:489-501`).
+#[test]
+fn same_name_rows_sort_by_uid_and_are_renumbered_by_position() {
+    let roster = Roster::load(&[
+        user_row(70, "Bob"),
+        user_row(9, "ann"),
+        user_row(4, "ANN"),
+        user_row(3, "ann"),
+    ]);
+    assert_eq!(
+        roster
+            .page(0, USER_LIMIT_PER_PAGE)
+            .unwrap()
+            .iter()
+            .map(|u| (u.username.as_str(), u.uid, u.id))
+            .collect::<Vec<_>>(),
+        vec![("ann", 3, 0), ("ANN", 4, 1), ("ann", 9, 2), ("Bob", 70, 3)]
+    );
 }
 
 #[test]
@@ -109,7 +138,7 @@ fn a_username_prefix_search_ignores_case_and_respects_the_limit() {
 #[test]
 fn paging_stops_past_the_last_page() {
     let rows: Vec<UserRow> = (0..21)
-        .map(|i| user_row(i, &format!("user{i:03}")))
+        .map(|i| user_row(i + 1, &format!("user{i:03}")))
         .collect();
     let roster = Roster::load(&rows);
     assert_eq!(roster.page_count(USER_LIMIT_PER_PAGE), 2);
@@ -125,7 +154,7 @@ fn paging_stops_past_the_last_page() {
 #[test]
 fn a_page_is_as_tall_as_the_window_it_is_drawn_in() {
     let rows: Vec<UserRow> = (0..45)
-        .map(|i| user_row(i, &format!("user{i:03}")))
+        .map(|i| user_row(i + 1, &format!("user{i:03}")))
         .collect();
     let roster = Roster::load(&rows);
     // A 30-row window lists 26 users a page.
@@ -160,24 +189,80 @@ fn the_online_list_counts_guests_and_drops_sessions_it_cannot_label() {
         online_row("Telnet_Process_4", 12, ""),
         online_row("Telnet_Process_5", 777, "MENU"),
     ];
-    let online = OnlineList::load(&rows, &roster);
+    let (common, error) = crate::log::captured(|| {
+        let online = OnlineList::load(&rows, &roster);
 
-    let (users, guests) = online.counts();
-    assert_eq!((users, guests), (2, 1));
-    assert_eq!(
-        online
-            .users
-            .iter()
-            .map(|u| u.session_id.as_str())
-            .collect::<Vec<_>>(),
-        vec!["Telnet_Process_2", "Telnet_Process_4"]
+        let (users, guests) = online.counts();
+        assert_eq!((users, guests), (2, 1));
+        assert_eq!(
+            online
+                .users
+                .iter()
+                .map(|u| u.session_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Telnet_Process_2", "Telnet_Process_4"]
+        );
+        assert_eq!(online.users[0].user.username, "Ann");
+        assert_eq!(online.users[0].current_action_title, Some("阅读文章"));
+        // A session that has not chosen an action yet is listed with an empty label, which is
+        // what `current_action_title = ""` means in the pool.
+        assert_eq!(online.users[1].current_action_title, Some(""));
+        assert_eq!(online.users[1].last_tm, 2000);
+    });
+
+    // `user_list.c:618-624` widened the drop test from `< 0` to `<= 0` and names the row;
+    // `backend_leafok_user_list.c:194-197` is the missing-roster-row log.
+    assert!(
+        error
+            .contains("trie_dict_get(p_trie_action_dict, NOT_AN_ACTION) error on session_id=Telnet_Process_3\n"),
+        "{error}"
     );
-    assert_eq!(online.users[0].user.username, "Ann");
-    assert_eq!(online.users[0].current_action_title, Some("阅读文章"));
-    // A session that has not chosen an action yet is listed with an empty label, which is
-    // what `current_action_title = ""` means in the pool.
-    assert_eq!(online.users[1].current_action_title, Some(""));
-    assert_eq!(online.users[1].last_tm, 2000);
+    assert!(
+        error.contains("query_user_info_by_uid(777) error\n"),
+        "{error}"
+    );
+    assert_eq!(common, "", "{common}");
+}
+
+/// `backend_leafok_user_list.c:186-192`: the online cap logs once, the rows past it are skipped
+/// rather than ending the pass — a guest behind the wall is still counted — while the roster
+/// load's `:71-75` breaks out of the fetch entirely.
+#[test]
+fn the_online_cap_skips_later_users_but_the_roster_cap_stops_the_fetch() {
+    let roster_one = Roster::load(&[user_row(10, "amy")]);
+    let mut rows: Vec<OnlineRow> = (0..MAX_USER_ONLINE_COUNT + 5)
+        .map(|i| online_row(&format!("Telnet_Process_{i}"), 10, "MENU"))
+        .collect();
+    rows.push(online_row("Telnet_Process_guest", 0, "MENU"));
+    let (common, error) = crate::log::captured(|| {
+        let online = OnlineList::load(&rows, &roster_one);
+        assert_eq!(
+            online.counts(),
+            (MAX_USER_ONLINE_COUNT as i32, 1),
+            "the over-cap rows are skipped and the later guest still counts"
+        );
+    });
+    assert_eq!(
+        error
+            .matches("Too many online users, exceed limit 10000")
+            .count(),
+        1,
+        "{error}"
+    );
+    assert_eq!(common, "", "{common}");
+
+    let too_many: Vec<UserRow> = (0..MAX_USER_COUNT + 1)
+        .map(|i| user_row(i as i32 + 1, &format!("user{i}")))
+        .collect();
+    let (common, error) = crate::log::captured(|| {
+        let roster = Roster::load(&too_many);
+        assert_eq!(roster.count() as usize, MAX_USER_COUNT);
+    });
+    assert!(
+        error.contains("Too many users, exceed limit 100000\n"),
+        "{error}"
+    );
+    assert_eq!(common, "", "{common}");
 }
 
 #[test]

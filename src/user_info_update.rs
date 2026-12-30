@@ -2,9 +2,9 @@
 /* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The two texts a reader edits about themselves: the introduction and one of three signatures.
 //!
-//! Port of `src/user_info_update.c` — `user_intro_edit` (`:38-199`) and `user_sign_edit`
-//! (`:201-374`) — reached from the toolbox of the top menu (`conf/menu.conf:154-155`), the only
-//! two items there that write to the database. C calls them from `menu_proc.c:456-474`, which
+//! Port of `src/user_info_update.c` — `user_intro_edit` (`user_info_update.c:38-199`), `user_sign_edit` (`:201-374`)
+//! — reached from the toolbox of the top menu (`conf/menu.conf:154-155`), the only
+//! two items there that write to the database. C calls them from `menu_proc.c:540-568`, which
 //! logs a negative return and redraws the menu whichever way they go; [`crate::bbs`] does the
 //! same.
 //!
@@ -26,10 +26,10 @@
 //! * C splices the text in after `db_escape_string` (`user_info_update.c:168`, `:343`); the port binds it,
 //!   which lands the same bytes in the column. The `sign_%d` name is the part that cannot be
 //!   bound, and [`crate::db::SignSlot`] is what keeps it to three spelled-out statements.
-//! * `check_badwords` returning negative is C's `BWF not loaded` (`bwf.c:141-145`) or an offset
+//! * `check_badwords` returning negative is C's `BWF not loaded` (`bwf.c:131-145`) or an offset
 //!   vector too small for one match (`bwf.c:167-171`); the port's mask answers with a count and
 //!   cannot fail, so `user_info_update.c:117-122` and `:292-297` have no counterpart. A site with no patterns is
-//!   not that case: `bwf_compile` compiles the empty pattern string (`bwf.c:112`) rather than
+//!   not that case: `bwf_compile` compiles the empty pattern string (`bwf.c:105-112`) rather than
 //!   leaving it unset, and C counts zero matches.
 //! * `lml_render`'s negative return is the one given up on in [`crate::lml::render`], so C's
 //!   unchecked calls at `user_info_update.c:124` and `:299` are plain bindings here.
@@ -81,7 +81,7 @@ enum Outcome {
     Cleanup(i32),
 }
 
-/// `user_intro_edit` (`:38-201`). The return is C's `ret`, because `menu_proc.c:458` tests it for
+/// `user_intro_edit` (`user_info_update.c:38-199`). The return is C's `ret`, because `menu_proc.c:547` tests it for
 /// its `log_error`; the menu is redrawn either way.
 pub async fn user_intro_edit(term: &mut Terminal, session: &mut Session) -> i32 {
     let uid = session.privs.uid;

@@ -139,3 +139,76 @@ fn db_use_tls_is_off_by_default_and_only_accepts_zero_or_one() {
         "{warns:?}"
     );
 }
+
+/// `backend` (`init.c:343-356`): `leafok` and `mysql` are the same backend, `phpbb` selects the
+/// deferred bridge, and an incorrect value keeps the current selection — which C spells by not
+/// touching `BBS_backend` in the else branch.
+#[test]
+fn backend_accepts_three_names_and_keeps_the_value_on_nonsense() {
+    let (cfg, _) = parse("");
+    assert!(matches!(cfg.backend, Backend::Leafok));
+
+    let (cfg, warns) = parse("backend mysql\n");
+    assert!(matches!(cfg.backend, Backend::Leafok));
+    assert!(warns.0.is_empty(), "{warns:?}");
+
+    let (cfg, warns) = parse("BACKEND PhpBB\n");
+    assert!(matches!(cfg.backend, Backend::Phpbb));
+    assert!(warns.0.is_empty(), "{warns:?}");
+
+    let (cfg, warns) = parse("backend nonsense\n");
+    assert!(
+        matches!(cfg.backend, Backend::Leafok),
+        "an incorrect value keeps leafok"
+    );
+    assert_eq!(
+        warns.0,
+        vec!["Ignore config backend with incorrect value nonsense"]
+    );
+}
+
+/// The phpbb path keys (`init.c:358-372`) parse into plain truncated strings; the numeric keys
+/// (`:373-395`) keep the current value when out of range, unlike the innd keys which reset.
+#[test]
+fn phpbb_keys_parse_without_validation_and_keep_values_out_of_range() {
+    let (cfg, warns) = parse(
+        "phpbb_worker /srv/connector/bin/lbbs-worker.php\nphpbb_root /srv/phpBB3\nphpbb_daemon /srv/lbbs/var/phpbbd.sock\n",
+    );
+    assert_eq!(cfg.phpbb_worker, "/srv/connector/bin/lbbs-worker.php");
+    assert_eq!(cfg.phpbb_root, "/srv/phpBB3");
+    assert_eq!(cfg.phpbb_daemon, "/srv/lbbs/var/phpbbd.sock");
+    assert!(warns.0.is_empty(), "{warns:?}");
+
+    let (cfg, warns) = parse("phpbb_batch_limit 0\n");
+    assert_eq!(cfg.phpbb_batch_limit, 1000, "the default stays");
+    assert_eq!(
+        warns.0,
+        vec!["Ignore config phpbb_batch_limit with incorrect value 0"]
+    );
+
+    let (cfg, warns) = parse("phpbb_batch_limit 1001\nphpbb_worker_count 65\n");
+    assert_eq!(cfg.phpbb_batch_limit, 1000);
+    assert_eq!(cfg.phpbb_worker_count, 4);
+    assert_eq!(warns.0.len(), 2);
+
+    let (cfg, warns) = parse("phpbb_batch_limit 500\nphpbb_worker_count 8\n");
+    assert_eq!(cfg.phpbb_batch_limit, 500);
+    assert_eq!(cfg.phpbb_worker_count, 8);
+    assert!(warns.0.is_empty(), "{warns:?}");
+}
+
+/// `section_list_load_interval` (`init.c:397-406`): 1..=3600 seconds, out-of-range keeps the
+/// current value.
+#[test]
+fn section_list_load_interval_accepts_one_second_to_one_hour() {
+    let (cfg, _) = parse("");
+    assert_eq!(cfg.section_list_load_interval, 1);
+
+    let (cfg, warns) = parse("section_list_load_interval 3600\n");
+    assert_eq!(cfg.section_list_load_interval, 3600);
+    assert!(warns.0.is_empty(), "{warns:?}");
+
+    let (cfg, warns) = parse("section_list_load_interval 0\nsection_list_load_interval 3601\n");
+    assert_eq!(cfg.section_list_load_interval, 1, "both refuse to move it");
+    assert_eq!(warns.0.len(), 2);
+}

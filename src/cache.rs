@@ -96,7 +96,7 @@ fn width_valid(cols: usize) -> bool {
 }
 
 /// `article_cache_path`: `"%s/%d/%d"` into the `FILE_PATH_LEN` buffer. The directory constants
-/// carry no trailing separator (`common.c:79-81`) and the separator is the literal C writes;
+/// carry no trailing separator (`common.c:81-83`) and the separator is the literal C writes;
 /// Windows accepts it in its own paths.
 pub fn path(cache_dir: &str, cols: usize, cid: i32) -> String {
     let joined = format!("{cache_dir}/{cols}/{cid}");
@@ -502,7 +502,7 @@ pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
 /// `article_cache_load_width`. `Ok(None)` means the cache file is not there yet — C's `-2` out
 /// of `open(2)` (`article_cache.c:494-507`), and the caller's cue to generate it. A file that
 /// is there but is not a cache is an error: C's other `-2`s join its `-3`s in the one arm every
-/// caller takes (`menu_proc.c:250-253`, `section_list_display.c:1028-1032`).
+/// caller takes (`menu_proc.c:274-279`, `section_list_display.c:691-695`).
 ///
 /// A bucket that is missing falls back to the classic file, which is what a cache tree carried
 /// over from before the buckets existed has, and logs C's debug line once the fallback loaded.

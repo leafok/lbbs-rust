@@ -427,25 +427,26 @@ fn moving_a_topic_updates_both_lists_and_counters() {
 }
 
 #[test]
-fn moving_to_the_front_of_a_board_leaves_its_page_index_behind() {
+fn moving_to_the_front_of_a_board_moves_its_page_head_too() {
     let mut board = board();
-    fill(&mut board, 1, &[post(101, 1), post(102, 1)]);
+    fill(&mut board, 1, &[post(101, 1)]);
     fill(&mut board, 2, &[post(201, 2), post(202, 2)]);
 
     board.move_topic(1, 2, 101).unwrap();
 
-    // The moved article lands before the destination's page head, so the rebuild that
-    // would index it cannot find it and reports an error — which `move_topic` only logs,
-    // exactly as the C original does. The board still lists the article; it just is not
-    // reachable by page number until the next full rebuild.
-    let dest = board.section(2).unwrap();
-    assert_eq!(dest.page_aids(board.articles()), vec![201]);
-    assert_eq!(dest.article_count, 3);
-
-    board.calculate_page(2, 0).unwrap();
+    // v1.15.0 (`section_list.c:1659-1662, 1699-1702, 1733`): an article threaded ahead of the
+    // destination's list head takes page 0's slot with it, and the final re-index starts at the
+    // smallest inserted aid, so the moved article is reachable by page number right away.
     let dest = board.section(2).unwrap();
     assert_eq!(dest.page_aids(board.articles()), vec![101]);
+    assert_eq!(dest.article_count, 3);
     assert_eq!(dest.last_page_visible_article_count, 3);
+
+    let moved: Vec<i32> = dest
+        .articles_oldest_first(board.articles())
+        .map(|a| a.aid)
+        .collect();
+    assert_eq!(moved, vec![101, 201, 202]);
 }
 
 #[test]

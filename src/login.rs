@@ -16,14 +16,14 @@
 //! * `SET autocommit=0` is issued per transaction by sqlx rather than on the connection, so
 //!   the statements after `COMMIT` (`mark_login`, the online rows) are individually
 //!   committed exactly as in the original.
-//! * `load_user_info` (`login.c:483-519`) tests every one of its five columns against `NULL`
+//! * `load_user_info` (`backend_leafok_login.c:792-836`) tests every one of its five columns against `NULL`
 //!   since `d373719`, reading `life`, `exp` and `last_login_dt` as `0` and `user_timezone` and
 //!   `nickname` as empty — the same five defaults the port has always used.
 //! * The user's timezone is stored on the session instead of being pushed into the process
-//!   with `setenv("TZ", …)` (`login.c:460-474`), which a shared process cannot do. The
+//!   with `setenv("TZ", …)` (`backend_leafok_login.c:768-774`), which a shared process cannot do. The
 //!   original also applied it only after the dead-account check, so no ordering is lost.
 //! * The EULA exchange returns its verdict to the caller. C logged it and discarded it
-//!   (`bbs_main.c:493-497`), ending the session either way.
+//!   (`bbs_main.c:400-405`), ending the session either way.
 
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -37,27 +37,27 @@ use crate::session::{Session, clamp_bytes, now};
 use crate::term::Terminal;
 use crate::term::key::{CR, KEY_NULL, KEY_TIMEOUT};
 
-/// `BBS_login_retry_times` (`login.c:39`).
+/// `BBS_login_retry_times` (`login.c:20`).
 pub const LOGIN_RETRY_TIMES: u32 = 3;
-/// `BBS_username_min_len` (`login.c:32`); the maximum is [`USERNAME_MAX_LEN`].
+/// `BBS_username_min_len` (`backend_leafok_login.c:39`); the maximum is [`USERNAME_MAX_LEN`].
 pub const USERNAME_MIN_LEN: usize = 3;
-/// `BBS_password_min_len` (`login.c:33`) and `BBS_password_max_len` (`bbs.h:22`).
+/// `BBS_password_min_len` (`backend_leafok_login.c:40`) and `BBS_password_max_len` (`bbs.h:22`).
 pub const PASSWORD_MIN_LEN: usize = 5;
 pub const PASSWORD_MAX_LEN: usize = 12;
-/// `BBS_allowed_login_failures_within_interval` (`login.c:35`).
+/// `BBS_allowed_login_failures_within_interval` (`backend_leafok_login.c:42`).
 pub const ALLOWED_FAILURES_WITHIN_INTERVAL: i64 = 10;
-/// `BBS_login_failures_count_interval`, in minutes (`login.c:36`).
+/// `BBS_login_failures_count_interval`, in minutes (`backend_leafok_login.c:43`).
 pub const FAILURES_COUNT_INTERVAL_MINUTES: i64 = 10;
-/// `BBS_allowed_login_failures_per_account` (`login.c:37`).
+/// `BBS_allowed_login_failures_per_account` (`backend_leafok_login.c:44`).
 pub const ALLOWED_FAILURES_PER_ACCOUNT: i64 = 3;
-/// The `life` values that never expire (`login.c:530`). 365 is in the list, so a "one year"
+/// The `life` values that never expire (`backend_leafok_login.c:852-855`). 365 is in the list, so a "one year"
 /// lifetime means immortal.
 pub const IMMORTAL_LIFE: [i16; 4] = [333, 365, 666, 999];
 
-/// The account prompt (`login.c:51`), two adjacent literals joined with one space.
+/// The account prompt (`backend_leafok_login.c:312`), two adjacent literals joined with one space.
 const PROMPT_USERNAME: &str = "\x1b[1;33m请输入帐号\x1b[m(试用请输入`\x1b[1;36mguest\x1b[m', \
                               注册请输入`\x1b[1;31mnew\x1b[m'): ";
-/// The password prompt (`login.c:76`).
+/// The password prompt (`backend_leafok_login.c:337`).
 const PROMPT_PASSWORD: &str = "\x1b[1;37m请输入密码\x1b[m: ";
 
 /// `b'x' as u32` is not a pattern, so the agreement prompt's letters get names.
@@ -77,7 +77,7 @@ pub enum Login {
     Out,
 }
 
-/// `check_user`'s return (`login.c:170`), where C's `1` and `-1` both mean "try again".
+/// `check_user_db`'s return (`backend_leafok_login.c:436`), where C's `1` and `-1` both mean "try again".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Auth {
     /// Credentials accepted and the account may stay.
@@ -92,7 +92,7 @@ pub enum Auth {
     Error,
 }
 
-/// `load_user_info`'s return (`login.c:483`): `0`, `-1`, `-2`, `-3`.
+/// `load_user_info`'s return (`backend_leafok_login.c:792`): `0`, `-1`, `-2`, `-3`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Account {
     Active,
@@ -104,7 +104,7 @@ pub enum Account {
     Dead,
 }
 
-/// `user_update_agreement`'s return (`login.c:847`): `-1`, `0`, `1`.
+/// `user_update_agreement`'s return (`backend_leafok_login.c:1063-1138`): `-1`, `0`, `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Agreement {
     Cancelled,
@@ -112,7 +112,7 @@ pub enum Agreement {
     Accepted,
 }
 
-/// `login.c:193-204`: a letter, then letters, digits and underscores, 3 to 12 bytes.
+/// `backend_leafok_login.c:465-470`: a letter, then letters, digits and underscores, 3 to 12 bytes.
 ///
 /// The original ran `isalpha` over signed chars, so a byte above `0x7f` was undefined
 /// behaviour that glibc reported as "not a letter"; the port rejects non-ASCII directly.
@@ -127,7 +127,7 @@ pub fn username_ok(username: &str) -> bool {
         .all(|(i, b)| b.is_ascii_alphabetic() || (i > 0 && (b.is_ascii_digit() || *b == b'_')))
 }
 
-/// `login.c:204-214`: alphanumeric only, 5 to 12 bytes — so a modern password with a
+/// `backend_leafok_login.c:471-480`: alphanumeric only, 5 to 12 bytes — so a modern password with a
 /// punctuation mark cannot be typed in here at all.
 pub fn password_ok(password: &str) -> bool {
     let bytes = password.as_bytes();
@@ -136,7 +136,7 @@ pub fn password_ok(password: &str) -> bool {
         && bytes.iter().all(u8::is_ascii_alphanumeric)
 }
 
-/// `BBS_eula_tm` (`main.c:350-356`): the agreement counts as updated when the site's own
+/// `BBS_eula_tm` (`main.c:348-354`): the agreement counts as updated when the site's own
 /// [`crate::paths::DATA_EULA`] is newer than the account's last login. The install-tree mtime
 /// comparison and the `.user` overlay were retired in v1.14.6 with `paths_init()`.
 pub fn eula_mtime(root: &Path) -> i64 {
@@ -156,7 +156,7 @@ async fn say(term: &mut Terminal, text: &str) {
     let _ = term.flush().await;
 }
 
-/// `bbs_login` (`login.c:41-168`).
+/// `bbs_login` (`backend_leafok_login.c:297-371`): the account prompt, password prompt and `check_user` in one transaction.
 ///
 /// The three attempts are counted the way C counts them: a timeout, an empty line and a
 /// refused password each consume one, and only the third path shows the failure poem.
@@ -226,7 +226,7 @@ pub async fn login(term: &mut Terminal, session: &mut Session) -> Login {
     Login::Out
 }
 
-/// `check_user` (`login.c:170-479`).
+/// `check_user` (`backend_leafok_login.c:436-790`).
 pub async fn check_user(
     term: &mut Terminal,
     session: &mut Session,
@@ -280,7 +280,7 @@ pub async fn check_user(
     };
 
     if account.temp_pass {
-        // `login.c:601-618`: a temporary password signs nobody in. The pending credentials
+        // `backend_leafok_login.c:608-622`: a temporary password signs nobody in. The pending credentials
         // are carried to the password screen by the caller; no login row or online row is
         // written here.
         tx.commit().await?;
@@ -291,7 +291,7 @@ pub async fn check_user(
     }
 
     db::record_login(&mut tx, account.uid, &session.hostaddr).await?;
-    // `login.c:350` commits before it tests `p_login`, so a refused account still counts
+    // `backend_leafok_login.c:649-657` commits before it tests `p_login`, so a refused account still counts
     // as a visit on the front page — and still writes no failure row.
     tx.commit().await?;
 
@@ -342,7 +342,7 @@ pub async fn check_user(
         }
         db.mark_login(account.uid).await?;
         if session.online_add().await.is_err() {
-            // `login.c:451` turns any online-row failure into `ret = -1` after the
+            // `backend_leafok_login.c:753-755` turns any online-row failure into `ret = -1` after the
             // credentials have already been accepted.
             return Ok(Auth::Error);
         }
@@ -353,7 +353,7 @@ pub async fn check_user(
     Ok(Auth::Success)
 }
 
-/// The rule shared by `login.c:406` and `:416`: a board master or an administrator has to
+/// The rule shared by `backend_leafok_login.c:711` and `:723`: a board master or an administrator has to
 /// arrive over SSH. Returns `true` when the session was refused.
 async fn staff_must_use_ssh(term: &mut Terminal, session: &Session) -> bool {
     if session.is_ssh || !session.is_staff() {
@@ -363,7 +363,7 @@ async fn staff_must_use_ssh(term: &mut Terminal, session: &Session) -> bool {
     true
 }
 
-/// `login.c:529-531`: an account is dead once it has been away longer than its own `life`
+/// `backend_leafok_login.c:852-855`: an account is dead once it has been away longer than its own `life`
 /// (in days), unless `life` is one of the immortal sentinels in [`IMMORTAL_LIFE`] and unless it
 /// has a last login at all — `last_login_dt == 0` is the account that never signed in, which has
 /// no deadline to miss.
@@ -373,7 +373,7 @@ pub fn is_dead(life: i16, last_login: i64, at: i64) -> bool {
         && at - last_login > 60 * 60 * 24 * life as i64
 }
 
-/// `load_user_info` (`login.c:483-553`).
+/// `load_user_info` (`backend_leafok_login.c:792-862`).
 pub async fn load_user_info(db: &Db, session: &mut Session, uid: i32) -> Account {
     let Ok(Some(row)) = db.pub_info(uid).await else {
         return Account::Unreadable;
@@ -406,7 +406,7 @@ pub async fn load_user_info(db: &Db, session: &mut Session, uid: i32) -> Account
     Account::Active
 }
 
-/// `load_guest_info` (`login.c:555-593`). Its C return value is ignored by the caller, so a
+/// `load_guest_info` (`backend_leafok_login.c:864-897`, `load_guest_info_db`). Its C return value is ignored by the caller, so a
 /// database that cannot be reached still admits the guest — with the zeroed privileges the
 /// original would have run on.
 pub async fn load_guest_info(session: &mut Session) {
@@ -430,7 +430,7 @@ pub async fn load_guest_info(session: &mut Session) {
     session.last_access_tm = session.login_tm;
 }
 
-/// `user_update_agreement` (`login.c:847-922`).
+/// `user_update_agreement` (`backend_leafok_login.c:1063-1138`).
 pub async fn update_agreement(term: &mut Terminal, session: &mut Session) -> Agreement {
     screen::clearscr(term);
     term.moveto(2, 0);

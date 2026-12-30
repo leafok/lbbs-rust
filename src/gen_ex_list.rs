@@ -18,7 +18,7 @@
 //! # Deviations from PHP
 //!
 //! * `dir REGEXP '^<dir>[^/]+/$'` and `IF(dir IS NULL, '', dir) = '<dir>'` had their argument
-//!   interpolated by the PHP after `mysqli_real_escape_string` (`:18-20`, `:49-55`). The pattern
+//!   interpolated by the PHP after `mysqli_real_escape_string` (`18-21`, `50-56`). The pattern
 //!   is now built by `CONCAT` and the path is a bound parameter, so the same text reaches the
 //!   server with no escaping left to audit; `SID` was already a column value.
 //! * `ex_dir.dt` of `NULL` formats as the current date, as PHP's `new DateTimeImmutable(null)`

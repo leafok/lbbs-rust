@@ -4,14 +4,14 @@
 //!
 //! Port of `src/user_info_display.c` (192 lines) and of `user_list_search`
 //! (`src/user_list_display.c:524-648`), plus the attribute tables of `src/bbs.c` that the
-//! profile is the only reader of: `astro_dates` `:83-85` and `astro_names` `:86-88`,
-//! `BBS_user_level_points` `:89-106` and `BBS_user_level_names` `:108-125`, with the lookups
-//! `get_astro_name` `:129-141`, `get_user_level` `:143-176` and `get_user_level_name`
-//! `:178-181`.
+//! profile is the only reader of: `astro_dates` `90-92` and `astro_names` `93-95`,
+//! `BBS_user_level_points` `96-113` and `BBS_user_level_names` `115-132`, with the lookups
+//! `get_astro_name` `136-148`, `get_user_level` `150-183` and `get_user_level_name`
+//! `185-188`.
 //!
 //! Both screens are reached from the board list: `Ctrl-A` shows the author of the row under
-//! the cursor (`section_list_display.c:1403-1425`) and `u` opens the search
-//! (`section_list_display.c:1710-1717`), which ends in the same profile screen. Both are
+//! the cursor (`section_list_display.c:1404-1430`) and `u` opens the search
+//! (`section_list_display.c:1745-1752`), which ends in the same profile screen. Both are
 //! reached from the two roster pages too, where the keys are `Enter` and `s`
 //! ([`crate::userlist`]).
 //!
@@ -22,8 +22,8 @@
 //!
 //! * C hands its callers a return code per failure (`-1` for a `NULL` row, `-2` for a lost
 //!   user, `-3` for a failed profile screen) and both callers drop it: `user_list_search`'s
-//!   value is discarded at `section_list_display.c:1711` and `user_info_display`'s at
-//!   `1415`, where only the `log_error` survives. The port returns nothing and logs in
+//!   value is discarded at `section_list_display.c:1773` and `user_info_display`'s at
+//!   `:1434-1436`, where only the `log_error` survives. The port returns nothing and logs in
 //!   place. The `NULL` row is a `&UserInfo` here, so that branch has no input.
 //! * `query_user_info_by_uid` copies the introduction into the caller's
 //!   `char user_intro[BBS_user_intro_max_len + 1]` and points `USER_INFO::intro` at it, so
@@ -37,16 +37,17 @@
 //!   with the prefix left in the buffer (`screen.c:393-402`). C therefore searches the stale
 //!   prefix once more before the next read reports the loss again; the port ends the selection
 //!   with C's failure code instead, which is what the mail composer logs.
-//! * `user_info_display.c:33` names the offset count after the array that holds it —
-//!   `USER_INFO_MAX_LINE = BBS_user_intro_max_line + 9`, the nineteen slots of `:62` and the
-//!   `MIN(screen_rows - 1, USER_INFO_MAX_LINE)` of `:185` are one constant since `9e1eff6`.
+//! * The offset count `USER_INFO_MAX_LINE = BBS_user_intro_max_line + 9`
+//!   (`user_info_display.c:33`) names it after the array that holds it — the nineteen
+//!   slots of `:62` and the `MIN(screen_rows - 1, USER_INFO_MAX_LINE)` of `:185` are one
+//!   constant since `9e1eff6`.
 //!   [`crate::text::Wrapped`] grows, so the port keeps only the eighteen display lines that
 //!   count asks for.
 //! * `get_user_level`'s binary search and backward scan together give the largest index
 //!   whose threshold the point has reached, because `BBS_user_level_points[0]` is `INT_MIN`.
 //!   That is what the port computes, and it is why `get_user_level_name`'s unchecked array
-//!   index (`bbs.c:180`) is in range here without a test.
-//! * `lml_render` can fail with `!lml_ready` (`lml.c:317-321`); the port's render cannot, and
+//!   index (`bbs.c:187`) is in range here without a test.
+//! * `lml_render` can fail with `!lml_ready` (`lml.c:285`, `:317-321`); the port's render cannot, and
 //!   C's `intro_len > 0` test is `!intro.is_empty()`.
 //! * Timestamps follow the rest of the port: `localtime_r` is `chrono::Local`, so the
 //!   `user_info.user_tz` a user sets is recorded but not applied. A timestamp outside the
@@ -83,13 +84,13 @@ const USER_INFO_MAX_LEN: usize = 8192;
 /// `9e1eff6` is both the size of the C offset array (`:76`) and the count it asks for (`:187`).
 const USER_INFO_MAX_LINE: usize = USER_INTRO_MAX_LINE + 9;
 
-/// `user_list_search_select`'s grid (`user_list_display.c:543-547`), including the one extra slot
+/// `user_list_search_select`'s grid (`user_list_display.c:235-243`), including the one extra slot
 /// that is how a search of more than a hundred matches says so.
 const USERS_PER_LINE: usize = 5;
 const MAX_USER_LINES: usize = 20;
 const MAX_USER_CNT: usize = USERS_PER_LINE * MAX_USER_LINES + 1;
 
-/// `astro_dates` and `astro_names` (`bbs.c:83-87`): the day the sign changes in month
+/// `astro_dates` and `astro_names` (`bbs.c:90-94`): the day the sign changes in month
 /// `tm_mon`, and the twelve names with the first one repeated at the end so a December
 /// birthday past its date wraps to 摩羯.
 const ASTRO_DATES: [i32; 12] = [21, 20, 21, 21, 22, 22, 23, 24, 24, 24, 23, 22];
@@ -98,7 +99,7 @@ const ASTRO_NAMES: [&str; 13] = [
     "摩羯",
 ];
 
-/// `BBS_user_level_points` (`bbs.c:89-106`): the point each rank starts at.
+/// `BBS_user_level_points` (`bbs.c:96-113`): the point each rank starts at.
 const USER_LEVEL_POINTS: [i32; 16] = [
     i32::MIN,
     50,
@@ -118,7 +119,7 @@ const USER_LEVEL_POINTS: [i32; 16] = [
     100000,
 ];
 
-/// `BBS_user_level_names` (`bbs.c:108-125`), one per threshold.
+/// `BBS_user_level_names` (`bbs.c:115-132`), one per threshold.
 const USER_LEVEL_NAMES: [&str; 16] = [
     "新手上路",
     "初来乍练",
@@ -141,7 +142,7 @@ const USER_LEVEL_NAMES: [&str; 16] = [
 /// The immortal `life` values, which age neither (`user_info_display.c:156`).
 const IMMORTAL_LIFE: [i32; 4] = [333, 365, 666, 999];
 
-/// `get_astro_name` (`bbs.c:129-141`). A birthday of 0 is the epoch, so a user who never
+/// `get_astro_name` (`bbs.c:136-148`). A birthday of 0 is the epoch, so a user who never
 /// filled the field in reads as 摩羯.
 pub fn astro_name(birthday: i64) -> &'static str {
     let Some(birth) = chrono::Local.timestamp_opt(birthday, 0).single() else {
@@ -155,7 +156,7 @@ pub fn astro_name(birthday: i64) -> &'static str {
     }
 }
 
-/// `get_user_level` (`bbs.c:143-176`).
+/// `get_user_level` (`bbs.c:150-183`).
 pub fn user_level(point: i32) -> usize {
     USER_LEVEL_POINTS
         .iter()
@@ -163,7 +164,7 @@ pub fn user_level(point: i32) -> usize {
         .unwrap_or(0)
 }
 
-/// `get_user_level_name` (`bbs.c:178-181`), whose C array index is unchecked.
+/// `get_user_level_name` (`bbs.c:185-188`), whose C array index is unchecked.
 pub fn user_level_name(level: usize) -> &'static str {
     USER_LEVEL_NAMES[level]
 }
@@ -213,7 +214,7 @@ pub async fn user_info_display(term: &mut Terminal, session: &mut Session, user:
 
 /// The buffer C formats into `user_info_f` (`:172-183`), assembled in the same order.
 fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8> {
-    // `get_user_article_cnt` (`user_list.c:1710`), whose `-1` for a uid the stat table does
+    // `get_user_article_cnt` (`user_list.c:1722-1739`), whose `-1` for a uid the stat table does
     // not have is `unwrap_or(-1)` here.
     let article_cnt = session
         .state
@@ -380,7 +381,7 @@ impl PagerHooks for ProfileHooks<'_> {
     }
 }
 
-/// `user_list_search_select` (`user_list_display.c:543`): type a prefix, get the grid of names
+/// `user_list_search_select` (`user_list_display.c:235`): type a prefix, get the grid of names
 /// that start with it, and either keep typing, press Enter for the exact one, or leave.
 ///
 /// `Ok(Some(uid))` is C's `1`, `Ok(None)` its `0` (an empty query, `ESC`, no match, and the
@@ -390,7 +391,7 @@ impl PagerHooks for ProfileHooks<'_> {
 /// field from the row it fetches (`mail.c:1499`).
 pub async fn search_select(term: &mut Terminal, session: &mut Session) -> Result<Option<i32>, ()> {
     // C's `char username[BBS_username_max_len + 1]`, which is both the buffer and the prefix
-    // the next `get_data` starts from (`:user_list_display.c:549`, `:572`).
+    // the next `get_data` starts from (`user_list_display.c:241`, `:264`).
     let mut username: Vec<u8> = Vec::new();
 
     screen::clearscr(term);
@@ -419,7 +420,7 @@ pub async fn search_select(term: &mut Terminal, session: &mut Session) -> Result
 
         let prefix = String::from_utf8_lossy(&username).into_owned();
         if !browse::valid_username(&prefix) {
-            // The same rule the `/`-style author search runs (`section_list_display.c:1569`),
+            // The same rule the `/`-style author search runs (`section_list_display.c:1604`),
             // and the same refusal: a row of text and a key (`:user_list_display.c:590-598`).
             term.moveto(3, 1);
             term.clrtoeol();
@@ -489,10 +490,10 @@ pub async fn search_select(term: &mut Terminal, session: &mut Session) -> Result
     Ok(None)
 }
 
-/// `user_list_search` (`user_list_display.c:667`): the selection, then the profile of whoever
+/// `user_list_search` (`user_list_display.c:359`): the selection, then the profile of whoever
 /// was picked. C's `ret != 1` early return, its `-2` for a user the second query lost and its
 /// `-3` for a failed profile screen are all invisible here — the only caller
-/// (`section_list_display.c:1711`) discards the value and the port has no third failure mode.
+/// (`section_list_display.c:1746`) discards the value and the port has no third failure mode.
 pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
     let Ok(Some(uid)) = search_select(term, session).await else {
         return;

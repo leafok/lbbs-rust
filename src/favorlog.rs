@@ -6,16 +6,16 @@
 //! sorted per-session increment, but here the increment means "toggled since login" rather
 //! than "added": starring a thread the account already owns puts its aid in the increment so
 //! the flush can `DELETE` it. Membership is therefore the exclusive or of the two arrays
-//! (`article_favor_check`, `article_favor.c:293-342`), and folding the increment in is a
-//! symmetric difference (`article_favor_merge_inc`, `:225-291`).
+//! (`article_favor_check`, `xor_id_list.c:388-403`), and folding the increment in is a
+//! symmetric difference (`article_favor_merge_inc`, `xor_id_list.c:353-386`).
 //!
 //! Only a topic root can be starred: every caller passes `aid` when `tid == 0` and `tid`
-//! otherwise (`section_list_display.c:1426`, `1437`), and the table's own key is the root
+//! otherwise (`section_list_display.c:1431`, `1437`), and the table's own key is the root
 //! article's id.
 //!
 //! # Deviations from C
 //!
-//! * `article_favor.c:397-409` cancels a pending toggle by removing `aid_inc[left]`, where
+//! * `xor_id_list.c:429-449` cancels a pending toggle by removing `aid_inc[left]`, where
 //!   `left` is whatever the membership search left behind — it happens to be the increment's
 //!   index only when the aid was found there. The port searches the increment for the aid
 //!   outright, which is the branch's stated intent.
@@ -37,11 +37,11 @@ pub const MAX_FAVOR_AID_BASE_CNT: usize = 2000;
 /// 1 and 2 are distinguished here because they mean opposite things for the increment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Marked {
-    /// `return 0` (`article_favor.c:392-395`): the thread already looked like `state`.
+    /// `return 0` (`xor_id_list.c:424-427`): the thread already looked like `state`.
     Unchanged,
-    /// `return 1` (`:451`): the toggle now sits in the increment, waiting for a flush.
+    /// `return 1` (`:489`): the toggle now sits in the increment, waiting for a flush.
     Pending,
-    /// `return 2` (`:408`): the increment held the toggle, so dropping it restores the saved
+    /// `return 2` (`:448`): the increment held the toggle, so dropping it restores the saved
     /// answer and nothing needs writing.
     Cancelled,
     /// `return 3` (`ARTICLE_FAVOR_SET_LIMITED`): the effective star count already reached
@@ -62,7 +62,7 @@ pub struct FavorLog {
 
 impl FavorLog {
     /// `ARTICLE_FAVOR BBS_article_favor;` — what a guest session keeps for its whole life,
-    /// since `article_favor_load` returns early for uid 0 (`article_favor.c:38-48`).
+    /// since `article_favor_load` returns early for uid 0 (`xor_id_list.c:110-112`).
     pub fn anonymous() -> Self {
         Self::default()
     }
@@ -103,17 +103,17 @@ impl FavorLog {
     }
 
     /// Whether [`save_inc`](Self::save_inc) has anything to write — C's guard at
-    /// `article_favor.c:132-135`, which keeps a guest out of the table entirely.
+    /// `xor_id_list.c:292-294`, which keeps a guest out of the table entirely.
     pub fn flushable(&self) -> bool {
         self.uid > 0 && !self.inc.is_empty()
     }
 
-    /// `article_favor_check` (`article_favor.c:293-342`): held by exactly one of the arrays.
+    /// `article_favor_check` (`xor_id_list.c:388-403`): held by exactly one of the arrays.
     pub fn is_favor(&self, aid: i32) -> bool {
         self.base.binary_search(&aid).is_ok() ^ self.inc.binary_search(&aid).is_ok()
     }
 
-    /// `article_favor_slots_used` (`article_favor.c:137-158`): the effective (XOR-merged)
+    /// `article_favor_slots_used` (`article_favor.c:180-205`): the effective (XOR-merged)
     /// count of starred threads; below the raw-array cap the sum is already exact.
     pub fn slots_used(&self) -> usize {
         let raw = self.base.len() + self.inc.len();
@@ -124,7 +124,7 @@ impl FavorLog {
     }
 
     /// The aids [`save_inc`](Self::save_inc) would insert and delete, which is the two-pointer
-    /// walk at `article_favor.c:149-173` made a pair of vectors.
+    /// walk at `xor_id_list.c:207-246` made a pair of vectors.
     ///
     /// An aid in the increment alone is a new star; an aid the saved set also holds is one
     /// the session just unstarred.
@@ -144,7 +144,7 @@ impl FavorLog {
     }
 
     /// The merged, ascending star list — what `query_favor_articles` walks after flushing
-    /// (`article_favor.c:469-500`).
+    /// (`article_favor.c:286-290`, walked at `:312-314`).
     pub fn favor_aids(&self) -> Vec<i32> {
         let mut aids: Vec<i32> = self
             .inc
@@ -162,7 +162,7 @@ impl FavorLog {
         aids
     }
 
-    /// `article_favor_set` (`article_favor.c:344-452`) minus the flush.
+    /// `article_favor_set` (`article_favor.c:207-263`) minus the flush.
     ///
     /// Callers that want C's whole sequence use [`mark`](Self::mark).
     pub fn set(&mut self, aid: i32, state: bool) -> Marked {
@@ -184,9 +184,9 @@ impl FavorLog {
         Marked::Pending
     }
 
-    /// `article_favor_save_inc` (`article_favor.c:113-223`): insert the new stars, delete the
+    /// `article_favor_save_inc` (`xor_id_list.c:168-277`): insert the new stars, delete the
     /// removed ones, both batched inside [`Db::favor_update`]. The increment stays in place,
-    /// as in C — the session-end call at `bbs_main.c:570` never merges, because the process
+    /// as in C — the session-end call at `backend_leafok_login.c:1248` never merges, because the process
     /// is about to exit.
     pub async fn save_inc(&self, db: &Db) -> Result<(u64, u64), sqlx::Error> {
         if !self.flushable() {
@@ -204,7 +204,8 @@ impl FavorLog {
         Ok((inserted, deleted))
     }
 
-    /// `article_favor.c:411-430`: make room if the increment is full, then toggle.
+    /// `article_favor.c:245-258`: v1.15.0 makes room only when the increment is full *and* this
+    /// aid is not already in it — an aid the toggle is about to remove needs no flush.
     pub async fn mark(&mut self, db: &Db, aid: i32, state: bool) -> Result<Marked, sqlx::Error> {
         if self.is_favor(aid) == state {
             return Ok(Marked::Unchanged);
@@ -213,19 +214,15 @@ impl FavorLog {
             return Ok(Marked::Limited);
         }
 
-        if self.is_full() {
+        if self.is_full() && self.inc.binary_search(&aid).is_err() {
             self.save_inc(db).await?;
             self.merge_inc();
-            // C appends at `aid_inc_cnt`, which the merge just reset to zero; the aid cannot
-            // already be in an empty increment, so this is set()'s insert in disguise.
-            self.inc.push(aid);
-            return Ok(Marked::Pending);
         }
 
         Ok(self.set(aid, state))
     }
 
-    /// `article_favor_merge_inc` (`article_favor.c:225-291`): fold the increment into the
+    /// `article_favor_merge_inc` (`xor_id_list.c:353-386`): fold the increment into the
     /// saved set with the same exclusive or the readers use, so a star and an unstar of the
     /// same thread both cancel out and the list stays ascending.
     pub fn merge_inc(&mut self) {
@@ -243,7 +240,7 @@ impl FavorLog {
             if base == fresh {
                 // Both lists hold the aid: the session toggled a saved star, so the merged
                 // answer is the opposite of the saved one and the aid goes into neither list
-                // (`article_favor.c:244-248`).
+                // (`xor_id_list.c:341-346`).
                 i += 1;
                 j += 1;
             } else if base < fresh {
@@ -259,7 +256,7 @@ impl FavorLog {
         self.inc.clear();
     }
 
-    /// `article_favor_load` (`article_favor.c:23-98`): the saved stars for a logged-in uid,
+    /// `article_favor_load` (`xor_id_list.c:87-166`): the saved stars for a logged-in uid,
     /// with the increment reset. A guest id has no rows and gets no query.
     pub async fn load(db: &Db, uid: i32) -> Result<Self, sqlx::Error> {
         if uid == 0 {

@@ -7,7 +7,7 @@
 
 LBBS（LeafOK BBS Daemon，C 语言，GPL-3.0-or-later，<leaflet@leafok.com>）是一个 telnet/SSH
 论坛服务器。数据存放在 MySQL 和一组与配套网页版共用的文本文件里，因此 Rust 重写版保持**相同的
-数据库结构、配置格式和数据文件**，可以与网页版原样并存。C 参考源码：`../lbbs`（v1.14.6）。
+数据库结构、配置格式和数据文件**，可以与网页版原样并存。C 参考源码：`../lbbs`（v1.15.0）。
 
 移植版保持 C 的行为与屏幕，一个 Rust 模块对应一个 C 文件；每个模块开头的注释写明它照着哪个
 C 文件和行号范围，以及有意为之的差异。
@@ -75,7 +75,7 @@ WebSocket 客户端和模拟站点外站走完整流程。它需要一个库名�
 
 ```bash
 LBBS_TEST_DB_HOST=127.0.0.1 LBBS_TEST_DB_USER=root LBBS_TEST_DB_PASSWORD=secret \
-LBBS_TEST_DB_DATABASE=lbbs_test cargo test --test test_e2e_bbsd -- --ignored --nocapture
+LBBS_TEST_DB_DATABASE=test_lbbs cargo test --test test_e2e_bbsd -- --ignored --nocapture
 ```
 
 Fuzz 冒烟脚本会用与 C 相同的种子语料驱动五个 Rust fuzz 目标（LML、WebSocket 帧、telnet

@@ -2,8 +2,8 @@
 /* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The background loader, ported from `src/section_list_loader.c`.
 //!
-//! The C original keeps the pools current in a dedicated child process: `main.c:513-579`
-//! fills them once at startup, then `section_list_loader_launch` (`section_list_loader.c:1049`) forks a loop that
+//! The C original keeps the pools current in a dedicated child process: `main.c:511-538`
+//! fills them once at startup, then `section_list_loader_launch` (`section_list_loader.c:55`) forks a loop that
 //! re-reads the board config, appends new articles, replays `bbs_article_op`, and reloads the
 //! two user tables on their own timers, while every client process reaches a board through
 //! `section_list_rw_lock`. The port keeps that pass order and those timers, and takes the
@@ -62,21 +62,18 @@ pub const LOAD_BATCH: usize = 1000;
 /// same op-log row may hold the queue back before the loader says so. It is an alarm threshold and
 /// not instance state, so a relaunched loader gets one more grace window before it complains.
 pub const OP_LOG_BLOCKED_ALARM_TICKS: i32 = 60;
-/// `BBS_section_list_load_interval` (`bbs.c:51`), the figure the post and delete screens
-/// quote as "a new article is visible in N seconds".
-pub const SECTION_LIST_INTERVAL: Duration = Duration::from_secs(1);
-/// `BBS_user_list_load_interval` (`bbs.c:54`), which `user_info_update` also quotes.
+/// `BBS_user_list_load_interval` (`bbs.c:61`), which `user_info_update` also quotes.
 pub const USER_LIST_INTERVAL: Duration = Duration::from_secs(60);
-/// `BBS_user_online_list_load_interval` (`bbs.c:55`).
+/// `BBS_user_online_list_load_interval` (`bbs.c:62`).
 pub const USER_ONLINE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// `LOADER_PROCESS_RESTART_INTERVAL` (`net_server.c:78`): how long a relaunched loader has to
 /// stay up before its next death counts as a new fault instead of the same one.
 pub const LOADER_RESTART_INTERVAL: Duration = Duration::from_secs(10);
-/// `WAIT_LOADER_PROCESS_EXIT_TIMEOUT` (`main.c:85`): how long the daemon gives the loader after
+/// `WAIT_LOADER_PROCESS_EXIT_TIMEOUT` (`main.c:86`): how long the daemon gives the loader after
 /// it has asked it to stop.
 pub const LOADER_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
-/// `WAIT_LOADER_PROCESS_KILL_TIMEOUT` (`main.c:86`): how long it then waits for a loader it
+/// `WAIT_LOADER_PROCESS_KILL_TIMEOUT` (`main.c:87`): how long it then waits for a loader it
 /// stopped by force, before exiting without it.
 pub const LOADER_KILL_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -84,11 +81,11 @@ pub const LOADER_KILL_TIMEOUT: Duration = Duration::from_secs(5);
 /// `while`, so none of them means the loader is broken — they say how soon a retry can help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    /// `article_block_find_by_aid` found nothing (`section_list_loader.c:694-715`): the article this
+    /// `article_block_find_by_aid` found nothing (`backend_leafok_loader.c:685-706`): the article this
     /// op belongs to has not been appended yet, so the batch ends and the cursor stays on this
     /// op until the article arrives through the AID scan.
     NotLoaded,
-    /// `ERR_UNKNOWN_SECTION` (`:473-480`, `:730-737`, `:900-906`): an op names a board that the last
+    /// `ERR_UNKNOWN_SECTION` (`backend_leafok_loader.c:469-471`, `:726-728`, `:895-897`): an op names a board that the last
     /// config load did not include, which the C original answers by setting `SYS_conf_reload`.
     /// All three sites log the board they could not resolve.
     UnknownSection,
@@ -96,12 +93,12 @@ pub enum Stop {
     /// and leaves the cursor on the op (`:914-918`), so a topic whose head is not loaded yet
     /// moves as soon as it is.
     MoveLater,
-    /// A row the op re-reads is gone: the `bbs`/`bbs_content` join of a modify (`:785-788`, which
-    /// also zeroes the article's CID at `:827`) or the `bbs` row that holds a move's destination
+    /// A row the op re-reads is gone: the `bbs`/`bbs_content` join of a modify (`backend_leafok_loader.c:776-778`, which
+    /// also zeroes the article's CID at `:818`) or the `bbs` row that holds a move's destination
     /// (`:861-863`, `:881-887`). Either way the batch ends on that op, so the cursor never passes it and every
     /// op behind it waits.
     ContentMissing,
-    /// The daemon is going down (`SYS_server_exit`, `:419-422` and `:688-691`): the pass ends where
+    /// The daemon is going down (`SYS_server_exit` at `backend_leafok_loader.c:410-413`, `:679-682`): the pass ends where
     /// it is and the cursor stays on the last op it applied, which is what lets the next one — or
     /// the next loader, since the cursor is in the pool — carry on from there.
     ServerExit,
@@ -160,11 +157,11 @@ pub enum LoaderError {
     /// `section_list_append_article` refused a row — the board is at
     /// [`crate::paths::ARTICLE_LIMIT_PER_SECTION`], the arena is out of blocks, or the `AID` is no
     /// newer than the arena's last (`section_list.c:935-979`). The drain turns any of those into
-    /// `ret = -3` (`section_list_loader.c:507-512`), so the pass is a failure: the rows already in
-    /// the pool stay, and the boot refuses to start on it (`main.c:561-566`).
+    /// `ret = -3` (`backend_leafok_loader.c:498-503`), so the pass is a failure: the rows already in
+    /// the pool stay, and the boot refuses to start on it (`main.c:534-537`).
     AppendRefused(BoardError),
     /// The attachment rows of a batch or an op could not be read, or the `<meta>` file could not
-    /// be written (`ret = -5` of `section_list_loader.c:561-567`, `:845-854`, `:934-945`). The
+    /// be written (`ret = -5` of `backend_leafok_loader.c:552-558`, `:845-854`, `:934-945`). The
     /// specific failure has already been logged, the way C logs at the call site.
     MetaSync,
 }
@@ -275,7 +272,7 @@ pub fn load_section_config_into(
         let section = board
             .section_mut(row.sid)
             .expect("the board was just created or found");
-        // `section_list_loader.c:318-321`. The gen_ex menu of `175-192` is the other half of the pass, in
+        // `backend_leafok_loader.c:309-312`. The gen_ex menu of `175-192` is the other half of the pass, in
         // [`load_gen_ex_menus_into`], so `ex_menu_tm` here stays at zero until that lands.
         section.class_id = i32::from(row.cid);
         section.read_user_level = i32::from(row.read_user_level);
@@ -289,8 +286,8 @@ pub fn load_section_config_into(
 /// The `update_gen_ex` half of `load_section_config_from_db` (`:175-192`): the digest menu of
 /// every enabled board whose `section_config.ex_menu_tm` moved past the one the pool holds.
 ///
-/// C runs it only from `main.c:536` and the reload `net_server.c:1076`, never from the article
-/// loop's `section_list_loader.c:1121`, which in the port is [`Loader::load_section_config`] — the
+/// C runs it only from `main.c:529` and the reload `net_server.c:1103`, never from the article
+/// loop's `section_list_loader.c:121`, which in the port is [`Loader::load_section_config`] — the
 /// only caller, for all three of those passes go through it.
 ///
 /// A menu that will not read or will not parse is unloaded and the timestamp is left where it
@@ -302,7 +299,7 @@ pub fn load_gen_ex_menus_into(board: &mut Board, rows: &[SectionRow], dir: &Path
             continue;
         };
 
-        // `db_row_time(row[7]) > p_section->ex_menu_tm` (`section_list_loader.c:324`), after the
+        // `db_row_time(row[7]) > p_section->ex_menu_tm` (`backend_leafok_loader.c:315`), after the
         // `enable` test — `db_row_time` (`database.h:42-50`) is the 2038-safe read `0359f49`..v1.10.3
         // spread across the timestamp columns.
         let tm = row.ex_menu_tm.unwrap_or(0);
@@ -360,14 +357,14 @@ pub fn append_articles_into(
 
 /// [`append_articles_into`] with both answers: the rows the pool took and the failure that ended
 /// the pass, because C still syncs the attachment tables of the rows that landed before it
-/// (`section_list_loader.c:561-567`) and reports the partial count to the caller.
+/// (`backend_leafok_loader.c:552-558`) and reports the partial count to the caller.
 fn append_articles_pass(
     board: &mut Board,
     rows: &[ArticleRow],
     exiting: bool,
 ) -> (usize, Option<LoaderError>) {
     let mut appended = 0;
-    // `attachment_aids[LOAD_ARTICLE_COUNT_LIMIT]` / `attachment_aid_count` (`:369-370`): one aid
+    // `attachment_aids[LOAD_ARTICLE_COUNT_LIMIT]` / `attachment_aid_count` (`:360-361`): one aid
     // per post that carries attachments, the batch that is synced after the loop. C stops the
     // pass before a post whose attachment count would overflow the fixed array (`:455`);
     // the list here is a `Vec`, so the same test is kept to keep batches within the same size
@@ -417,7 +414,7 @@ fn append_articles_pass(
     (appended, None)
 }
 
-/// `article_cache_generate_all` for the posts a load pass appended (`section_list_loader.c:517`),
+/// `article_cache_generate_all` for the posts a load pass appended (`backend_leafok_loader.c:508`),
 /// measured in [`crate::text::WIDTH_MODE_WIDEST`] as the cache's own generation now insists.
 ///
 /// `rows` is the batch trimmed to what the pool took, in the `AID` order the query returns. The
@@ -472,7 +469,7 @@ pub fn generate_caches_from_rows(
     rendered
 }
 
-/// `article_cache_generate_all` for the `'M'` ops a replay got through (`section_list_loader.c:811`).
+/// `article_cache_generate_all` for the `'M'` ops a replay got through (`backend_leafok_loader.c:802`).
 ///
 /// C renders from `p_article` after it has assigned the new `CID`, and the port reads the same
 /// article back out of the arena, so the file lands under the new name and the one the modify
@@ -894,7 +891,7 @@ pub fn apply_ops(board: &mut Board, ops: &[OpRow], extras: &[OpExtra], exiting: 
 /// the boot read. The port keeps it on the same [`Board`] the ops change ([`Board::last_op_mid`]).
 pub struct Loader {
     state: std::sync::Arc<AppState>,
-    /// `op_log_blocked_mid` (`section_list_loader.c:36-37`): the op the last pass ended on without
+    /// `op_log_blocked_mid` (`backend_leafok_loader.c:31-32`): the op the last pass ended on without
     /// being able to apply it. Per loader on purpose — C's statics were per loader process too.
     blocked_mid: i32,
     /// `op_log_blocked_ticks`: how many passes in a row that has been the same op.
@@ -913,7 +910,7 @@ pub struct Loader {
     /// out because the startup pass has already loaded the two tables.
     next_users: Instant,
     next_online: Instant,
-    /// `mail_unread_loaded` (`section_list_loader.c:1060`): whether the full rebuild of the
+    /// `mail_unread_loaded` (`backend_leafok_loader.c:34`): whether the full rebuild of the
     /// unread-mail map has succeeded once; every pass before then retries the rebuild, and every
     /// pass after it applies a delta.
     mail_unread_loaded: bool,
@@ -937,14 +934,22 @@ impl Loader {
         }
     }
 
-    /// `main.c:513-579`: both user tables, the board config, the op cursor, every article,
-    /// then the per-user counters.
+    /// `main.c:529-536`: `bbs_backend_loader_load_sections(1)` first — the board config has to
+    /// exist before any article is placed — then [`Self::initial_sync`]: both user tables, the op
+    /// cursor, every article, and the per-user counters.
     pub async fn initial_load(&mut self) -> Result<(), LoaderError> {
+        self.load_section_config().await?;
+        self.initial_sync().await
+    }
+
+    /// `backend_leafok_loader_initial_sync` (`backend_leafok_loader.c:1048-1106`): the two user
+    /// lists, then the op cursor, every article, and the per-user counters.
+    async fn initial_sync(&mut self) -> Result<(), LoaderError> {
+        // `backend_leafok_loader.c:1055-1064`: both reloads refuse the start, with their own line each.
         self.reload_roster().await?;
         self.reload_online().await?;
-        self.load_section_config().await?;
 
-        // `set_last_article_op_log_from_db` (`main.c:544-553`). Everything below that cursor is
+        // `set_last_article_op_log_from_db` (`backend_leafok_loader.c:1068-1077`). Everything below that cursor is
         // covered by the article scan, which reads every column the ops would have touched. An op
         // table with no rows leaves the pool's own zero, which is where the replay then starts —
         // the value C never overwrites because its `mysql_fetch_row` answers nothing. The seed
@@ -959,16 +964,17 @@ impl Loader {
             .map_err(|err| err.to_string());
         Self::report_op_log_seed(&mut self.state.board_mut(), seed);
 
-        // `main.c:571-573`: a C pool with no article block yet answers -1, which that line prints
+        // `backend_leafok_loader.c:1094-1095`: a C pool with no article block yet answers -1, which that line prints
         // as 0. The port's count is unsigned and starts at 0, so the clamp has nothing to clamp.
         let count = self.append_new_articles().await?;
         let last_aid = self.state.board().last_aid();
         tracing::info!("initially loaded {count} articles (last_aid={last_aid})");
 
+        // `backend_leafok_loader.c:1097-1101`: the counters come last and a failure there also refuses the start.
         self.update_stats().await
     }
 
-    /// `main.c:544-553`: the boot cursor reports the watermark it landed, and a query that fails
+    /// `backend_leafok_loader.c:1068-1077`: the boot cursor reports the watermark it landed, and a query that fails
     /// names the replay it costs instead of ending the boot. Split out because the read itself
     /// needs a database.
     fn report_op_log_seed(board: &mut crate::board::Board, seed: Result<i32, String>) {
@@ -984,25 +990,27 @@ impl Loader {
         }
     }
 
-    /// The body of the C loop (`833-928`): config when a load asked for it, then new articles,
-    /// then the op log, then whichever user table is due. Public so a caller with a shutdown signal
-    /// can drive the passes itself instead of waiting for [`Loader::run`] to notice.
+    /// The body of the C loop (`backend_leafok_loader.c:113-152` around `backend_leafok_loader.c:1108-1218`):
+    /// config when a load asked for it, then new articles, then the op log, then whichever user
+    /// table is due. Public so a caller with a shutdown signal can drive the passes itself instead
+    /// of waiting for [`Loader::run`] to notice.
     ///
     /// A failed stage does not end the pass. C logs it and goes on to the next stage, including the
     /// op drain: `e7923ed` removed the `if (SYS_conf_reload) continue;` that used to jump from a
-    /// failed article pass straight back to the top, and the comment left at `922-924` says why —
-    /// the wait at the bottom is the loop's floor, and a pass that skipped it retried the same
-    /// unresolvable board as fast as it could read. Asking for the config reload still means the
-    /// *next* pass reads the config first; it no longer means the rows behind it go unread.
-    /// The two exit tests between the stages (`874-877`, `:997-1000`) mean the articles a pass got
-    /// through are still counted while the user tables are left for a pass that runs to the end.
+    /// failed article pass straight back to the top, and the comment left at `backend_leafok_loader.c:146-148`
+    /// says why — the wait at the bottom is the loop's floor, and a pass that skipped it retried
+    /// the same unresolvable board as fast as it could read. Asking for the config reload still
+    /// means the *next* pass reads the config first; it no longer means the rows behind it go
+    /// unread. The two exit tests between the stages (`backend_leafok_loader.c:1157-1160`,
+    /// `:1185-1188`) mean the articles a pass got through are still counted while the user tables
+    /// are left for a pass that runs to the end.
     pub async fn tick(&mut self) {
         if self.reload_config {
             self.reload_config = false;
             Self::report_config_pass(self.load_section_config().await);
         }
 
-        // `section_list_loader.c:1131-1142`: the full rebuild on the first successful pass, a
+        // `backend_leafok_loader.c:1119-1130`: the full rebuild on the first successful pass, a
         // delta on every pass after it.
         let load_all = !self.mail_unread_loaded;
         match self.load_unread_mail_from_db(load_all).await {
@@ -1056,46 +1064,48 @@ impl Loader {
         let now = Instant::now();
         if now >= self.next_users {
             self.next_users = now + USER_LIST_INTERVAL;
+            // `backend_leafok_loader.c:1191-1204`: the clock advances even when a reload fails.
             if let Err(e) = self.reload_roster().await {
-                tracing::warn!("user list reload failed: {e}");
+                tracing::error!("user_list_reload() error: {e}");
             }
             if let Err(e) = self.update_stats().await {
-                tracing::warn!("user statistics update failed: {e}");
+                tracing::error!("user_stat_update() error: {e}");
             }
         }
         if now >= self.next_online {
             self.next_online = now + USER_ONLINE_INTERVAL;
             if let Err(e) = self.reload_online().await {
-                tracing::warn!("online list reload failed: {e}");
+                tracing::error!("user_online_list_reload() error: {e}");
             }
         }
     }
 
-    /// `section_list_loader_launch` (`section_list_loader.c:1049`) minus the `fork()`, which is
+    /// `section_list_loader_launch` (`section_list_loader.c:55`) minus the `fork()`, which is
     /// also why the daemon gives this task the loader that ran [`Loader::initial_load`]: the C
     /// child inherited the parent's `last_article_op_log_mid` along with the rest of its memory,
     /// and the cursor is what lets a pass reach the op log at all.
     ///
-    /// Launching is guarded by `SYS_loader_process_count > 0` (`section_list_loader.c:1066`) and
-    /// sets that count instead of the children's (`:1067`), so the loader is never one of the
+    /// Launching is guarded by `SYS_loader_process_count > 0` (`section_list_loader.c:62`) and
+    /// sets that count instead of the children's (`:72`), so the loader is never one of the
     /// sessions the accept gate counts. [`supervise`] relaunches through this same rule, which is
     /// why a restart continues from the pool's cursor rather than from the head of the log.
     ///
-    /// The C child wakes once a second until the interval has passed since the top of its loop
-    /// (`:1223-1226`), and that wait is the loop's floor: no failed stage shortens it. The task
-    /// sleeps for whatever is left of [`SECTION_LIST_INTERVAL`], which gives the same period, and
-    /// stops when the daemon does.
+    /// The C child wakes once a second until the configured interval has passed since the top of
+    /// its loop (`:146-152`), and that wait is the loop's floor: no failed stage shortens it. The
+    /// task sleeps for whatever is left of `section_list_load_interval`, which gives the same
+    /// period, and stops when the daemon does.
     pub async fn run(mut self) {
         loop {
             let started = Instant::now();
             self.tick().await;
-            // `:1103`, the `while (!SYS_server_exit)` that heads the C loop: the daemon's flag ends
-            // the loader at the stage boundary that skipped the rest of this pass, without waiting
-            // out the interval.
+            // `:141-144`, the `while (!SYS_server_exit)` that heads the C loop: the daemon's flag
+            // ends the loader at the stage boundary that skipped the rest of this pass, without
+            // waiting out the interval.
             if self.state.is_exiting() {
                 break;
             }
-            let rest = SECTION_LIST_INTERVAL.saturating_sub(started.elapsed());
+            let interval = self.state.config().section_list_load_interval.max(0) as u64;
+            let rest = Duration::from_secs(interval).saturating_sub(started.elapsed());
             tokio::select! {
                 _ = tokio::time::sleep(rest) => {}
                 _ = self.state.shutdown() => break,
@@ -1104,7 +1114,7 @@ impl Loader {
     }
 
     /// `user_list_pool_reload(0)`: rebuild the roster and publish it, which is the buffer
-    /// index swap of `user_list.c:738-744` expressed as an [`std::sync::Arc`].
+    /// index swap of `user_list.c:680-682` expressed as an [`std::sync::Arc`].
     pub async fn reload_roster(&self) -> Result<(), LoaderError> {
         let rows = self.state.db.roster().await?;
         self.state.publish_roster(Roster::load(&rows));
@@ -1144,8 +1154,8 @@ impl Loader {
         Ok(())
     }
 
-    /// `load_section_config_from_db(1)` (`section_list_loader.c:195`): the config rows and the digest menus together, as
-    /// `main.c:536` and `net_server.c:1076` ask for it. The loader child's own refresh (`section_list_loader.c:1121`)
+    /// `load_section_config_from_db(1)` (`backend_leafok_loader.c:186`): the config rows and the digest menus together, as
+    /// `main.c:529` and `net_server.c:1103` ask for it. The loader child's own refresh (`section_list_loader.c:121`)
     /// passes `0`, and the port has no second process to keep the halves apart, so one pass does
     /// what C's two did. The master names are read before the board lock: they came back once per
     /// board, inside that board's lock, whose `break` did not release the lock until d7f2f5d, and a
@@ -1153,7 +1163,7 @@ impl Loader {
     /// place, which the next pass tries again.
     pub async fn load_section_config(&self) -> Result<(), LoaderError> {
         let rows = self.state.db.sections().await?;
-        // `section_list_loader.c:237-244` numbers each board's masters `1..=3` in the order the old
+        // `backend_leafok_loader.c:228-235` numbers each board's masters `1..=3` in the order the old
         // per-board query used, so one round trip feeds the merge at `:265-275`.
         let masters = self.state.db.masters().await?;
         let sids = rows.iter().map(|row| row.sid).collect::<Vec<i16>>();
@@ -1165,13 +1175,13 @@ impl Loader {
         Ok(())
     }
 
-    /// `section_list_loader.c:1121-1127`: a config pass answers with exactly one line, the success
-    /// one on the common stream (`log_common("Reload section config successfully")`) and the
-    /// failure one on the error stream.
+    /// `backend_leafok_loader.c:121-128`: a config pass answers with exactly one line, the success
+    /// one on the common stream (`log_common("Reloaded sections")`) and the failure one on the
+    /// error stream.
     fn report_config_pass(result: Result<(), LoaderError>) {
         match result {
-            Ok(()) => tracing::info!("Reload section config successfully"),
-            Err(e) => tracing::warn!("section config reload failed: {e}"),
+            Ok(()) => tracing::info!("Reloaded sections"),
+            Err(e) => tracing::error!("bbs_backend_loader_load_sections(0) error: {e}"),
         }
     }
 
@@ -1184,7 +1194,7 @@ impl Loader {
         );
     }
 
-    /// `load_unread_mail_from_db` (`section_list_loader.c:1019-1045`): rebuild the unread-mail map
+    /// `load_unread_mail_from_db` (`backend_leafok_loader.c:997-1023`): rebuild the unread-mail map
     /// (`mail_unread_load_all`) or merge only the letters past its watermark
     /// (`mail_unread_load_incremental`), then publish the new map. The `Err` string is C's negative
     /// return (`-2` for a query, `-3` for a full table), which the caller reports in
@@ -1501,7 +1511,7 @@ impl Loader {
 }
 
 /// What the daemon does with a loader that stopped on its own
-/// (`net_server.c:836-875`, the branch that reaps the loader pid).
+/// (`net_server.c:835-875`, the branch that reaps the loader pid).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoaderStop {
     /// The daemon is exiting, so the loader was asked to stop and nothing is missing.
@@ -1515,7 +1525,7 @@ pub enum LoaderStop {
 
 /// The rule beside C's `section_list_loader process (%d) exited, status=%d` lines. `since_restart`
 /// is how long the loader that just died had been running since it was last relaunched; `None` is
-/// the state `net_server.c:645` seeds `tm_loader_restart` with, which makes every comparison
+/// the state `net_server.c:644` seeds `tm_loader_restart` with, which makes every comparison
 /// against [`LOADER_RESTART_INTERVAL`] pass — the first death of the daemon's life is always old
 /// enough to repair, because the process had its whole uptime to prove itself.
 pub fn loader_stop_action(exiting: bool, since_restart: Option<Duration>) -> LoaderStop {
@@ -1528,8 +1538,8 @@ pub fn loader_stop_action(exiting: bool, since_restart: Option<Duration>) -> Loa
     }
 }
 
-/// [`Loader::run`] under the reap-and-relaunch rule of `net_server.c:836-875` and the exit wait of
-/// `main.c:626-683`, as one supervising task.
+/// [`Loader::run`] under the reap-and-relaunch rule of `net_server.c:835-875` and the exit wait of
+/// `main.c:584-642`, as one supervising task.
 ///
 /// A loader task that ends on its own has seen the daemon's exit flag, which is C's
 /// `SYS_server_exit` guard and means nothing needs doing. One that panics is the process death C
@@ -1549,7 +1559,7 @@ pub async fn supervise(loader: Loader, root: PathBuf) {
         };
 
         let Some(ended) = ended else {
-            // `main.c:626-651`: the exit flag is the SIGTERM, and a loader stuck in a database
+            // `main.c:585-604`: the exit flag is the SIGTERM, and a loader stuck in a database
             // call is the process that has to be killed. An aborted task runs the `Drop` of its
             // future, so the board write lock it held is handed back the way a dead child's
             // `flock` was released by the kernel.
@@ -1563,7 +1573,7 @@ pub async fn supervise(loader: Loader, root: PathBuf) {
                     .await
                     .is_err()
                 {
-                    // `main.c:646-651`: the last stage of the escalation, where the parent stops
+                    // `main.c:605-609`: the last stage of the escalation, where the parent stops
                     // waiting on a loader that will not come. The task stays aborted-in-place
                     // here rather than reaped, and the flag is what says so at the end.
                     tracing::error!(
@@ -1582,11 +1592,11 @@ pub async fn supervise(loader: Loader, root: PathBuf) {
         match loader_stop_action(state.is_exiting(), last_restart.map(|at| at.elapsed())) {
             LoaderStop::Asked => return,
             LoaderStop::Fatal => {
-                // `net_server.c:858-862`: the code is what tells the parent's tail that a server
+                // `net_server.c:780-784`: the code is what tells the parent's tail that a server
                 // which ran gave up, as opposed to one that never started. C's second `-2` site is
                 // a relaunch that cannot be forked (`818`), which a spawned task has no
                 // equivalent of, and the loader's pool-not-attached line at
-                // `section_list_loader.c:651` has none either: this pool is always attached.
+                // `backend_leafok_loader.c:642` has none either: this pool is always attached.
                 tracing::error!("section_list_loader task exited too quickly. Exiting...");
                 state.server_gave_up(-2);
                 state.exit();

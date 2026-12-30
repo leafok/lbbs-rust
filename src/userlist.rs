@@ -2,26 +2,28 @@
 /* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 //! The two roster pages: who is on now, and who ever registered.
 //!
-//! Port of `src/user_list_display.c`, except for `user_list_search` (`:667-693`), which lives
-//! in [`crate::userinfo`]: the screen `user_list_draw_screen` (`:41-60`), the two row drawers
-//! `user_list_draw_items` (`:63-118`) and `user_online_list_draw_items` (`:121-201`), the page
-//! query `user_list_query_page` (`:205`), the key loop `user_list_select` (`:213-365`) and the
-//! driver `user_list_display` (`:369-541`). The same function serves both menu items,
-//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:436-454`). A page is
+//! Port of `src/user_list_display.c` and `src/user_list_view.c`, except for `user_list_search`
+//! (`user_list_display.c:359-380`), which lives in [`crate::userinfo`]: the screen
+//! `user_list_view_draw_screen` (`user_list_view.c:30-54`), the two row drawers
+//! `user_online_list_draw_items` (`user_list_display.c:36-127`) and `user_list_draw_items` (`:31-34`),
+//! the page query `user_list_view_query_page`
+//! (`user_list_view.c:345-362`), the key loop `user_list_view_select` (`user_list_view.c:159-334`)
+//! and the driver `user_list_display` (`user_list_display.c:219-233`). The same function serves both menu items,
+//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:476-506`). A page is
 //! `screen_list_rows()` rows, and a `KEY_RESIZE` rebuilds the grid around the selected user.
 //!
 //! The queries are already ported: [`crate::roster::Roster::page`] and
-//! [`crate::roster::OnlineList::page`] are `query_user_list` (`user_list.c:1111`) and
-//! `query_user_online_list` (`:1167`), and their `page_count` accessors are `*p_page_count`.
+//! [`crate::roster::OnlineList::page`] are `query_user_list` (`user_list.c:1123`) and
+//! `query_user_online_list` (`user_list.c:1179`), and their `page_count` accessors are `*p_page_count`.
 //!
 //! # Deviations from C
 //!
 //! * The `-2` `user_list_display` returns when a page query fails is `user_list.c`'s
-//!   `user_list_rd_lock()` (`query_user_list` `1126`, `query_user_online_list` `1182`), and
+//!   `user_list_rd_lock()` (`query_user_list` `1139`, `query_user_online_list` `1195`), and
 //!   its `-3` is a row drawer failing, which neither is: both `return 0` unconditionally.
 //!   [`crate::state::AppState::roster`] and [`crate::state::AppState::online`] are `Arc`s a
 //!   reader cannot fail to take and their rows come back owned, so the port has no failure of
-//!   either kind to report — and `menu_proc.c:436-454` drops the code into a `log_error` this
+//!   either kind to report — and `menu_proc.c:476-506` drops the code into a `log_error` this
 //!   module can never reach.
 //! * A `page_id` outside `[0, page_count)` is C's `-3` there, which abandons the screen in the
 //!   middle of its loop. The port reads it as no rows on the same page count
@@ -29,7 +31,7 @@
 //!   inside that range: the only values it assigns are `0`, `page_id - 1`, `page_id + 1` under
 //!   `page_id + 1 < total_page`, and `total_page - 1` guarded by `total_page > 0`.
 //! * C copies the page into two stack arrays of `SCREEN_LIST_ROWS_MAX` `USER_INFO` /
-//!   `USER_ONLINE_INFO` (`:373-374`) and rewrites them in place on every page change. The port
+//!   `USER_ONLINE_INFO` (`user_list_display.c:223`, `229`) and rewrites them in place on every page change. The port
 //!   clones the same rows into a [`Vec`] and replaces the whole `Vec`, which is the same
 //!   snapshot: a user who leaves while the page is shown keeps their row until the next
 //!   refresh.
@@ -40,7 +42,7 @@
 //! * `user_online_update(NULL)` on each accepted key is [`Session::record_activity`], which is
 //!   what the rest of the port uses for the pair of `BBS_last_access_tm = time(NULL)` and the
 //!   refresh.
-//! * `REFRESH_LIST` and `CHANGE_PAGE` are one `case` body in C (`:465-483`); the port keeps
+//! * `REFRESH_LIST` and `CHANGE_PAGE` are one `case` body in C (`user_list_view.c:452-469`); the port keeps
 //!   both names because the key that answers them is worth reading, and matches them together.
 //! * `%*s` of a negative width still pads, by the absolute value: an over-long nickname pushes
 //!   the columns right rather than pulling them left ([`crate::browse::padding`]).
@@ -139,17 +141,17 @@ const KEY_HELP_PREFIX: &str = "返回[\x1b[1;32m←\x1b[0;37m,\x1b[1;32mESC\x1b[
 const KEY_HELP_SUFFIX: &str = "写信[\x1b[1;32mCtrl-P\x1b[0;37m] 加删好友[\x1b[1;32ma/d\x1b[0;37m] 帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m";
 const KEY_HELP_SEARCH: &str = "查找[\x1b[1;32ms\x1b[0;37m] ";
 
-/// Row 3, the column titles (`:44-51`). The friend page uses the registered layout.
+/// Row 3, the column titles (`user_list_view.c:44-51`). The friend page uses the registered layout.
 const ONLINE_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 在线时长 空闲   最后活动            \x1b[m";
 const REGISTERED_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 上次登陆距今    最后活动            \x1b[m";
 
-/// `select_cmd_t` (`:28-38`).
+/// `select_cmd_t` (`include/user_list_view.h:28-38`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ListCmd {
     Exit,
     ViewUser,
     ChangePage,
-    /// `REDRAW_SCREEN` (`:367`), the `KEY_RESIZE` answer.
+    /// `REDRAW_SCREEN` (`user_list_view.c:304-305`), the `KEY_RESIZE` answer.
     RedrawScreen,
     RefreshList,
     ShowHelp,
@@ -391,7 +393,7 @@ impl View {
                     if self.selected <= 0 {
                         if self.page_id > 0 {
                             self.page_id -= 1;
-                            // `user_list_display.c:274`: the last row of the page above, one screen tall.
+                            // `user_list_view.c:218-221`: the last row of the page above, one screen tall.
                             self.selected = term.list_rows() as i32 - 1;
                         } else if matches!(ch, KEY_UP | KEY_LOWER_K) {
                             // Rotate to the tail of the list.
@@ -480,8 +482,8 @@ impl View {
     }
 }
 
-/// `user_list_display` (`user_list_view.c:364`), reached as `list_online_user` and
-/// `list_user` (`menu_proc.c:436-454`), which is the same call with the other layout.
+/// `user_list_display` (`user_list_display.c:219-233`), reached as `list_online_user` and
+/// `list_user` (`menu_proc.c:476-506`), which is the same call with the other layout.
 pub async fn user_list_display(term: &mut Terminal, session: &mut Session, online_user: bool) {
     display_mode(
         term,

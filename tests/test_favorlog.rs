@@ -106,6 +106,29 @@ fn a_full_increment_reports_itself_before_the_next_toggle() {
     );
 }
 
+/// v1.15.0 (`article_favor.c:245-258`): the flush that makes room is skipped when the aid
+/// already sits in the increment — and a detached handle proves the split, because any
+/// statement on it fails instead of writing.
+#[tokio::test]
+async fn a_full_increment_flushes_only_for_an_aid_it_does_not_hold() {
+    let config = crate::config::Config::default();
+    let db = Db::detached(&config.db);
+
+    let mut favor = starred(&[]);
+    favor.inc.extend(1..=MAX_FAVOR_AID_INC_CNT as i32);
+
+    assert_eq!(
+        favor.mark(&db, 500, false).await.unwrap(),
+        Marked::Cancelled
+    );
+    assert_eq!(favor.pending(), MAX_FAVOR_AID_INC_CNT - 1);
+
+    let mut favor = favor;
+    favor.inc.push(500);
+    favor.inc.sort_unstable();
+    assert!(favor.mark(&db, 999_999, true).await.is_err());
+}
+
 #[test]
 fn a_guest_has_nothing_to_write() {
     let mut favor = FavorLog::anonymous();

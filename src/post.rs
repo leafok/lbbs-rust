@@ -17,7 +17,7 @@
 //!
 //! * The arena fields `article_del` needs are copied into [`Deletable`] by the caller: a board
 //!   guard cannot be held across the `.await`s of the transaction.
-//! * `article_modify` sends its `UPDATE bbs SET CID = …` twice (`article_post.c:591` re-runs the
+//! * `article_modify` sends its `UPDATE bbs SET CID = …` twice (`backend_leafok_article.c:376` re-runs the
 //!   same `sql` under an "Update content error" label). The port sends it once — the statement is
 //!   idempotent and the second copy is a leftover.
 //! * Titles and bodies are bound as SQL parameters instead of going through `db_escape_string`
@@ -26,13 +26,13 @@
 //!   therefore cannot change the statement, and a long one cannot lose bytes either.
 //! * `time(&now)` + `localtime_r` for the modification stamp uses the session's zone the same
 //!   way C uses the server's; both format through `strftime`, so the string is the host's.
-//! * The footers are measured with what `snprintf` *would* have written. `article_modify` still
-//!   appends its stamp into a fixed `LINE_BUFFER_LEN` (`article_post.c:507`) and adds the return value to
-//!   `len_content`, so a stamp cut short leaves the length past the body; `article_post` (`article_post.c:243-249`)
-//!   and `article_reply` (`:article_post.c:981-987`) size the write to the room that is left, and a2f6c10 clamps
-//!   their counter back to the buffer. The port hands each footer the room that is actually left.
-//! * `get_data` returns `-1` when the reader goes away, and the title trimming that follows it
-//!   writes its terminator at `title_input[-1]` (`article_post.c:124`). The port returns from the flow.
+//! * The footers are no longer written where they are measured. v1.15.0 moved both writes into the
+//!   leafok backend, sized to the room that is left: the modify stamp at `backend_leafok_article.c:306-308`,
+//!   recounted with `strlen` after it, and the signature `article_post` and `article_reply` share at
+//!   `backend_leafok_article.c:187-196`, whose over-count a2f6c10 clamps back to the buffer. The port
+//!   hands each footer the room it held back (`article_post.c:377`) and counts what is really there.
+//! * `get_data` returns `-1` when the reader goes away; C leaves the loop before the title trimming
+//!   that would write its terminator at `title_input[-1]` (`article_post.c:122-135`). The port returns from the flow.
 //! * `article_post` and `article_modify` return C's `-1` (an allocation that did not happen, a
 //!   body that did not fit the buffer) as `Ok(false)`: the callers log the difference and the
 //!   screen is the same either way.
@@ -41,7 +41,6 @@ use crate::board::Article;
 use crate::db;
 use crate::editor;
 use crate::lml;
-use crate::loader::SECTION_LIST_INTERVAL;
 use crate::paths::{LINE_BUFFER_LEN, MAX_USER_IDLE_TIME};
 use crate::privilege::{S_GETEXP, S_POST};
 use crate::screen;
@@ -108,7 +107,52 @@ pub async fn article_del(
         return Ok(false);
     }
 
-    let (m_del, exp_change, op_kind) = delete_cost(&target, session.privs.uid);
+    // `article_del.c:77-103`: one screen per backend outcome, and the leafok backend never fills
+    // its `err` buffer, so the ": %s" variants of the failure line are phpbb-only.
+    match delete_transaction(session, &target).await {
+        Err(e) => {
+            failure_screen(term, "删除失败").await;
+            Err(e)
+        }
+        Ok(DelOutcome::Refused) => {
+            notice(term, "该文章已被删除，请稍后刷新列表。").await;
+            Ok(false)
+        }
+        Ok(DelOutcome::Excerption) => {
+            notice(term, "该文章无法被删除，请联系版主。").await;
+            Ok(false)
+        }
+        Ok(DelOutcome::Deleted) => {
+            notice(
+                term,
+                &format!(
+                    "删除成功，请在{}秒后刷新列表。",
+                    session.state.config().section_list_load_interval
+                ),
+            )
+            .await;
+            Ok(true)
+        }
+    }
+}
+
+/// The three non-error outcomes of `backend_leafok_delete_article`, named for the
+/// `BBS_BACKEND_RESULT_*` constants (`backend.h:19-22`) C maps them to.
+enum DelOutcome {
+    Refused,
+    Excerption,
+    Deleted,
+}
+
+/// `backend_leafok_delete_article` (`backend_leafok_article.c:382-552`): the locked-status check
+/// and the whole delete transaction; an `Err` is C's `BBS_BACKEND_RESULT_ERROR`, for which
+/// `article_del` shows the red failure screen and the caller logs. C rolls the transaction back
+/// explicitly (`:544-546`); dropping `tx` does the same here.
+async fn delete_transaction(
+    session: &mut Session,
+    target: &Deletable,
+) -> Result<DelOutcome, sqlx::Error> {
+    let (m_del, exp_change, op_kind) = delete_cost(target, session.privs.uid);
     let mut tx = session.state.db.begin().await?;
 
     let status = db::lock_article_status(&mut tx, target.aid).await?;
@@ -121,14 +165,12 @@ pub async fn article_del(
 
     if !visible {
         drop(tx);
-        notice(term, "该文章已被删除，请稍后刷新列表。").await;
-        return Ok(false);
+        return Ok(DelOutcome::Refused);
     }
 
     if excerption {
         drop(tx);
-        notice(term, "该文章无法被删除，请联系版主。").await;
-        return Ok(false);
+        return Ok(DelOutcome::Excerption);
     }
 
     db::hide_thread(&mut tx, target.aid, m_del).await?;
@@ -167,16 +209,7 @@ pub async fn article_del(
 
     tx.commit().await?;
 
-    notice(
-        term,
-        &format!(
-            "删除成功，请在{}秒后刷新列表。",
-            SECTION_LIST_INTERVAL.as_secs()
-        ),
-    )
-    .await;
-
-    Ok(true)
+    Ok(DelOutcome::Deleted)
 }
 
 /// The experience a digest change bills, read off the row the transaction holds
@@ -216,7 +249,7 @@ pub async fn display_article_meta(term: &mut Terminal, session: &Session, aid: i
 /// `article_excerption_set` (`article_op.c:115-338`): put an article into the 精华 digest, or take
 /// it back out. The caller hands over the toggle it read off the list, which is what C's `x` handler
 /// does with `article_excerption_of(p_articles[selected_index])`
-/// (`section_list_display.c:1451-1452`).
+/// (`section_list_display.c:1466-1467`).
 ///
 /// Nothing is drawn. C runs this between two repaints of the list, and the marker on the row is
 /// the whole response — including the silence of an article that already carried the flag.
@@ -317,16 +350,16 @@ pub async fn article_excerption_set(
 /// `TITLE_INPUT_MAX_LEN` (`article_post.c:33`): the display columns the title prompt holds.
 const TITLE_INPUT_MAX_LEN: usize = 72;
 
-/// `char title_input[BBS_article_title_max_len + 1]` (`article_post.c:44`).
+/// `char title_input[BBS_article_title_max_len + 1]` (`article_post.c:40`).
 const TITLE_POST_BUF_LEN: usize = crate::paths::ARTICLE_TITLE_MAX_LEN + 1;
 
-/// `char title_input[BBS_article_title_max_len + sizeof("Re: ")]` (`article_post.c:649`). The
+/// `char title_input[BBS_article_title_max_len + sizeof("Re: ")]` (`article_post.c:436`). The
 /// array the reply title is typed into is sized with the *string literal*, whose `sizeof` counts
 /// its terminator, so a reply keeps the four prefix columns and the terminator byte a new post
 /// has: 165, not 164.
 const TITLE_REPLY_BUF_LEN: usize = crate::paths::ARTICLE_TITLE_MAX_LEN + "Re: ".len() + 1;
 
-/// `article_post` (`article_post.c:37-312`): a new root article, from the title menu through
+/// `article_post` (`article_post.c:37-269`): a new root article, from the title menu through
 /// [`editor::editor_display`] to one transaction. `Ok(true)` is C's `ret = 1`, which is what
 /// tells the board list to re-query the page; anything that left the database alone — the
 /// permission refusal, a cancel, a disconnect or a timeout — is `Ok(false)`.
@@ -510,59 +543,68 @@ pub async fn article_post(
 
     session.state.badwords().mask(&mut content, b'*');
 
-    if sign_id > 0 {
-        let slot = match sign_id {
-            1 => db::SignSlot::One,
-            2 => db::SignSlot::Two,
-            _ => db::SignSlot::Three,
-        };
-        if let Some(sign) = session.state.db.signature(session.privs.uid, slot).await? {
-            let tail = format!("\n\n--\n{sign}\n");
-            let room = lml::ARTICLE_CONTENT_MAX_LEN
-                .saturating_sub(1)
-                .saturating_sub(content.len());
-            content.extend_from_slice(&tail.as_bytes()[..tail.len().min(room)]);
+    // `backend_leafok_submit_article` (`backend_leafok_article.c:128-248`): the sign lookup moved
+    // into the backend with the rest of the write, and v1.15.0 gives its failure the red screen.
+    let submitted = async {
+        if sign_id > 0 {
+            let slot = match sign_id {
+                1 => db::SignSlot::One,
+                2 => db::SignSlot::Two,
+                _ => db::SignSlot::Three,
+            };
+            if let Some(sign) = session.state.db.signature(session.privs.uid, slot).await? {
+                let tail = format!("\n\n--\n{sign}\n");
+                let room = lml::ARTICLE_CONTENT_MAX_LEN
+                    .saturating_sub(1)
+                    .saturating_sub(content.len());
+                content.extend_from_slice(&tail.as_bytes()[..tail.len().min(room)]);
+            }
         }
+
+        let content_display_length = text::display_width(&content, true, fixed) as i32;
+
+        let mut tx = session.state.db.begin().await?;
+
+        // A new post has no `AID` yet, so the body goes in attached to `0` and is linked back
+        // after the article row exists.
+        let cid = db::insert_content(&mut tx, 0, &content).await?;
+
+        let row = db::NewArticleRow {
+            sid,
+            tid: 0,
+            uid: session.privs.uid,
+            username: session.username.clone(),
+            nickname: session.nickname.clone(),
+            title: String::from_utf8_lossy(&title).into_owned(),
+            cid,
+            transship,
+            reply_note,
+            exp: session.exp,
+            length: content_display_length,
+            ip: session.hostaddr.clone(),
+        };
+        let aid = db::insert_article(&mut tx, &row).await?;
+        db::link_content(&mut tx, aid, cid).await?;
+
+        if session.privs.checkpriv(sid, S_GETEXP) {
+            db::add_exp(&mut tx, session.privs.uid, if transship { 5 } else { 15 }).await?;
+        }
+
+        db::log_article_op(&mut tx, aid, session.privs.uid, 'A', &session.hostaddr).await?;
+
+        tx.commit().await
     }
-
-    let content_display_length = text::display_width(&content, true, fixed) as i32;
-
-    let mut tx = session.state.db.begin().await?;
-
-    // A new post has no `AID` yet, so the body goes in attached to `0` and is linked back
-    // after the article row exists.
-    let cid = db::insert_content(&mut tx, 0, &content).await?;
-
-    let row = db::NewArticleRow {
-        sid,
-        tid: 0,
-        uid: session.privs.uid,
-        username: session.username.clone(),
-        nickname: session.nickname.clone(),
-        title: String::from_utf8_lossy(&title).into_owned(),
-        cid,
-        transship,
-        reply_note,
-        exp: session.exp,
-        length: content_display_length,
-        ip: session.hostaddr.clone(),
-    };
-    let aid = db::insert_article(&mut tx, &row).await?;
-    db::link_content(&mut tx, aid, cid).await?;
-
-    if session.privs.checkpriv(sid, S_GETEXP) {
-        db::add_exp(&mut tx, session.privs.uid, if transship { 5 } else { 15 }).await?;
+    .await;
+    if let Err(e) = submitted {
+        failure_screen(term, "发送失败").await;
+        return Err(e);
     }
-
-    db::log_article_op(&mut tx, aid, session.privs.uid, 'A', &session.hostaddr).await?;
-
-    tx.commit().await?;
 
     notice(
         term,
         &format!(
             "发送完成，新文章通常会在{}秒后可见",
-            SECTION_LIST_INTERVAL.as_secs()
+            session.state.config().section_list_load_interval
         ),
     )
     .await;
@@ -570,11 +612,11 @@ pub async fn article_post(
     Ok(true)
 }
 
-/// `article_modify` (`article_post.c:314-640`): an author's rewrite of their own article.
+/// `article_modify` (`article_post.c:271-431`): an author's rewrite of their own article.
 /// The body is read out of the database, stripped of its control sequences, edited, and stored
 /// as a new `bbs_content` row that the article is pointed at.
 ///
-/// `reply_note` starts from the article's own setting (`:404`) and the `(N)` key flips it as
+/// `reply_note` starts from the article's own setting (`:305-306`) and the `(N)` key flips it as
 /// often as the user likes before saving; the saved row gets whichever way it is left.
 pub async fn article_modify(
     term: &mut Terminal,
@@ -661,27 +703,38 @@ pub async fn article_modify(
         text::tz_colon(&now.format("%z").to_string())
     );
     let tail = format!("\n--\n※ 作者已于 {stamp} 修改本文※\n");
-    // C appends through `snprintf(…, LINE_BUFFER_LEN, …)` and then adds the value it *would*
-    // have written, so a footer that did not fit leaves the length past the buffer. The port
-    // caps the footer at the same 1023 bytes and counts the bytes that are really there.
+    // v1.15.0 C writes the footer into the space left in the content buffer
+    // (`backend_leafok_article.c:306-308`) and re-reads the length with `strlen`, so a footer
+    // that did not fit is simply truncated. The port caps the footer at 1023 bytes and counts
+    // the bytes that are really there.
     content.extend_from_slice(&tail.as_bytes()[..tail.len().min(LINE_BUFFER_LEN - 1)]);
 
     let content_display_length = text::display_width(&content, true, fixed) as i32;
 
-    let mut tx = session.state.db.begin().await?;
+    // `backend_leafok_update_article` (`backend_leafok_article.c:249-380`): v1.15.0 answers a
+    // failed write with the red screen instead of only the caller's log line. Its `REFUSED` arm,
+    // `该主题已锁定，无法编辑`, cannot fire for leafok, which never returns it.
+    let updated = async {
+        let mut tx = session.state.db.begin().await?;
 
-    // The modified body is a new row, pointed at the article that already exists (`:599`).
-    let new_cid = db::insert_content(&mut tx, aid, &content).await?;
-    db::apply_edit(&mut tx, aid, new_cid, content_display_length, reply_note).await?;
-    db::log_article_op(&mut tx, aid, session.privs.uid, 'M', &session.hostaddr).await?;
+        // The modified body is a new row, pointed at the article that already exists (`:599`).
+        let new_cid = db::insert_content(&mut tx, aid, &content).await?;
+        db::apply_edit(&mut tx, aid, new_cid, content_display_length, reply_note).await?;
+        db::log_article_op(&mut tx, aid, session.privs.uid, 'M', &session.hostaddr).await?;
 
-    tx.commit().await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(e) = updated {
+        failure_screen(term, "修改失败").await;
+        return Err(e);
+    }
 
     notice(
         term,
         &format!(
             "修改完成，新内容通常会在{}秒后可见",
-            SECTION_LIST_INTERVAL.as_secs()
+            session.state.config().section_list_load_interval
         ),
     )
     .await;
@@ -715,9 +768,9 @@ impl From<&Article> for Quoted {
     }
 }
 
-/// `article_reply` (`article_post.c:642-1051`): a reply to a listed article, with the original
+/// `article_reply` (`article_post.c:433-734`): a reply to a listed article, with the original
 /// quoted into the editor. The thread root is the `tid` when there is one, and that is the
-/// article whose `lock` flag refuses the reply (`:694-732`).
+/// article whose `lock` flag refuses the reply (`article_post.c:500-507` via `backend_leafok_article.c:64-65`).
 pub async fn article_reply(
     term: &mut Terminal,
     session: &mut Session,
@@ -952,86 +1005,95 @@ pub async fn article_reply(
 
     session.state.badwords().mask(&mut content, b'*');
 
-    if sign_id > 0 {
-        let slot = match sign_id {
-            1 => db::SignSlot::One,
-            2 => db::SignSlot::Two,
-            _ => db::SignSlot::Three,
-        };
-        if let Some(sign) = session.state.db.signature(session.privs.uid, slot).await? {
-            let tail = format!("\n\n--\n{sign}\n");
-            let room = lml::ARTICLE_CONTENT_MAX_LEN
-                .saturating_sub(1)
-                .saturating_sub(content.len());
-            content.extend_from_slice(&tail.as_bytes()[..tail.len().min(room)]);
+    // `backend_leafok_submit_article` (`backend_leafok_article.c:128-248`) with `p_reply_to` set:
+    // v1.15.0 gives a failed write the red screen before returning `-1`.
+    let submitted = async {
+        if sign_id > 0 {
+            let slot = match sign_id {
+                1 => db::SignSlot::One,
+                2 => db::SignSlot::Two,
+                _ => db::SignSlot::Three,
+            };
+            if let Some(sign) = session.state.db.signature(session.privs.uid, slot).await? {
+                let tail = format!("\n\n--\n{sign}\n");
+                let room = lml::ARTICLE_CONTENT_MAX_LEN
+                    .saturating_sub(1)
+                    .saturating_sub(content.len());
+                content.extend_from_slice(&tail.as_bytes()[..tail.len().min(room)]);
+            }
         }
-    }
 
-    let content_display_length = text::display_width(&content, true, fixed) as i32;
+        let content_display_length = text::display_width(&content, true, fixed) as i32;
 
-    let mut tx = session.state.db.begin().await?;
+        let mut tx = session.state.db.begin().await?;
 
-    let cid = db::insert_content(&mut tx, 0, &content).await?;
+        let cid = db::insert_content(&mut tx, 0, &content).await?;
 
-    let row = db::NewArticleRow {
-        sid,
-        tid: root_aid,
-        uid: session.privs.uid,
-        username: session.username.clone(),
-        nickname: session.nickname.clone(),
-        title: String::from_utf8_lossy(&title).into_owned(),
-        cid,
-        transship: false,
-        reply_note,
-        exp: session.exp,
-        length: content_display_length,
-        ip: session.hostaddr.clone(),
-    };
-    let aid = db::insert_article(&mut tx, &row).await?;
+        let row = db::NewArticleRow {
+            sid,
+            tid: root_aid,
+            uid: session.privs.uid,
+            username: session.username.clone(),
+            nickname: session.nickname.clone(),
+            title: String::from_utf8_lossy(&title).into_owned(),
+            cid,
+            transship: false,
+            reply_note,
+            exp: session.exp,
+            length: content_display_length,
+            ip: session.hostaddr.clone(),
+        };
+        let aid = db::insert_article(&mut tx, &row).await?;
 
-    db::touch_topic(
-        &mut tx,
-        root_aid,
-        session.privs.uid,
-        &session.username,
-        &session.nickname,
-    )
-    .await?;
-    db::link_content(&mut tx, aid, cid).await?;
-
-    // Both the thread root and the article that was replied to ask to be told, unless they are
-    // the reader themself.
-    let notice_uids =
-        db::reply_notice_uids(&mut tx, target.tid, target.aid, session.privs.uid).await?;
-    let message = format!(
-        "有人回复了您所发表/回复的文章，快来[article {aid}]看看[/article]《{}》吧！\n",
-        String::from_utf8_lossy(&title)
-    );
-    let message = crate::board::trunc_bytes(&message, MSG_MAX_LEN - 1);
-    for to_uid in notice_uids {
-        db::insert_message(
+        db::touch_topic(
             &mut tx,
-            session.config.sys_id,
-            to_uid,
-            &message,
-            &session.hostaddr,
+            root_aid,
+            session.privs.uid,
+            &session.username,
+            &session.nickname,
         )
         .await?;
+        db::link_content(&mut tx, aid, cid).await?;
+
+        // Both the thread root and the article that was replied to ask to be told, unless they are
+        // the reader themself.
+        let notice_uids =
+            db::reply_notice_uids(&mut tx, target.tid, target.aid, session.privs.uid).await?;
+        let message = format!(
+            "有人回复了您所发表/回复的文章，快来[article {aid}]看看[/article]《{}》吧！\n",
+            String::from_utf8_lossy(&title)
+        );
+        let message = crate::board::trunc_bytes(&message, MSG_MAX_LEN - 1);
+        for to_uid in notice_uids {
+            db::insert_message(
+                &mut tx,
+                session.config.sys_id,
+                to_uid,
+                &message,
+                &session.hostaddr,
+            )
+            .await?;
+        }
+
+        if session.privs.checkpriv(sid, S_GETEXP) {
+            db::add_exp(&mut tx, session.privs.uid, 3).await?;
+        }
+
+        db::log_article_op(&mut tx, aid, session.privs.uid, 'A', &session.hostaddr).await?;
+
+        tx.commit().await
     }
-
-    if session.privs.checkpriv(sid, S_GETEXP) {
-        db::add_exp(&mut tx, session.privs.uid, 3).await?;
+    .await;
+    if let Err(e) = submitted {
+        failure_screen(term, "发送失败").await;
+        return Err(e);
     }
-
-    db::log_article_op(&mut tx, aid, session.privs.uid, 'A', &session.hostaddr).await?;
-
-    tx.commit().await?;
 
     notice(
         term,
         &format!(
             "发送完成，新文章通常会在{}秒后可见",
-            SECTION_LIST_INTERVAL.as_secs()
+            session.state.config().section_list_load_interval
         ),
     )
     .await;
@@ -1102,6 +1164,13 @@ async fn notice(term: &mut Terminal, message: &str) {
         tracing::error!("io_flush() error: {err}");
     }
     screen::press_any_key(term).await;
+}
+
+/// v1.15.0's red failure screen, once per submit path: `clearscr(); moveto(1, 1);` and
+/// `\033[1;31m发送失败\033[m` / `修改失败` / `删除失败`, with a `: %s` tail only when the
+/// backend filled its error buffer — which leafok never does (`backend_leafok_article.c:244`).
+async fn failure_screen(term: &mut Terminal, message: &str) {
+    notice(term, &format!("\x1b[1;31m{message}\x1b[m")).await;
 }
 
 #[cfg(test)]

@@ -131,16 +131,16 @@ pub enum Decoded {
     Retry,
 }
 
-/// `KEY_SEQ_LEN_MAX` (`io.c:962`): the longest escape body C keeps for a continuation.
+/// `KEY_SEQ_LEN_MAX` (`io.c:998`): the longest escape body C keeps for a continuation.
 const KEY_SEQ_LEN_MAX: usize = 8;
 
-/// `key_seq_is_final_byte` (`io.c:1055-1059`): the byte that closes a control sequence, known
+/// `key_seq_is_final_byte` (`io.c:1092-1096`): the byte that closes a control sequence, known
 /// or not.
 fn is_final_byte(c: u8) -> bool {
     (0x40..=0x7e).contains(&c)
 }
 
-/// `key_seq_discard` (`io.c:1013-1026`): the tail of a sequence that matched no known key.
+/// `key_seq_discard` (`io.c:1047-1052`): the tail of a sequence that matched no known key.
 ///
 /// A sequence can be split over reads, so a discard that was still running when the previous
 /// read ended keeps dropping bytes into this one — otherwise the payload of a fragmented mouse
@@ -158,7 +158,7 @@ pub struct Discard {
     pub started: bool,
 }
 
-/// `key_seq_viable` (`io.c:1026-1053`): whether the bytes after an escape can still become one of
+/// `key_seq_viable` (`io.c:1063-1088`): whether the bytes after an escape can still become one of
 /// the keys [`esc_sequence`] knows. A byte outside the grammar makes the sequence dead, and
 /// both C and the port drop everything through it rather than wait for bytes that can only
 /// make it deader.
@@ -426,7 +426,7 @@ pub fn decode(buf: &[u8], discard: &mut Discard) -> Decoded {
                 idx += 1;
                 continue;
             }
-            // `ESC ESC`: the escaped ESC itself (`io.c:1444-1451`).
+            // `ESC ESC`: the escaped ESC itself (`io.c:1498-1500`).
             return Decoded::Esc(KEY_ESC, idx + 1);
         }
         in_esc = false;
@@ -462,7 +462,7 @@ pub fn decode(buf: &[u8], discard: &mut Discard) -> Decoded {
         }
 
         // A plain byte: `igetch` folds a line feed into a carriage return and the trailing
-        // `KEY_BACKSPACE -> BACKSPACE` (`io.c:1943-1947`) is applied here.
+        // `KEY_BACKSPACE -> BACKSPACE` (`io.c:1995-1997`) is applied here.
         if c == b'\n' {
             return Decoded::Key(CR, idx + 1);
         }

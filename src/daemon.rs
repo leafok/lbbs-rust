@@ -4,7 +4,7 @@
 //! `init_daemon()` from `src/init.c`.
 //!
 //! The C entry parses its arguments through a table of option descriptors, each with a handler
-//! that either sets a flag or prints something and exits (`main.c:70-79`):
+//! that either sets a flag or prints something and exits (`main.c:71-81`):
 //!
 //! ```text
 //! -f  --foreground        Run in foreground
@@ -18,7 +18,7 @@
 //!     --log-dir DIR       Log directory [log]
 //! ```
 //!
-//! A value-taking option consumes the next argument as its directory (`main.c:261`); a missing,
+//! A value-taking option consumes the next argument as its directory (`main.c:259`); a missing,
 //! empty, or `FILE_PATH_LEN`-long one is an argument error. Everything else is an error:
 //! `Invalid arguments`, the usage block, and exit code 1. The handlers run in argument order,
 //! so `bbsd -h -f` prints the usage and leaves before the `-f` is ever seen.
@@ -28,7 +28,7 @@
 //! two steps cannot be copied literally:
 //!
 //! * `setlocale(LC_ALL, "en_US.UTF-8")` is kept as [`apply_locale`], because C's startup
-//!   refuses to run without that locale (`main.c:293-298`) and the port keeps the same startup
+//!   refuses to run without that locale (`main.c:289-294`) and the port keeps the same startup
 //!   contract. Since v1.14 the article cache header formats its UTC offset numerically rather
 //!   than through libc's `strftime("%c %Z")`, so the locale no longer changes any server output.
 //!   Every string the port writes is UTF-8 bytes it never hands to libc.
@@ -36,8 +36,8 @@
 //!   target architecture without the `on Nov 19 2026 09:41:02` tail.
 //!
 //! Once the startup directories exist, the daemon takes the install-directory lock
-//! ([`instance_lock`], `main.c:395-427`) before it touches anything a running instance of the same
-//! directory also owns, and releases it on the way out (`main.c:734-735`).
+//! ([`instance_lock`], `main.c:391-423`) before it touches anything a running instance of the same
+//! directory also owns, and releases it on the way out (`main.c:655-656`).
 
 use std::io::Write;
 #[cfg(unix)]
@@ -46,12 +46,12 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-/// What `arg_usage()` prints as the program name (`main.c:102`): the literal string, not
+/// What `arg_usage()` prints as the program name (`main.c:103`): the literal string, not
 /// `argv[0]`, so a call through a path or a symlink still reads the way the C help does. The
-/// server root, by contrast, really is derived from `argv[0]` (`main.c:279-282`).
+/// server root, by contrast, really is derived from `argv[0]` (`main.c:275-278`).
 pub const PROG_NAME: &str = "bbsd";
 
-/// One row of `arg_options` (`main.c:70-79`): the spellings, the description, whether the option
+/// One row of `arg_options` (`main.c:71-81`): the spellings, the description, whether the option
 /// consumes the next argument as a directory (`takes_value`), and the handler it drives.
 pub struct OptionSpec {
     pub short: &'static str,
@@ -60,7 +60,7 @@ pub struct OptionSpec {
     pub takes_value: bool,
 }
 
-/// `arg_options` (`main.c:70-79`), in order and with the same descriptions.
+/// `arg_options` (`main.c:71-81`), in order and with the same descriptions.
 pub const OPTIONS: [OptionSpec; 9] = [
     OptionSpec {
         short: "-f",
@@ -134,7 +134,7 @@ pub enum Args {
 }
 
 /// The flags the C globals `daemon_service`, `std_log_redir` and `error_log_redir` held, plus the
-/// three directories `BBS_config_dir` / `BBS_data_dir` / `BBS_log_dir` (`common.c:158-160`)
+/// three directories `BBS_config_dir` / `BBS_data_dir` / `BBS_log_dir` (`common.c:162-164`)
 /// carry once an option sets one.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Flags {
@@ -160,7 +160,7 @@ impl Args {
     }
 }
 
-/// `arg_dir_set()` (`main.c:197-205`): a directory argument must be present, non-empty, and
+/// `arg_dir_set()` (`main.c:199-207`): a directory argument must be present, non-empty, and
 /// shorter than `FILE_PATH_LEN`; anything else is `arg_error()`.
 fn dir_value(argv: &[String], at: usize) -> Result<String, ()> {
     let value = argv.get(at + 1).map(String::as_str);
@@ -172,8 +172,8 @@ fn dir_value(argv: &[String], at: usize) -> Result<String, ()> {
     }
 }
 
-/// `main.c:248-270`: the two nested scans, with the handlers applied as they are matched and a
-/// value-taking option consuming the next argument (`main.c:261`).
+/// `main.c:244-266`: the two nested scans, with the handlers applied as they are matched and a
+/// value-taking option consuming the next argument (`main.c:259`).
 pub fn parse(argv: &[String]) -> Args {
     let mut flags = Flags::default();
 
@@ -265,7 +265,7 @@ pub fn compile_config() -> String {
     format!("{}\n{}", app_info(), compile_flags())
 }
 
-/// The six configure answers shared by `bbsd` and `innbbsd` (`main.c:150-195`,
+/// The six configure answers shared by `bbsd` and `innbbsd` (`main.c:152-197`,
 /// `innbbsd_main.c:148-193`).
 pub fn compile_flags() -> String {
     let mut out = String::new();
@@ -322,7 +322,7 @@ fn flag_line(key: &str, value: &str) -> String {
     out
 }
 
-/// `main.c:278-291`: `chdir(dirname(argv[0]))` and then `chdir("..")`.
+/// `main.c:274-287`: `chdir(dirname(argv[0]))` and then `chdir("..")`.
 ///
 /// The daemon loads every path relative to the server root, which the C executable assumes is
 /// one level above the directory it was started from.
@@ -370,7 +370,7 @@ pub fn enter_server_root(argv0: &str) -> Result<PathBuf, RootError> {
     Ok(root.canonicalize().unwrap_or(root))
 }
 
-/// `main.c:293-298`: the locale C installs, and refuses to start without. It is the locale
+/// `main.c:289-294`: the locale C installs, and refuses to start without. It is the locale
 /// libc's `strftime` writes an article cache header in, which is the one place the port hands a
 /// formatted string rather than a byte it copied.
 #[cfg(unix)]
@@ -461,12 +461,12 @@ unsafe fn fork() -> Result<i32, DaemonError> {
 }
 
 /// The descriptor of the install-directory lock, the port of the `bbsd_lock_fd` static
-/// (`common.c:218-222`). C caches it so one process can ask twice (`common.c:234-237`); the port
+/// (`common.c:222-226`). C caches it so one process can ask twice (`common.c:238-241`); the port
 /// caches the `File` that owns it, so closing — and with it releasing — happens when the slot is
 /// emptied or the process leaves.
 static INSTANCE_LOCK: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 
-/// `main.c:400-424`: the two refusals are picked by the `errno` the lock call leaves behind.
+/// `main.c:396-420`: the two refusals are picked by the `errno` the lock call leaves behind.
 #[derive(Debug)]
 pub enum InstanceLockError {
     /// Another `bbsd` of this install directory holds it. C reports `EWOULDBLOCK`; the port keeps
@@ -500,7 +500,7 @@ impl std::fmt::Display for InstanceLockError {
 impl std::error::Error for InstanceLockError {}
 
 impl InstanceLockError {
-    /// `main.c:408-419`: the contended refusal names the directory it could not take, and falls
+    /// `main.c:404-415`: the contended refusal names the directory it could not take, and falls
     /// back to `"?"` when even the current one cannot be read.
     fn contended(errno: i32) -> Self {
         let install_dir = std::env::current_dir()
@@ -511,7 +511,7 @@ impl InstanceLockError {
 }
 
 /// Open `path` and take its non-blocking exclusive lock, the body of `bbsd_instance_lock()`
-/// (`common.c:239-261`). The caller owns the returned descriptor: closing it is the release.
+/// (`common.c:243-265`). The caller owns the returned descriptor: closing it is the release.
 ///
 /// `flock` is per open file description, so a second handle to the same file within one process
 /// contends exactly as another process would — which is what makes `acquire_instance_lock` the
@@ -554,7 +554,7 @@ pub fn acquire_instance_lock(path: &Path) -> Result<std::fs::File, InstanceLockE
     }
 }
 
-/// `bbsd_instance_lock()` (`common.c:224-262`), for the daemon that takes the directory once at
+/// `bbsd_instance_lock()` (`common.c:228-266`), for the daemon that takes the directory once at
 /// startup and keeps it until it exits. `install_dir` is the server root, so the lock sits next to
 /// the pool anchors like C's relative `VAR_BBSD_LOCK` does.
 pub fn instance_lock(install_dir: &Path) -> Result<(), InstanceLockError> {
@@ -567,9 +567,9 @@ pub fn instance_lock(install_dir: &Path) -> Result<(), InstanceLockError> {
     Ok(())
 }
 
-/// `bbsd_instance_unlock()` (`common.c:264-274`): drop this process' reference, idempotent.
+/// `bbsd_instance_unlock()` (`common.c:268-278`): drop this process' reference, idempotent.
 /// Anything that inherited the descriptor keeps the lock until it is gone, which is the note the C
-/// parent carries at `main.c:734`.
+/// parent carries at `main.c:655`.
 pub fn instance_unlock() {
     let mut slot = INSTANCE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     *slot = None;
@@ -582,9 +582,9 @@ pub fn print_stderr(text: &str) {
     let _ = stderr.flush();
 }
 
-/// `main.c:739-748`, the tail of a run that *did* reach the accept loop and then gave up: C keeps
+/// `main.c:701-710`, the tail of a run that *did* reach the accept loop and then gave up: C keeps
 /// `net_server`'s code because the server failure is not a refusal to start, and says so on both
-/// the error stream and stderr. `main.c:772` still answers `1`, so a supervisor restarts.
+/// the error stream and stderr. `main.c:734` still answers `1`, so a supervisor restarts.
 pub fn server_failure(status: i32, error_log_on_console: bool) {
     tracing::error!("Main process exit after the socket server returned ({status})");
     if !error_log_on_console {
@@ -595,18 +595,18 @@ pub fn server_failure(status: i32, error_log_on_console: bool) {
     }
 }
 
-/// `main.c:760-764`, the middle case: the stop was asked for and every stage of it ran, but the
+/// `main.c:722-726`, the middle case: the stop was asked for and every stage of it ran, but the
 /// escalation abandoned a process on the way out. C's exit code is still the ordinary one
-/// (`main.c:772` fails only a daemon that never served), but the line says the shutdown was not
+/// (`main.c:734` fails only a daemon that never served), but the line says the shutdown was not
 /// clean, so the log does not read as a normal stop.
 pub fn shutdown_incomplete() {
     tracing::error!("Main process exit with a child process left unresolved");
 }
 
-/// `main.c:737-759`, the tail of a start-up that never reached the accept loop: the refusal on the
+/// `main.c:699-721`, the tail of a start-up that never reached the accept loop: the refusal on the
 /// error stream and, unless `--display-error-log` already put that stream on stderr, the same words
 /// there too — a supervisor that restarts on any status has to tell refusal from shutdown.
-/// `main.c:772` turns this into the status the process leaves with.
+/// `main.c:734` turns this into the status the process leaves with.
 pub fn startup_refusal(error_log_on_console: bool) {
     tracing::error!("Main process exit after startup failure");
     if !error_log_on_console {

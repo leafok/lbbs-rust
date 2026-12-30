@@ -60,7 +60,7 @@ pub const INGEST_CHARSET: i32 = -5;
 pub const INGEST_NOCANCEL: i32 = -6;
 pub const INGEST_TOOLONG: i32 = -7;
 
-/// The bridge settings the daemon reads out of `conf/bbsd.conf` (`bbs.c:52-62`).
+/// The bridge settings the daemon reads out of `conf/bbsd.conf` (`bbs.c:59-69`).
 #[derive(Debug, Clone)]
 pub struct BridgeConfig {
     /// `NEWS_server`: the upstream server's address, empty for none.

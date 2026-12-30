@@ -50,6 +50,13 @@ fn shuttle_session(root: &Path, is_ssh: bool) -> Session {
         max_client_per_ip: 2,
         start_dt: "2023-11-14".into(),
         sys_id: 1,
+        backend: crate::config::Backend::Leafok,
+        phpbb_worker: String::new(),
+        phpbb_root: String::new(),
+        phpbb_daemon: String::new(),
+        phpbb_batch_limit: 1000,
+        phpbb_worker_count: 4,
+        section_list_load_interval: 1,
         db: db.clone(),
     };
     let state = Arc::new(AppState::new(config, crate::db::Db::detached(&db)));

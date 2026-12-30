@@ -12,7 +12,7 @@
 //!
 //! Run with:
 //! `LBBS_TEST_DB_HOST=127.0.0.1 LBBS_TEST_DB_USER=... LBBS_TEST_DB_PASSWORD=...`\
-//! `LBBS_TEST_DB_DATABASE=lbbs_test cargo test --test test_e2e_bbsd -- --ignored --nocapture`
+//! `LBBS_TEST_DB_DATABASE=test_lbbs cargo test --test test_e2e_bbsd -- --ignored --nocapture`
 //!
 //! Flow: login -> main menu -> section list -> article reader -> modify -> reply -> post ->
 //! long article -> favourite -> delete -> user list -> online list -> favourite list -> intro ->
@@ -323,6 +323,12 @@ fn gen_ex_menu() -> &'static str {
      %\n"
 }
 
+/// `E2E_EULA_LINE_COUNT` (`test_e2e_bbsd.c:65`) and the two markers (`:68-69`) framing the
+/// generated sandbox EULA, so the paging assertions do not depend on the shipped sample.
+const E2E_EULA_START: &str = "E2E EULA START";
+const E2E_EULA_END: &str = "E2E EULA END";
+const E2E_EULA_LINE_COUNT: usize = 40;
+
 fn copy_data_files(sandbox: &Path) -> std::io::Result<()> {
     let data_files = [
         "welcome.txt",
@@ -344,9 +350,17 @@ fn copy_data_files(sandbox: &Path) -> std::io::Result<()> {
         let dst = sandbox.join("data").join(name);
         std::fs::copy(&src, &dst)?;
     }
-    // Backdate the copied EULA so a slow setup cannot make its mtime later than the seeded
-    // login and force every user through the EULA prompt. e2eold's 2020 login still predates it.
+    // `test_e2e_bbsd.c:1903-1944`: v1.15.0 writes a deterministic multi-page EULA over the
+    // copy. Seed rows get last_login_dt = NOW() before this; backdate the file so a slow
+    // setup cannot make its mtime later than the seeded login and force every user through
+    // the EULA prompt. e2eold's 2020 login still predates it.
     let eula = sandbox.join("data/eula.txt");
+    let mut text = format!("{E2E_EULA_START}\n");
+    for line_no in 1..=E2E_EULA_LINE_COUNT {
+        text.push_str(&format!("E2E EULA line {line_no}\n"));
+    }
+    text.push_str(&format!("{E2E_EULA_END}\n"));
+    std::fs::write(&eula, text)?;
     let file = std::fs::File::options().write(true).open(eula)?;
     file.set_modified(std::time::SystemTime::now() - Duration::from_secs(86400))?;
     Ok(())
@@ -1499,7 +1513,7 @@ async fn e2e_bbsd() {
                 checks.step(
                     &mut client,
                     Some(b" "),
-                    "(2025",
+                    E2E_EULA_START,
                     5000,
                     "registration EULA text opens",
                 );
@@ -1539,7 +1553,7 @@ async fn e2e_bbsd() {
                 checks.step(
                     &mut client,
                     Some(b" "),
-                    "(2025",
+                    E2E_EULA_START,
                     5000,
                     "telnet registration EULA text",
                 );
@@ -1774,7 +1788,7 @@ async fn e2e_bbsd() {
                 checks.step(
                     &mut client,
                     Some(b" "),
-                    "(2025",
+                    E2E_EULA_START,
                     5000,
                     "EULA agreement text opens",
                 );
@@ -2074,7 +2088,7 @@ async fn e2e_bbsd() {
                 sc.step(
                     &mut checks,
                     Some(b" "),
-                    "(2025",
+                    E2E_EULA_START,
                     5000,
                     "SSH registration EULA text opens",
                 )
@@ -2145,7 +2159,7 @@ async fn e2e_bbsd() {
                 sc.step(
                     &mut checks,
                     Some(b" "),
-                    "(2025",
+                    E2E_EULA_START,
                     5000,
                     "SSH registration EULA text opens",
                 )

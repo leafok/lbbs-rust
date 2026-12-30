@@ -28,6 +28,13 @@ fn an_empty_bind_address_is_every_interface() {
         max_client_per_ip: 2,
         start_dt: String::new(),
         sys_id: 0,
+        backend: lbbs::config::Backend::Leafok,
+        phpbb_worker: String::new(),
+        phpbb_root: String::new(),
+        phpbb_daemon: String::new(),
+        phpbb_batch_limit: 1000,
+        phpbb_worker_count: 4,
+        section_list_load_interval: 1,
         db: lbbs::config::DbConfig {
             host: String::new(),
             username: String::new(),

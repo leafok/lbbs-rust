@@ -18,9 +18,9 @@
 //!   because the forked child inherited the op-log cursor it had just read, and a periodic pass
 //!   without that cursor appends new articles but never replays a change. A loader task that dies
 //!   with the daemon still serving is relaunched under [`crate::loader::supervise`], which is
-//!   the reap-and-relaunch branch of `net_server.c:836-875`.
-//! * The `SYS_conf_reload` branch of `net_server.c:1014-1089` — `log_restart`, `load_conf`,
-//!   `bwf_load`, the EULA `stat`, both menu trees, `load_file`, `load_section_config_from_db`,
+//!   the reap-and-relaunch branch of `net_server.c:835-875`.
+//! * The `SYS_conf_reload` branch of `net_server.c:1019-1130` — `log_restart`, `load_conf`,
+//!   `bwf_load`, the EULA `stat`, both menu trees, `load_file`, `bbs_backend_loader_load_sections`,
 //!   then `kill(0, SIGUSR1)` so the children picked up the same — is [`reload_configuration`],
 //!   run by `SIGHUP`. The last step has no equivalent: there are no children to tell, and the
 //!   sessions read the published [`Arc`] snapshots the next time they draw a screen.
@@ -32,10 +32,10 @@
 //!   in the process that goes on serving.
 //! * A start-up that never reached the accept loop leaves through C's `cleanup:` tail: the reason
 //!   on the error stream, then `Main process exit after startup failure` and status `1`, which is
-//!   what `main.c:245`/`737-772` settled on for every `goto cleanup`. The codes still match the
+//!   what `main.c:243`/`699-734` settled on for every `goto cleanup`. The codes still match the
 //!   original where it has a distinct one: `1` for a bad argument and for a refusal, `255` for the
 //!   `-1` returns before the log is open, `254` for its `-2`.
-//! * The five `var/*.shm` files `main.c:430-459` truncate are the SysV segment backing files
+//! * The five `var/*.shm` files `main.c:428-457` truncate are the SysV segment backing files
 //!   and are not created at all. `trie_dict_init`, `article_block_init`, `section_list_init` and
 //!   `lml_init` need no startup step either, since the pools are ordinary memory.
 
@@ -65,14 +65,14 @@ use lbbs::systemd;
 const EXIT_OK: u8 = 0;
 /// `arg_error()`'s `exit(1)`.
 const EXIT_USAGE: u8 = 1;
-/// The `-1` returns of `main.c:285`, `290`, `297` and `net_server()`'s own failures.
+/// The `-1` returns of `main.c:266`, `283`, `288`, `295` and `net_server()`'s own failures.
 const EXIT_STARTUP: u8 = 255;
-/// `load_conf()` or `bwf_load()` failing, which `main.c:335`/`341` answered with `-2`.
+/// `load_conf()` or `bwf_load()` failing, which `main.c:331`/`337` answered with `-2`.
 const EXIT_CONFIG: u8 = 254;
-/// `main.c:772`, `startup_failed ? 1 : 0`: a daemon that never served.
+/// `main.c:734`, `startup_failed ? 1 : 0`: a daemon that never served.
 const EXIT_REFUSAL: u8 = 1;
 
-/// The `cleanup:` (`main.c:624`) tail of a refusal (`main.c:737-759`). The reason is already on the error
+/// The `cleanup:` (`main.c:583`) tail of a refusal (`main.c:699-721`). The reason is already on the error
 /// stream, so what goes here is that the run ended *before* it served, plus — when the error
 /// stream was not redirected there — the same words on stderr, because a supervisor that
 /// restarts on any status must be able to tell refusal from shutdown.
@@ -88,7 +88,7 @@ fn main() -> ExitCode {
         .cloned()
         .unwrap_or_else(|| daemon::PROG_NAME.to_string());
 
-    // main.c:248-270, handlers applied in argument order, so the first printing option wins.
+    // main.c:247-268, handlers applied in argument order, so the first printing option wins.
     let flags = match daemon::parse(&argv) {
         Args::Help => {
             daemon::print_stderr(&daemon::usage(daemon::PROG_NAME));
@@ -190,6 +190,16 @@ fn main() -> ExitCode {
         }
     };
 
+    // Deviation: C dispatches every backend call through `BBS_backend` and runs the phpbb
+    // bridge (`backend_loader.c:20` onward); this port implements only the leafok schema, so it
+    // names the gap and refuses instead of serving a half-wired board.
+    if config.backend == config::Backend::Phpbb {
+        tracing::error!(
+            "backend phpbb is not supported by this port (the phpbb bridge is deferred), refusing to start"
+        );
+        return code(EXIT_CONFIG);
+    }
+
     let badwords = match Badwords::load(root.join(CONF_BWF())) {
         Ok(badwords) => badwords,
         Err(err) => {
@@ -277,8 +287,8 @@ fn main() -> ExitCode {
         sink,
     };
     match runtime.block_on(serve(startup)) {
-        // `main.c:621-622` keeps the server's code so the tail can tell three endings apart
-        // (`main.c:737-759`): a start that never came up, a server that gave up on its loader,
+        // `main.c:580-581` keeps the server's code so the tail can tell three endings apart
+        // (`main.c:699-721`): a start that never came up, a server that gave up on its loader,
         // and a stop that had to abandon a process. The first two leave with `1` and differ only
         // in wording; the third leaves with `0`, because that daemon did run.
         Ok((0, false)) => {
@@ -349,11 +359,12 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     // main.c:504-511: every missing text file is a log line and nothing more.
     state.load_data_files(&root);
 
-    // main.c:513-579: the two user tables, the boards, the op cursor, all articles and the
-    // per-user counters, before the first client can be accepted. The `Arc` comes first because
-    // the loader that does this pass is the one that carries on doing them: C's
-    // `section_list_loader_launch` forked (`main.c:613-618`), so the child kept the op
-    // cursor `main.c:544-553` had read
+    // main.c:512-537: the boards, then the two user tables, the op cursor, all articles and the
+    // per-user counters (`bbs_backend_loader_load_sections(1)` then
+    // `bbs_backend_loader_initial_sync()`), before the first client can be accepted. The `Arc`
+    // comes first because the loader that does this pass is the one that carries on doing them:
+    // C's `section_list_loader_launch` forked (`backend_leafok_loader.c:1097-1100`), so the child kept the op
+    // cursor `backend_leafok_loader.c:1068-1077` had read
     // — and a loader that starts a second one from scratch never replays an article change.
     let state = std::sync::Arc::new(state);
     let mut loader = Loader::new(std::sync::Arc::clone(&state), &root);
@@ -367,7 +378,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     spawn_signal_handlers(std::sync::Arc::clone(&state), sink.clone());
 
     // net_server.c:623-698: bind both sockets, or the daemon does not start. The two addresses
-    // are kept because the startup `READY=1` of `net_server.c:792-809` reports them.
+    // are kept because the startup `READY=1` of `net_server.c:792-808` reports them.
     let ports = state.config();
     let telnet_addr = listener_addr(&ports, ports.telnet_port);
     let ssh_addr = listener_addr(&ports, ports.ssh_port);
@@ -378,7 +389,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     let ssh_listener = net::bind(&ssh_addr).await.map_err(|err| StartupError {
         message: err.to_string(),
     })?;
-    // The WebSocket port defaults to 0, which keeps that listener closed (`net_server.c:740-748`).
+    // The WebSocket port defaults to 0, which keeps that listener closed (`net_server.c:662-670`).
     let ws_listener = if ports.ws_port != 0 {
         Some(net::bind(&ws_addr).await.map_err(|err| StartupError {
             message: err.to_string(),
@@ -418,7 +429,7 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
 
     // net_server.c:733-739, the line `Type=notify` makes `systemctl start` wait for. Both
     // listeners are bound and both accept loops are running, so nothing after it is startup.
-    // `net_server.c:791-807` (`97b5108`): a configured WebSocket listener is named in the
+    // `net_server.c:713-729` (`97b5108`): a configured WebSocket listener is named in the
     // startup status too.
     if let Some(ws) = ws_addr_bound {
         systemd::ready(&format!(
@@ -462,9 +473,9 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     // anyway, and by here every one of them is drained.
     daemon::instance_unlock();
 
-    // `net_server.c:1266`: what the parent's tail is told — `0` for a run that ended on a
+    // `net_server.c:1306`: what the parent's tail is told — `0` for a run that ended on a
     // shutdown request and `-2` for one that gave up on its loader — beside whether the escalation
-    // abandoned a process (`net_server.c:1010`, `main.c:649`).
+    // abandoned a process (`net_server.c:1013`, `main.c:608`).
     Ok((state.server_status(), state.is_shutdown_incomplete()))
 }
 
@@ -516,10 +527,10 @@ async fn reload_configuration(state: &std::sync::Arc<AppState>, root: &Path, sin
 
     let loader = Loader::new(std::sync::Arc::clone(state), root);
     if let Err(err) = loader.load_section_config().await {
-        tracing::error!("load_section_config_from_db(1) error: {err}");
+        tracing::error!("bbs_backend_loader_load_sections(1) error: {err}");
     }
 
-    // net_server.c:1015: reloaded, however many of the loads above answered with an error line.
+    // net_server.c:1128: reloaded, however many of the loads above answered with an error line.
     systemd::notify("READY=1");
 }
 
@@ -533,7 +544,7 @@ fn read_menu_file(root: &Path, path: &str, name: &str) -> Result<MenuSet, Startu
     })
 }
 
-/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:722`):
+/// `sin_addr = (hostaddr[0] != '\0' ? inet_addr(hostaddr) : INADDR_ANY)` (`net_server.c:644`):
 /// an empty `bbs_ip`/`bbs_address` means every v4 address, not the local host.
 fn listener_addr(config: &Config, port: u16) -> String {
     if config.bbs_address.is_empty() {
@@ -543,7 +554,7 @@ fn listener_addr(config: &Config, port: u16) -> String {
     }
 }
 
-/// `stat(path).st_mtim.tv_sec`, which `main.c:356` and the reload branch both read.
+/// `stat(path).st_mtim.tv_sec`, which `main.c:354` and the reload branch both read.
 fn file_mtime(path: &Path) -> Option<i64> {
     let tm = std::fs::metadata(path)
         .ok()?
@@ -572,7 +583,7 @@ fn create_dir(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The `sigaction` table of `main.c:581-611`, as tasks.
+/// The `sigaction` table of `main.c:539-570`, as tasks.
 fn spawn_signal_handlers(state: std::sync::Arc<AppState>, sink: LogSink) {
     #[cfg(unix)]
     tokio::spawn(async move {

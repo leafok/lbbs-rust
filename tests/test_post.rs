@@ -169,6 +169,13 @@ fn detached_session() -> Session {
         max_client_per_ip: 2,
         start_dt: "2023-11-14".into(),
         sys_id: 1,
+        backend: crate::config::Backend::Leafok,
+        phpbb_worker: String::new(),
+        phpbb_root: String::new(),
+        phpbb_daemon: String::new(),
+        phpbb_batch_limit: 1000,
+        phpbb_worker_count: 4,
+        section_list_load_interval: 1,
         db: db.clone(),
     };
     let state = Arc::new(AppState::new(config, crate::db::Db::detached(&db)));
@@ -467,6 +474,51 @@ async fn a_post_cancelled_after_editing_is_not_sent() {
     );
     assert!(screen.contains("(S)发送, (C)取消"), "{screen}");
     assert!(screen.contains("取消..."), "{screen}");
+}
+
+/// `article_del.c:91-103`: a failed transaction gets the red line, in its own screen, before
+/// the error reaches the caller. The detached database cannot run the statement, which is
+/// exactly the `BBS_BACKEND_RESULT_ERROR` case.
+#[tokio::test]
+async fn a_failed_delete_paints_the_red_line() {
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let mut session = detached_session();
+
+    let keyed = feed(client, &[b"y", b" "]);
+    article_del(&mut term, &mut session, target(1, 0, 7, false))
+        .await
+        .expect_err("the detached database cannot run the delete");
+
+    let screen = screen_text(keyed.await.unwrap());
+    assert!(screen.contains("\x1b[1;31m删除失败\x1b[m"), "{screen}");
+}
+
+/// `article_post.c`: the same shape for the send — the editor completes, `S` opens the
+/// transaction that cannot be begun, and the screen says 发送失败 in red.
+#[tokio::test]
+async fn a_failed_send_paints_the_red_line() {
+    let (client, server) = Pipe::new();
+    let mut term = Terminal::new(ByteIo::Pipe(server));
+    let mut session = detached_session();
+    session.privs.g_priv |= S_POST;
+
+    let keyed = feed(
+        client,
+        &[
+            "标题\r".as_bytes(),
+            "\r".as_bytes(),
+            "正文\r\u{17}".as_bytes(),
+            b"S",
+            b" ",
+        ],
+    );
+    article_post(&mut term, &mut session, 3, "test", "测试版")
+        .await
+        .expect_err("the detached database cannot run the send");
+
+    let screen = screen_text(keyed.await.unwrap());
+    assert!(screen.contains("\x1b[1;31m发送失败\x1b[m"), "{screen}");
 }
 
 /// `clearscr` + the message + a key, in that order.

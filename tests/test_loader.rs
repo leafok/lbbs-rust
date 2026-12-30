@@ -133,7 +133,7 @@ fn an_unknown_board_stops_the_article_load() {
     assert_eq!(board.article_count(), 1);
 }
 
-/// `section_list_loader.c:507-512`: a row the arena refuses is not a quiet end of the batch. C
+/// `backend_leafok_loader.c:498-503`: a row the arena refuses is not a quiet end of the batch. C
 /// logs the refusal, leaves the pass with `ret = -3`, and keeps what already landed — the count
 /// the loop prints comes from the pool, not from the return value.
 #[test]
@@ -273,17 +273,14 @@ async fn a_stalled_op_log_only_alarms_after_sixty_passes_on_the_same_row() {
     assert_eq!(loader.blocked_ticks, 1);
 }
 
-/// `section_list_loader.c:1120-1127`: the loader child prints one line per config pass, and the
+/// `backend_leafok_loader.c:117-128`: the loader loop prints one line per config pass, and the
 /// success line is `log_common()` — the only C message the port routes to `bbs.log`.
 #[test]
 fn a_config_pass_announces_itself_once() {
     let (ok_common, ok_error) = crate::log::captured(|| {
         Loader::report_config_pass(Ok(()));
     });
-    assert!(
-        ok_common.contains("Reload section config successfully\n"),
-        "{ok_common}"
-    );
+    assert!(ok_common.contains("Reloaded sections\n"), "{ok_common}");
     assert_eq!(ok_error, "", "{ok_error}");
 
     // The failure line names the reason, which is the message a live board's log is read
@@ -292,16 +289,16 @@ fn a_config_pass_announces_itself_once() {
         Loader::report_config_pass(Err(LoaderError::UnknownSection));
     });
     assert_eq!(bad_common, "", "{bad_common}");
-    assert!(bad_error.contains("[WARN] "), "{bad_error}");
+    assert!(bad_error.contains("[ERROR] "), "{bad_error}");
     assert!(
-        bad_error.contains("section config reload failed: "),
+        bad_error.contains("bbs_backend_loader_load_sections(0) error: "),
         "{bad_error}"
     );
 }
 
 /// `user_list_pool_reload(1)` publishes the list and the visit total from one swap
-/// (`user_list.c:700-708` then `727-733`), and the total always comes from that same pass:
-/// `400-407` writes `atoi(row[0])` when a row came back and `0` when none did, so an empty
+/// (`user_list.c:707-713`), and the total always comes from that same pass:
+/// `backend_leafok_user_list.c:239-246` writes `atoi(row[0])` when a row came back and `0` when none did, so an empty
 /// `user_login_log` is published as an empty total rather than left at the previous value.
 #[tokio::test]
 async fn the_online_pass_publishes_the_visit_total_with_the_list() {
@@ -349,9 +346,9 @@ async fn the_op_cursor_belongs_to_the_board_not_to_the_loader() {
     );
 }
 
-/// `net_server.c:855-866`, in the order the parent read it: `SYS_server_exit` first, so a loader
+/// `net_server.c:854-862`, in the order the parent read it: `SYS_server_exit` first, so a loader
 /// that stopped because the daemon asked is never the fault; then the ten seconds of
-/// `LOADER_PROCESS_RESTART_INTERVAL` (`76`), measured with `<` so a loader that lasted exactly
+/// `LOADER_PROCESS_RESTART_INTERVAL` (`net_server.c:80`), measured with `<` so a loader that lasted exactly
 /// the interval is repairable; and only a reload of the same clock can make the next death fatal.
 #[test]
 fn only_a_loader_that_died_twice_quickly_takes_the_daemon_down() {
@@ -474,7 +471,7 @@ fn a_move_follows_the_sid_stored_in_bbs() {
     assert_eq!(board.section(2).unwrap().article_count, 2);
 
     // A `bbs` row that has since gone leaves the destination unreadable: the C pass logs the
-    // stall, sets `sid_dest = 0` and `ret = -4` (`section_list_loader.c:881-891`), so the batch
+    // stall, sets `sid_dest = 0` and `ret = -4` (`backend_leafok_loader.c:872-882`), so the batch
     // ends on this op and the cursor never passes it.
     let replay = apply_ops(&mut board, &ops, &[OpExtra::default()], false);
     assert_eq!(replay.applied, 0);
@@ -609,7 +606,7 @@ fn a_second_load_of_the_same_config_does_not_duplicate_boards() {
     assert_eq!(board.sections.len(), 2);
 }
 
-/// `section_list_loader.c:323-340`: the row's stamp decides, `enable` gates, and a menu that
+/// `backend_leafok_loader.c:314-331`: the row's stamp decides, `enable` gates, and a menu that
 /// will not read leaves the board with no tree and its stamp behind, so the next pass retries.
 #[test]
 fn a_digest_menu_loads_when_its_stamp_moves_and_not_otherwise() {
@@ -958,7 +955,7 @@ async fn live_load_fills_the_pools() {
 
 #[test]
 fn the_boot_seed_reports_the_watermark_or_the_replay_it_cost() {
-    // `main.c:544-553`: a read that lands names the cursor, and a read that fails is a line
+    // `backend_leafok_loader.c:1068-1077`: a read that lands names the cursor, and a read that fails is a line
     // about the replay it costs — the boot is not refused, and the cursor stays where it is.
     let mut board = Board::default();
     board.set_last_op_mid(7);

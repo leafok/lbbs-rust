@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
-//! `conf/bbsd.conf` loader, ported from `load_conf()` in `src/init.c:64-336`.
+//! `conf/bbsd.conf` loader, ported from `load_conf()` in `src/init.c:64-418`.
 //!
 //! The C parser tokenises on `" \t\r\n"`, so the live file's CRLF line endings are tolerated;
 //! keys are matched case-insensitively; and a third token is only accepted as a comment.
@@ -8,13 +8,32 @@
 use crate::paths::{MAX_CLIENT_LIMIT, MAX_CLIENT_PER_IP_LIMIT};
 use std::fmt;
 
-/// Delimiters used by `strtok_r` in `init.c:27` and `bbs_net.c:104`.
+/// Delimiters used by `strtok_r` in `init.c:82` and `bbs_net.c:161`.
 const DELIM: [u8; 4] = [b' ', b'\t', b'\r', b'\n'];
 
 /// `sizeof(char DB_*[max_len + 1]) - 1`: the buffers of `database.c:25-29`, filled by the
 /// `strncpy` calls of `init.c:304-325`.
 const DB_HOST_MAX_LEN: usize = 256;
 const DB_FIELD_MAX_LEN: usize = 50;
+
+/// `BBS_backend_path_max_len` (`bbs.h:71`): the `strncpy` targets of the `phpbb_*` path keys
+/// (`init.c:358-372`).
+const PHPBB_PATH_MAX_LEN: usize = 4096;
+/// `BBS_phpbb_batch_limit_default` (`bbs.h:72`); the 1..=1000 range is the literal check of
+/// `init.c:373-383`.
+const PHPBB_BATCH_LIMIT_DEFAULT: i64 = 1000;
+const PHPBB_BATCH_LIMIT_MIN: i64 = 1;
+const PHPBB_BATCH_LIMIT_MAX: i64 = 1000;
+/// `BBS_phpbb_worker_count_default/min/max` (`bbs.h:73-75`): `phpbb_worker_count` accepts
+/// 1..=64 (`init.c:385-395`).
+const PHPBB_WORKER_COUNT_DEFAULT: i64 = 4;
+const PHPBB_WORKER_COUNT_MIN: i64 = 1;
+const PHPBB_WORKER_COUNT_MAX: i64 = 64;
+/// `BBS_section_list_load_interval` (`bbs.c:58`): `section_list_load_interval` accepts
+/// 1..=3600 seconds (`init.c:397-406`).
+const SECTION_LIST_LOAD_INTERVAL_DEFAULT: i64 = 1;
+const SECTION_LIST_LOAD_INTERVAL_MIN: i64 = 1;
+const SECTION_LIST_LOAD_INTERVAL_MAX: i64 = 3600;
 
 fn is_delim(b: u8) -> bool {
     DELIM.contains(&b)
@@ -69,6 +88,16 @@ fn pad_min(field: &str, width: usize) -> String {
     format!("{}{field}", " ".repeat(width.saturating_sub(cells)))
 }
 
+/// `BBS_backend_leafok` / `BBS_backend_phpbb` (`bbs.h:69-70`). Only the leafok backend is
+/// implemented by this port; `backend phpbb` is parsed so the config file stays compatible, but
+/// the daemon refuses to start with it (see `main`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Backend {
+    #[default]
+    Leafok,
+    Phpbb,
+}
+
 #[derive(Debug, Clone)]
 pub struct DbConfig {
     pub host: String,
@@ -97,7 +126,7 @@ pub struct Config {
     /// `BBS_editor_scroll_region` (`bbs.c:34`): keep the editor's status row out of the DECSTBM
     /// scroll region, off until a client is known to honour one.
     pub editor_scroll_region: bool,
-    /// NNTP bridge (innbbsd), `bbs.c:52-62`. `news_server` empty plus `innd_port` 0 keep it fully
+    /// NNTP bridge (innbbsd), `bbs.c:59-69`. `news_server` empty plus `innd_port` 0 keep it fully
     /// disabled.
     pub news_server: String,
     pub news_port: u16,
@@ -113,6 +142,22 @@ pub struct Config {
     pub max_client_per_ip: usize,
     pub start_dt: String,
     pub sys_id: i32,
+    /// `backend` (`init.c:343-356`): `leafok`/`mysql` select the leafok backend, `phpbb` the
+    /// phpBB bridge; an incorrect value is logged and the current selection kept.
+    pub backend: Backend,
+    /// `phpbb_worker`/`phpbb_root`/`phpbb_daemon` (`init.c:358-372`): paths truncated at
+    /// 4096 bytes, parsed for config compatibility but unused while the phpbb bridge is deferred.
+    pub phpbb_worker: String,
+    pub phpbb_root: String,
+    pub phpbb_daemon: String,
+    /// `phpbb_batch_limit` (`init.c:373-383`), out-of-range values keep the current setting.
+    pub phpbb_batch_limit: i32,
+    /// `phpbb_worker_count` (`init.c:385-395`), out-of-range values keep the current setting.
+    pub phpbb_worker_count: i32,
+    /// `BBS_section_list_load_interval` (`bbs.c:58`, key at `init.c:397-406`): the loader's
+    /// section-list tick period in seconds; `section_list.c`'s "visible in N seconds" screens
+    /// show it.
+    pub section_list_load_interval: i64,
     pub db: DbConfig,
 }
 
@@ -210,6 +255,13 @@ impl Default for Config {
             max_client_per_ip: MAX_CLIENT_PER_IP_LIMIT,
             start_dt: "2000年 1月 1日".to_string(),
             sys_id: 1,
+            backend: Backend::Leafok,
+            phpbb_worker: String::new(),
+            phpbb_root: String::new(),
+            phpbb_daemon: String::new(),
+            phpbb_batch_limit: PHPBB_BATCH_LIMIT_DEFAULT as i32,
+            phpbb_worker_count: PHPBB_WORKER_COUNT_DEFAULT as i32,
+            section_list_load_interval: SECTION_LIST_LOAD_INTERVAL_DEFAULT,
             db: DbConfig {
                 host: "localhost".to_string(),
                 username: "bbs".to_string(),
@@ -442,6 +494,51 @@ pub fn parse(text: &str) -> (Config, ConfigWarnings) {
             "db_password" => cfg.db.password = c_trunc(value, DB_FIELD_MAX_LEN),
             "db_database" => cfg.db.database = c_trunc(value, DB_FIELD_MAX_LEN),
             "db_timezone" => cfg.db.timezone = c_trunc(value, DB_FIELD_MAX_LEN),
+            "backend" => {
+                if value.eq_ignore_ascii_case("leafok") || value.eq_ignore_ascii_case("mysql") {
+                    cfg.backend = Backend::Leafok;
+                } else if value.eq_ignore_ascii_case("phpbb") {
+                    cfg.backend = Backend::Phpbb;
+                } else {
+                    warnings.push(format!(
+                        "Ignore config backend with incorrect value {value}"
+                    ));
+                }
+            }
+            "phpbb_worker" => cfg.phpbb_worker = c_trunc(value, PHPBB_PATH_MAX_LEN),
+            "phpbb_root" => cfg.phpbb_root = c_trunc(value, PHPBB_PATH_MAX_LEN),
+            "phpbb_daemon" => cfg.phpbb_daemon = c_trunc(value, PHPBB_PATH_MAX_LEN),
+            // Out of range: C logs and leaves the current value in place (no default reset).
+            "phpbb_batch_limit" => {
+                let v = c_atoi(value);
+                if !(PHPBB_BATCH_LIMIT_MIN..=PHPBB_BATCH_LIMIT_MAX).contains(&v) {
+                    warnings.push(format!(
+                        "Ignore config phpbb_batch_limit with incorrect value {v}"
+                    ));
+                } else {
+                    cfg.phpbb_batch_limit = v as i32;
+                }
+            }
+            "phpbb_worker_count" => {
+                let v = c_atoi(value);
+                if !(PHPBB_WORKER_COUNT_MIN..=PHPBB_WORKER_COUNT_MAX).contains(&v) {
+                    warnings.push(format!(
+                        "Ignore config phpbb_worker_count with incorrect value {v}"
+                    ));
+                } else {
+                    cfg.phpbb_worker_count = v as i32;
+                }
+            }
+            "section_list_load_interval" => {
+                let v = c_atoi(value);
+                if !(SECTION_LIST_LOAD_INTERVAL_MIN..=SECTION_LIST_LOAD_INTERVAL_MAX).contains(&v) {
+                    warnings.push(format!(
+                        "Ignore config section_list_load_interval with incorrect value {v}"
+                    ));
+                } else {
+                    cfg.section_list_load_interval = v;
+                }
+            }
             _ => warnings.push(format!("Unknown config {key} = {value}")),
         }
     }

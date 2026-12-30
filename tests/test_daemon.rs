@@ -42,8 +42,8 @@ fn the_flags_collect_in_order() {
     );
 }
 
-/// `main.c:261`: a value-taking option consumes its directory whatever that text looks like,
-/// and `arg_dir_set` (`main.c:197-205`) then judges it.
+/// `main.c:259`: a value-taking option consumes its directory whatever that text looks like,
+/// and `arg_dir_set` (`main.c:198-206`) then judges it.
 #[test]
 fn the_directory_options_take_their_value_from_the_next_argument() {
     let flags = parse(&args(&[
@@ -199,7 +199,7 @@ fn the_lock_name_stays_inside_the_install_directory() {
 
 #[test]
 fn a_missing_directory_fails_on_the_open() {
-    // The case the C test reports as "fails on the open, not on the lock" (`common.c:239-243`).
+    // The case the C test reports as "fails on the open, not on the lock" (`common.c:243-247`).
     let missing =
         std::env::temp_dir().join(format!("lbbs-instance-no-such-dir-{}", std::process::id()));
     let err = match acquire_instance_lock(&missing.join(crate::paths::VAR_BBSD_LOCK())) {

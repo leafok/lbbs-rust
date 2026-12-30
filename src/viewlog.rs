@@ -7,20 +7,20 @@
 //! of rows, so the C front end never rewrites it. It loads the saved set once after login as
 //! a sorted array (`aid_base`), appends what the session reads to a second sorted array
 //! (`aid_inc`) of at most [`MAX_VIEWED_AID_INC_CNT`] entries, and when that overflows — or
-//! when the session ends — inserts only the increment (`article_view_log.c:157-185`).
+//! when the session ends — inserts only the increment (`article_view_log.c:127-183`).
 //!
 //! # Deviations from C
 //!
-//! * `article_view_log_load()` is called with `keep_inc = 0` everywhere (`bbs_main.c:507`),
+//! * `article_view_log_load()` is called with `keep_inc = 0` everywhere (`backend_leafok_login.c:1195`),
 //!   so the port has no `keep_inc` argument; loading always starts a fresh increment.
-//! * `article_view_log.c:376-392` picks the insertion point out of the `left` and `right`
+//! * `article_view_log.c:403-410` picks the insertion point out of the `left` and `right`
 //!   indices the membership search was left holding. That search always ends with
 //!   `left == right`, so the two branches it feeds are exactly the first element not less
 //!   than the aid; the port says that directly and keeps the same array order.
 //! * On a failed flush C returned -2 with the increment still full and went on appending.
 //!   The port propagates the error and leaves the arrays alone, so the caller decides
 //!   whether to keep marking articles in memory for the rest of the session.
-//! * The uid 0 short-circuit (`article_view_log.c:39-50`) is [`ViewLog::anonymous`] plus
+//! * The uid 0 short-circuit (`article_view_log.c:38-49`) is [`ViewLog::anonymous`] plus
 //!   [`ViewLog::flushable`], rather than a half-initialised struct every caller has to
 //!   guard before calling [`ViewLog::save_inc`].
 
@@ -32,12 +32,12 @@ pub const MAX_VIEWED_AID_INC_CNT: usize = 1000;
 /// What asking to mark an article did, so a caller can tell a fresh view from a repeat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Marked {
-    /// Both arrays already held the aid (`article_view_log.c:349`, `355`).
+    /// Both arrays already held the aid (`article_view_log.c:367-369`, `372-374`).
     Already,
     /// The aid went into the increment; no database write was needed.
     Added,
     /// The increment was full, so it was flushed and folded into the saved set first
-    /// (`article_view_log.c:360-374`) before the aid went in.
+    /// (`article_view_log.c:382-398`) before the aid went in.
     Flushed,
 }
 
@@ -88,19 +88,19 @@ impl ViewLog {
     }
 
     /// Whether [`save_inc`](Self::save_inc) has anything to write, which is C's guard at
-    /// `article_view_log.c:146` — an unauthenticated session must not put uid 0 rows in
+    /// `article_view_log.c:196-198` — an unauthenticated session must not put uid 0 rows in
     /// `view_article_log`, where they would make every article read by every guest "viewed".
     pub fn flushable(&self) -> bool {
         self.uid > 0 && !self.inc.is_empty()
     }
 
-    /// `article_view_log_is_viewed` (`article_view_log.c:264-311`): the saved set, then the
+    /// `article_view_log_is_viewed` (`article_view_log.c:283-330`): the saved set, then the
     /// increment.
     pub fn is_viewed(&self, aid: i32) -> bool {
         self.base.binary_search(&aid).is_ok() || self.inc.binary_search(&aid).is_ok()
     }
 
-    /// `article_view_log_set_viewed` (`article_view_log.c:313-396`) minus the flush: put the
+    /// `article_view_log_set_viewed` (`article_view_log.c:332-423`) minus the flush: put the
     /// aid in the increment and report whether that was new.
     ///
     /// Callers that want C's whole sequence, flush included, use
@@ -122,10 +122,10 @@ impl ViewLog {
         &self.inc
     }
 
-    /// `article_view_log_save_inc` (`article_view_log.c:132-192`), batched inside
+    /// `article_view_log_save_inc_db` (`article_view_log.c:127-183`), batched inside
     /// [`Db::view_log_insert`].
     ///
-    /// The increment stays in place, as in C: the session-end call at `bbs_main.c:564` never
+    /// The increment stays in place, as in C: the session-end call at `backend_leafok_login.c:1242` never
     /// merges afterwards, because the process is on its way out.
     pub async fn save_inc(&self, db: &Db) -> Result<u64, sqlx::Error> {
         if !self.flushable() {
@@ -142,7 +142,7 @@ impl ViewLog {
         Ok(affected)
     }
 
-    /// `article_view_log.c:360-374`: make room if the increment is full, then mark.
+    /// `article_view_log.c:379-401`: make room if the increment is full, then mark.
     pub async fn mark_viewed(&mut self, db: &Db, aid: i32) -> Result<Marked, sqlx::Error> {
         if self.is_viewed(aid) {
             return Ok(Marked::Already);
@@ -160,11 +160,11 @@ impl ViewLog {
         Ok(Marked::Added)
     }
 
-    /// `article_view_log_merge_inc` (`article_view_log.c:194-262`): fold the increment into
+    /// `article_view_log_merge_inc` (`article_view_log.c:213-281`): fold the increment into
     /// the saved set and drop it.
     ///
     /// C logs `Duplicate aid = %d found in both Base (offset = %d) and Inc (offset = %d)`
-    /// (`article_view_log.c:227`) when the two arrays meet the same aid, which means the
+    /// (`article_view_log.c:244-247`) when the two arrays meet the same aid, which means the
     /// increment was flushed twice; either way one copy survives, so the port dedupes in
     /// silence and the test pins the resulting length.
     pub fn merge_inc(&mut self) {
@@ -180,7 +180,7 @@ impl ViewLog {
         self.inc.clear();
     }
 
-    /// `article_view_log_load` (`article_view_log.c:23-112`): the saved set for a logged-in
+    /// `article_view_log_load` (`article_view_log.c:23-106`): the saved set for a logged-in
     /// uid, with the increment reset. A guest id has no rows and gets no query.
     pub async fn load(db: &Db, uid: i32) -> Result<Self, sqlx::Error> {
         if uid == 0 {

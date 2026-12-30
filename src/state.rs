@@ -82,10 +82,10 @@ pub struct AppState {
     reloading: AtomicBool,
     /// The wake-up behind that flag.
     reload: Notify,
-    /// `net_server.c:646`: non-zero once the loops gave up on the loader instead of on a
+    /// `net_server.c:645`: non-zero once the loops gave up on the loader instead of on a
     /// shutdown request, which is the difference the exit tail reports.
     server_status: AtomicI32,
-    /// `SYS_shutdown_incomplete` (`common.c:200`, `common.h:143`): the stop was asked for and
+    /// `SYS_shutdown_incomplete` (`common.c:204`, `common.h:145`): the stop was asked for and
     /// honoured, but an escalation ran out of patience and left a process behind.
     shutdown_incomplete: AtomicBool,
 }
@@ -304,15 +304,15 @@ impl AppState {
         self.exit.exit();
     }
 
-    /// `net_server.c:861`/`818`, reached by C's caller through the return of `net_server()`
-    /// (`1202`): the loop gave up on the loader, which `main.c:739-748` reports as a server
+    /// `net_server.c:860`/`872`, reached by C's caller through the return of `net_server()`
+    /// (`1306`): the loop gave up on the loader, which `main.c:699-710` reports as a server
     /// failure rather than as a refusal to start.
     pub fn server_gave_up(&self, status: i32) {
         self.server_status.store(status, Ordering::Release);
     }
 
-    /// `main.c:649` and `net_server.c:1010`, the two points where waiting for a process was
-    /// given up on; `main.c:760-764` turns it into a line rather than a status.
+    /// `main.c:608` and `net_server.c:1016`, the two points where waiting for a process was
+    /// given up on; `main.c:722-726` turns it into a line rather than a status.
     pub fn mark_shutdown_incomplete(&self) {
         self.shutdown_incomplete.store(true, Ordering::Release);
     }
@@ -321,7 +321,7 @@ impl AppState {
         self.shutdown_incomplete.load(Ordering::Acquire)
     }
 
-    /// What `net_server()` would have returned to `main.c:621-622`.
+    /// What `net_server()` would have returned to `main.c:580-581`.
     pub fn server_status(&self) -> i32 {
         self.server_status.load(Ordering::Acquire)
     }

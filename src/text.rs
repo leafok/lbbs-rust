@@ -30,7 +30,7 @@ pub fn seq_len(lead: u8) -> usize {
     n
 }
 
-/// `STR_WIDTH_MODE_WIDEST` (`str_process.h:27`): the mode every layout that is stored and shown
+/// `STR_WIDTH_MODE_WIDEST` (`str_process.h:31`): the mode every layout that is stored and shown
 /// later is measured in. A fixed-width measure counts each non-ASCII character as two columns,
 /// which is the largest value `wcwidth()` can return, so any reader's own measure of the same text
 /// is equal or narrower and a stored line can never run past that reader's screen. C passes this
@@ -87,7 +87,7 @@ pub fn multibyte_width(buf: &[u8], n: usize, width: impl Into<WidthMode>) -> usi
     }
     match std::str::from_utf8(&buf[..n]) {
         Ok(s) => match s.chars().next() {
-            // `str_char_width` (`str_process.c:118`): in GBK variable-width output U+30FB is
+            // `str_char_width` (`str_process.c:120`): in GBK variable-width output U+30FB is
             // emitted as the narrow mapped middle dot, so it takes one column instead of two.
             Some(c) if width == WidthMode::GbkVariable && c == '\u{30fb}' => 1,
             // `wcwidth` reports -1 for control characters; the C pager treated those as
@@ -102,7 +102,7 @@ pub fn multibyte_width(buf: &[u8], n: usize, width: impl Into<WidthMode>) -> usi
     }
 }
 
-/// `str_length_mode` (`str_process.c:128`), the body behind the `str_length` wrapper the rest of
+/// `str_length_mode` (`str_process.c:137`), the body behind the `str_length` wrapper the rest of
 /// C calls (`:455`).
 pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, width: impl Into<WidthMode>) -> usize {
     let width = width.into();
@@ -144,7 +144,7 @@ pub fn display_width(buf: &[u8], skip_ctrl_seq: bool, width: impl Into<WidthMode
     total
 }
 
-/// `split_line_mode` (`str_process.c:208`), behind the `split_line` wrapper (`:460`). Returns the
+/// `split_line_mode` (`str_process.c:233`), behind the `split_line` wrapper (`:488`). Returns the
 /// largest prefix whose display
 /// width fits `max_display_len`, plus one extra byte when the prefix ends in `\n`.
 pub fn split_line(
@@ -249,7 +249,7 @@ impl Wrapped {
     }
 }
 
-/// `split_data_lines_mode` (`str_process.c:332`), behind the `split_data_lines` wrapper (`:465`),
+/// `split_data_lines_mode` (`str_process.c:360`), behind the `split_data_lines` wrapper (`:493`),
 /// capped at `max_lines` display lines.
 pub fn split_data_lines(
     buf: &[u8],
@@ -298,7 +298,7 @@ pub fn split_data_lines(
     Wrapped { offsets, widths }
 }
 
-/// `str_filter` from `str_process.c:366`, in place over a byte buffer.
+/// `str_filter` from `str_process.c:394`, in place over a byte buffer.
 pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
     let src = std::mem::take(buf);
     buf.reserve(src.len());
@@ -332,14 +332,14 @@ pub fn str_filter(buf: &mut Vec<u8>, skip_ctrl_seq: bool) {
     }
 }
 
-/// `STR_SGR_DEFAULT` (`str_process.h:47`): no opinion, because the writer that ended the run reset
+/// `STR_SGR_DEFAULT` (`str_process.h:51`): no opinion, because the writer that ended the run reset
 /// the attribute.
 pub const SGR_DEFAULT: i32 = -1;
 
-/// `STR_SGR_PARAMS_MAX` (`str_process.h:48`).
+/// `STR_SGR_PARAMS_MAX` (`str_process.h:52`).
 const SGR_PARAMS_MAX: usize = 8;
 
-/// `str_sgr_t` (`str_process.h:51-56`): the colour state a partially written row has to restore.
+/// `str_sgr_t` (`str_process.h:51-60`): the colour state a partially written row has to restore.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sgr {
     /// 0..7, or [`SGR_DEFAULT`].
@@ -360,7 +360,7 @@ impl Default for Sgr {
     }
 }
 
-/// `str_sgr_scan` (`str_process.c:484`): walk `text` in display atoms up to `byte_pos` and fold the
+/// `str_sgr_scan` (`str_process.c:512`): walk `text` in display atoms up to `byte_pos` and fold the
 /// SGR sequences strictly before the atom that holds it. `None` is C's 0 — the text uses something
 /// outside the modelled subset (reset, bold and its off form, the eight foreground and background
 /// colours) or holds a truncated character — and the caller then writes the whole row.
@@ -479,7 +479,7 @@ pub fn sgr_scan(text: &[u8], byte_pos: usize, width: impl Into<WidthMode>) -> Op
     Some(sgr)
 }
 
-/// `str_sgr_prefix` (`str_process.c:658`): the one sequence that leaves the terminal in `sgr`, empty
+/// `str_sgr_prefix` (`str_process.c:686`): the one sequence that leaves the terminal in `sgr`, empty
 /// when it asks for nothing the default state already gives. C's `-1` for a buffer too small has no
 /// counterpart here — the returned vector is grown — so the caller's check for it is gone.
 pub fn sgr_prefix(sgr: &Sgr) -> Vec<u8> {

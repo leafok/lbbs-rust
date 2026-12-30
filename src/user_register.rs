@@ -65,7 +65,7 @@ impl Form {
     }
 }
 
-/// `user_new_password_valid` (`login.c:51-90`): 6-12 alphanumeric with upper, lower and a
+/// `user_new_password_valid` (`backend_leafok_login.c:55-94`): 6-12 alphanumeric with upper, lower and a
 /// digit, and not containing the account name.
 pub fn new_password_ok(username: &str, password: &str) -> bool {
     let bytes = password.as_bytes();
@@ -492,7 +492,7 @@ pub async fn user_register(term: &mut Terminal, session: &mut Session) -> i32 {
     }
 }
 
-/// `user_change_temp_password` (`login.c:93-296`): choose a new password after signing in
+/// `user_change_temp_password` (`backend_leafok_login.c:97-300`): choose a new password after signing in
 /// with the temporary one, then end the session so the account can sign in again.
 pub async fn change_temp_password(term: &mut Terminal, session: &mut Session) -> i32 {
     if !session.temp_password_pending {

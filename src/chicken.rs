@@ -8,22 +8,22 @@
 //! `ask_command` (`:421-458`), `select_menu` (`:460-739`), `death` (`:741-768`), `pressany` (`:770-781`), `guess`
 //! (`:783-852`), `win_c` (`:854-863`), `tie` (`:865-873`), `lose` (`:875-884`), `situ`
 //! (`:886-902`) and `sell` (`:904-958`). The menu reaches it through `exec_mbem`
-//! (`src/menu_proc.c:109-112`) on the parameter `C@mod:game/so/libgame.so#chicken_main`
+//! (`src/menu_proc.c:124-127`) on the parameter `C@mod:game/so/libgame.so#chicken_main`
 //! (`conf/menu.conf:238`), and the 糖糖 it spends is [`crate::money`].
 //!
 //! The record is one line of fourteen numbers and a name in `var/chicken/<UID>`, and the shared
 //! `var/chicken/log` says who hatched, who sold and who lost. Age is never stored as an age:
-//! `load_chicken` rebuilds it from the birth day and month the file does keep (`:127-134`), so the
+//! `load_chicken` rebuilds it from the birth day and month the file does keep (`140-147`), so the
 //! picture on the screen is a function of the calendar rather than of the number in the file.
 //!
 //! # Deviations from C
 //!
 //! * The record lives in a [`Chicken`] handed from function to function, not in the globals of
-//!   `:38-46`. Of those the file only reads and writes fourteen; `angery`, `sick`, `gold`, `x`,
+//!   `39-47`. Of those the file only reads and writes fourteen; `angery`, `sick`, `gold`, `x`,
 //!   `ran`, `q_mon`, `p_mon`, `bank`, `birth`, `cfp`, `buf` and `buf1` are named and never used at
-//!   all, and `agetmp` (`:96`) and `last` (`:107`, `:117`) are written and never read, so none of
+//!   all, and `agetmp` (`109`) and `last` (`120`, `130`) are written and never read, so none of
 //!   them has a field here.
-//! * `chictime` (`:41`) *is* read — `show_chicken` (`:223-231`) thins and dirties the chicken past
+//! * `chictime` (`42`) *is* read — `show_chicken` (`241-249`) thins and dirties the chicken past
 //!   200 of them — but no line in `chicken.c` ever assigns it, so the branch is dead in C and is
 //!   kept dead here with a test on both sides of it.
 //! * `fopen(fname, "r+")` (`:101`) is asked for read *and* write, so a record the session cannot
@@ -219,7 +219,7 @@ impl Chicken {
 }
 
 /// `setuserfile(fname, sizeof(fname), DATA_FILE)` (`:72`), which is `snprintf("%s/%d", …, uid)`
-/// (`bbs.c:183-187`): each record lives in the shared directory under its uid.
+/// (`bbs.c:190-194`): each record lives in the shared directory under its uid.
 fn setuserfile(session: &Session) -> PathBuf {
     session
         .root
@@ -228,7 +228,7 @@ fn setuserfile(session: &Session) -> PathBuf {
 }
 
 /// `chicken_main` (`:65-89`). The `-1`, `-2` and `0` of `:69`, `:76` and `:88` are returned to
-/// nobody: `menu_proc.c:109-112` calls the entry and redraws the menu whatever it answers.
+/// nobody: `menu_proc.c:124-137` calls the entry and redraws the menu whatever it answers.
 pub async fn chicken_main(term: &mut Terminal, session: &mut Session) -> i32 {
     let mut wallet = Wallet::default();
     if money::money_refresh(session, &mut wallet).await < 0 {

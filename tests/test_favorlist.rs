@@ -66,7 +66,7 @@ fn row_marker(aid: i32) -> String {
 }
 
 /// The star list a page reads. `uid` 0 keeps it in memory: `article_favor_flush_inc`
-/// (`article_favor.c:132-135`) does nothing without a user, so the page query that starts
+/// (`xor_id_list.c:292-294`) does nothing without a user, so the page query that starts
 /// with a flush never reaches the unreachable database of [`session::offline_session`].
 fn starred(aids: &[i32], articles: &[Article]) -> Session {
     let mut session = session::offline_session();
@@ -274,7 +274,7 @@ async fn unstarring_the_last_row_of_the_last_page_closes_the_list() {
     );
 }
 
-/// `article_favor.c:503-511` (`f1d0272`): a star whose post has left the pool used to be C's
+/// `article_favor.c:316-327` (`f1d0272`): a star whose post has left the pool used to be C's
 /// `-3`, which abandoned the screen with nothing but its header drawn. Now the row is skipped,
 /// the star is taken back, and the page goes on with the rows that do exist.
 #[test]
