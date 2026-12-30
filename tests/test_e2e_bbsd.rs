@@ -361,8 +361,29 @@ fn copy_data_files(sandbox: &Path) -> std::io::Result<()> {
     }
     text.push_str(&format!("{E2E_EULA_END}\n"));
     std::fs::write(&eula, text)?;
-    let file = std::fs::File::options().write(true).open(eula)?;
-    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(86400))?;
+    // Backdate by path via `utimensat`, matching C's `utime(path_tmp, &eula_tm)`.
+    // `File::set_modified` uses `futimens(fd)`, which some sandboxed kernels refuse with
+    // EPERM even when path-based timestamp updates are permitted.
+    let past = (std::time::SystemTime::now() - Duration::from_secs(86400))
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as libc::time_t;
+    let times = [
+        libc::timespec {
+            tv_sec: past,
+            tv_nsec: 0,
+        },
+        libc::timespec {
+            tv_sec: past,
+            tv_nsec: 0,
+        },
+    ];
+    let c_path = std::ffi::CString::new(eula.to_string_lossy().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "eula path has NUL"))?;
+    let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
     Ok(())
 }
 

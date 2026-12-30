@@ -2,6 +2,9 @@
 /* Copyright (C) 2004-2005, 2025-2026 Ling YE <leaflet@leafok.com> */
 //! `phpbbd` — the standalone shared phpBB worker daemon (`utils/phpbb/phpbbd.c`).
 
+// A Unix-domain-socket daemon; on Windows the binary only reports that it is unavailable.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use std::process::ExitCode;
 
 use tokio::sync::watch;
@@ -12,6 +15,7 @@ use lbbs::paths::{
     self, DEFAULT_CONFIG_DIR, DEFAULT_DATA_DIR, DEFAULT_LOG_DIR, FILE_PATH_LEN,
     LOG_FILE_PHPBBD_ERROR, LOG_FILE_PHPBBD_INFO,
 };
+#[cfg(unix)]
 use lbbs::phpbbd::{self, DaemonConfig};
 
 const USAGE: &str = "Usage: phpbbd [-fhv] [--display-log] [--display-error-log] [--config-dir DIR] [--data-dir DIR] [--log-dir DIR]
@@ -107,6 +111,13 @@ fn parse_args(args: &[String]) -> Result<Result<Opts, ExitCode>, ()> {
     Ok(Ok(o))
 }
 
+#[cfg(not(unix))]
+fn main() -> ExitCode {
+    eprintln!("phpbbd requires Unix domain sockets");
+    ExitCode::from(1)
+}
+
+#[cfg(unix)]
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opts = match parse_args(&args) {

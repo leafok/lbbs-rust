@@ -45,6 +45,10 @@ pub mod money;
 pub mod net;
 pub mod paths;
 pub mod phpbb;
+// `phpbbd` serves a Unix domain socket (`std::os::unix`, `tokio::net::UnixListener`), so the
+// daemon and its tests are compiled only on Unix; the Windows CI leg cross-builds and tests the
+// rest of the tree.
+#[cfg(unix)]
 pub mod phpbbd;
 pub mod post;
 pub mod privilege;
