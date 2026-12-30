@@ -2,16 +2,20 @@
 /* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
 use super::*;
 
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
+#[cfg(unix)]
 fn write_file(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
 }
 
+#[cfg(unix)]
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(unix)]
 fn temp_dir(tag: &str) -> PathBuf {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let dir =
@@ -141,6 +145,9 @@ fn assemble_emits_top_menu_class_boards_and_unavailable_markers() {
     assert!(top_menu.contains("%menu M_TOP10"));
 }
 
+// Spawns a real `php` process as the fake worker; the Windows CI leg runs the
+// cross-built test binary under wine, which has no `php` on PATH.
+#[cfg(unix)]
 #[tokio::test]
 async fn worker_request_and_run_write_menu_and_top10_placeholders() {
     let dir = temp_dir("run");
