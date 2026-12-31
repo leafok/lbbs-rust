@@ -135,7 +135,7 @@ fn an_empty_board_has_a_page_of_nothing() {
     assert_eq!(page.ontop_start_offset, ROWS as i32);
 }
 
-/// `query_section_articles` takes the window size (`section_list_display.c:91`),
+/// `query_section_articles` takes the window size (`section_list_display.c:92`),
 /// so a 30-row window's 26 rows per page hold a different set than the 20-row grid did.
 #[test]
 fn a_page_is_as_tall_as_the_window_it_is_drawn_in() {
@@ -178,7 +178,7 @@ fn a_sticky_list_can_span_the_page_break() {
     assert_eq!(page.page_count, 2);
 }
 
-/// `section_list_locate` (`section_list_display.c:131`): a position counted twenty to the
+/// `section_list_locate` (`section_list_display.c:132`): a position counted twenty to the
 /// page becomes the window's page and row, which is what `KEY_RESIZE` re-derives.
 #[test]
 fn a_twenty_row_index_position_maps_onto_the_window_grid() {
@@ -189,7 +189,7 @@ fn a_twenty_row_index_position_maps_onto_the_window_grid() {
     assert_eq!(view_position(3, 0, 10), (6, 0));
 }
 
-/// `section_list_display.c:1019-1052`: the first key read applies the transport's new size,
+/// `section_list_display.c:1024-1057`: the first key read applies the transport's new size,
 /// answers `KEY_RESIZE`, and the list repaints at the new grid — the page is rebuilt around
 /// the selected row, so a 30-row window shows 26 rows of the same page.
 #[tokio::test]
@@ -234,7 +234,7 @@ fn shown_aids(board: &Board, listing: &Listing) -> Vec<i32> {
         .collect()
 }
 
-/// `section_list_display.c:1019-1052` with the helper answering `0` (`108-111`): a window whose
+/// `section_list_display.c:1024-1057` with the helper answering `0` (`108-111`): a window whose
 /// row count is the one the page was built for repaints its frame and leaves the rows alone —
 /// the re-read the old arm ran unconditionally is what C dropped.
 #[tokio::test]
@@ -287,7 +287,7 @@ async fn a_wider_window_of_the_same_height_keeps_the_page_on_screen() {
     );
 }
 
-/// `section_list_display.c:1668-1680`: the prompt took a window resize, and since
+/// `section_list_display.c:1673-1685`: the prompt took a window resize, and since
 /// `section_list_locate` maps the match onto the window's grid (`134`), a search that lands on
 /// the page number the cursor already holds still re-reads its rows — the page itself moved.
 #[tokio::test]
@@ -340,7 +340,7 @@ async fn a_search_answered_in_a_taller_window_requeries_on_the_new_grid() {
     assert_eq!(shown.len(), 26);
 }
 
-/// `section_list_display.c:1694-1700`: the repaint follows the read, not the match, so a search
+/// `section_list_display.c:1699-1705`: the repaint follows the read, not the match, so a search
 /// cancelled at the prompt still puts the heading back over the notice the resize left there.
 #[tokio::test]
 async fn a_cancelled_search_repaints_the_heading_the_prompt_overwrote() {
@@ -1396,7 +1396,7 @@ fn type_later(client: Pipe, delay: u64, keys: &[u8]) -> tokio::task::JoinHandle<
     })
 }
 
-/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1410`
+/// `Ctrl-A` on a row whose author the roster does not hold (`section_list_display.c:1415`
 /// with `query_user_info_by_uid` answering 0).
 #[tokio::test]
 async fn the_author_key_of_a_row_no_roster_holds_says_so() {
@@ -1426,7 +1426,7 @@ async fn the_author_key_of_a_row_no_roster_holds_says_so() {
     assert!(drawn.contains("按任意键继续"), "{drawn}");
 }
 
-/// `u` (`section_list_display.c:1745-1752`): the search screen prompts, and a prefix nothing
+/// `u` (`section_list_display.c:1750-1757`): the search screen prompts, and a prefix nothing
 /// starts with is answered where it was typed.
 #[tokio::test]
 async fn the_search_key_prompts_and_answers_a_prefix_nothing_matches() {
@@ -1605,7 +1605,7 @@ fn digest_session(name: &str) -> (Session, std::path::PathBuf) {
     (session, root)
 }
 
-/// `section_list_display.c:2149-2156`: a board the generator never stamped is not an empty
+/// `section_list_display.c:2989-2996`: a board the generator never stamped is not an empty
 /// digest tree — it is one line and a key press, and the menu never opens.
 #[tokio::test]
 async fn a_board_that_was_never_stamped_says_its_digest_is_closed() {
@@ -1681,7 +1681,7 @@ fn drawn_row(wire: &str, row: usize) -> String {
     rest[..end].to_string()
 }
 
-/// `section_list_display.c:646-665`: the digest article reader's own bar and article-at-a-time
+/// `section_list_display.c:651-670`: the digest article reader's own bar and article-at-a-time
 /// navigation, mirrored from `tests/test_section_list_display.c`.
 #[test]
 fn the_digest_directory_article_reader_has_its_own_bar_and_keys() {
@@ -1728,7 +1728,7 @@ fn the_digest_directory_article_reader_has_its_own_bar_and_keys() {
     assert_eq!(display_ex_dir_article_key_handler(&mut key, &mut ctx), 0);
 }
 
-/// `section_list_display.c:1948-2093`: the digest directory draws its own 80-column rows,
+/// `section_list_display.c:2788-2933`: the digest directory draws its own 80-column rows,
 /// taking directory dates from the item name, names from the item text, and article titles and
 /// attachment markers from the article block.
 #[tokio::test]
@@ -1954,7 +1954,7 @@ async fn term_rows(_session: &mut Session) -> usize {
     crate::term::Terminal::new(crate::term::ByteIo::Pipe(crate::term::Pipe::new().1)).list_rows()
 }
 
-/// `menu_proc.c:364-374`: the parameter is a board name, and a name the pool does not have is
+/// `menu_proc.c:388-398`: the parameter is a board name, and a name the pool does not have is
 /// the handler's `-1` — `menu_control` hands it to the caller's `NOREDRAW` arm, which leaves
 /// the menu that ran it untouched. A board that is there but whose menu never loaded is C's
 /// `-3`, which its caller logs and still answers `REDRAW` with (`342-347`).
@@ -1994,7 +1994,7 @@ async fn a_missing_digest_board_redraws_nothing_and_a_broken_menu_does() {
     assert_eq!(answered, MenuReturn::Redraw, "a stamped board with no menu");
 }
 
-/// `menu_proc.c:258-279`: a parameter that is not a number is `atoi`'s 0, and a post whose
+/// `menu_proc.c:282-303`: a parameter that is not a number is `atoi`'s 0, and a post whose
 /// cache file the loader never wrote both answer `NOREDRAW` — no screen, no database.
 #[tokio::test]
 async fn a_digest_post_that_is_not_there_leaves_the_screen_alone() {
@@ -2033,7 +2033,7 @@ async fn a_digest_post_that_is_not_there_leaves_the_screen_alone() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// `section_list_display.c:871-878` (`b3d1d27`): a saved position whose post has left the pool is
+/// `section_list_display.c:876-883` (`b3d1d27`): a saved position whose post has left the pool is
 /// forgotten and the board opens at its head. It used to be C's `-3`, which closed the list the
 /// reader had just asked to see.
 #[tokio::test]
@@ -2102,4 +2102,625 @@ fn a_gbk_middle_dot_in_a_nickname_changes_the_title_column() {
         43,
         "UTF-8 has one less pad column and counts the unmapped dot as two columns: {utf8_line:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Native section views and section prefix search (v1.15.2)
+// ---------------------------------------------------------------------------
+
+use crate::board::SectionClass;
+use crate::privilege::{P_ADMIN_S, P_GUEST, P_USER, S_NONE};
+
+/// The fixture of C's `test_section_list_display.c`: three classes and five sections whose
+/// source order differs from the loader-maintained display order.
+fn native_board() -> Board {
+    let mut board = Board::default();
+    let rows = [
+        (
+            10,
+            "sBeta",
+            "Beta Desc",
+            "modB1 modB2 ",
+            2,
+            20,
+            true,
+            P_USER,
+            7,
+        ),
+        (
+            20,
+            "Alpha",
+            "Alpha Desc",
+            "modA1 ",
+            1,
+            30,
+            true,
+            P_GUEST,
+            123,
+        ),
+        (30, "Zero", "Zero Desc", "", 1, 10, true, P_GUEST, 0),
+        (
+            40,
+            "Hidden",
+            "Hidden Desc",
+            "modH ",
+            3,
+            15,
+            true,
+            P_ADMIN_S,
+            5,
+        ),
+        (
+            50,
+            "Disabled",
+            "Disabled Desc",
+            "",
+            1,
+            5,
+            false,
+            P_GUEST,
+            99,
+        ),
+    ];
+    for &(sid, sname, stitle, master, class_id, sort, enable, read_level, visible_count) in &rows {
+        let section = board
+            .create_section(sid, sname, stitle, master)
+            .expect("fixture section");
+        section.class_id = class_id;
+        section.section_sort_order = sort;
+        section.enable = enable;
+        section.read_user_level = read_level;
+        section.visible_article_count = visible_count;
+    }
+    let classes = vec![
+        SectionClass {
+            cid: 2,
+            sort_order: 10,
+            name: "catB".to_string(),
+            title: "Cat B".to_string(),
+        },
+        SectionClass {
+            cid: 1,
+            sort_order: 5,
+            name: "catA".to_string(),
+            title: "Cat A".to_string(),
+        },
+        SectionClass {
+            cid: 3,
+            sort_order: 1,
+            name: "catC".to_string(),
+            title: "Cat C".to_string(),
+        },
+    ];
+    board.sync_classes(&classes, true).expect("class sync");
+    board
+}
+
+fn native_session() -> Session {
+    let mut session = crate::session::offline_session();
+    session.privs.uid = 0;
+    session.privs.level = P_USER;
+    session.privs.setpriv(0, S_LIST | S_POST, false).unwrap();
+    *session.state.board_mut() = native_board();
+    session.state.publish_roster(Roster::default());
+    session
+}
+
+fn native_pair() -> (crate::term::Terminal, Pipe) {
+    use crate::term::{ByteIo, Terminal};
+    let (client, server) = Pipe::new();
+    (Terminal::new(ByteIo::Pipe(server)), client)
+}
+
+fn native_screen(typed: (Vec<u8>, Pipe)) -> String {
+    let (mut screen, mut client) = typed;
+    screen.extend_from_slice(&client.take_available());
+    String::from_utf8_lossy(&screen).into_owned()
+}
+
+const NATIVE_QUIET: Duration = Duration::from_millis(250);
+const NATIVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+async fn native_settle(client: &mut Pipe, seen: &mut Vec<u8>, wait: Duration) {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        seen.extend_from_slice(&client.take_available());
+        if tokio::time::Instant::now() >= deadline {
+            return;
+        }
+    }
+}
+
+fn native_feed(client: Pipe, steps: &[&'static [u8]]) -> tokio::task::JoinHandle<(Vec<u8>, Pipe)> {
+    let steps = steps.to_vec();
+    tokio::spawn(async move {
+        let mut client = client;
+        let mut seen = Vec::new();
+        for keys in steps {
+            // Give the screen time to draw and finish its `reset_input` drain before each key.
+            native_settle(&mut client, &mut seen, Duration::from_millis(450)).await;
+            client.push(keys);
+        }
+        native_settle(&mut client, &mut seen, Duration::from_millis(450)).await;
+        (seen, client)
+    })
+}
+
+async fn native_run(session: &mut Session, view: &str, keys: &[u8]) -> String {
+    let (mut term, mut client) = native_pair();
+    client.push(keys);
+    let which = view.to_string();
+    tokio::time::timeout(NATIVE_TIMEOUT, async {
+        match which.as_str() {
+            "group" => {
+                list_section_group(&mut term, session).await;
+            }
+            "all" => {
+                list_section_all(&mut term, session).await;
+            }
+            "favor" => {
+                list_section_favor(&mut term, session).await;
+            }
+            other => panic!("unknown view {other}"),
+        }
+    })
+    .await
+    .expect("the native view ends on its keys");
+    let _ = term.flush().await;
+    String::from_utf8_lossy(&client.take_available()).into_owned()
+}
+
+#[test]
+fn the_native_board_rows_are_formatted_like_c() {
+    let group = SectionGroupEntry {
+        class_id: 3,
+        section_count: 1,
+        class_name: "catC".to_string(),
+        class_title: "Cat C".to_string(),
+    };
+    assert_eq!(
+        section_board_format_group(&group),
+        "     1 ＋  catC                            [Cat C]"
+    );
+
+    let entry = SectionBoardEntry {
+        sid: 20,
+        class_id: 1,
+        section_sort_order: 30,
+        visible_article_count: 123,
+        read_user_level: P_GUEST,
+        class_name: "catA".to_string(),
+        class_title: "Cat A".to_string(),
+        sname: "Alpha".to_string(),
+        stitle: "Alpha Desc".to_string(),
+        master_list: "modA1 ".to_string(),
+    };
+    assert_eq!(
+        section_board_format_entry(&entry),
+        "   123 ＋  Alpha               [Cat A]     Alpha Desc            modA1"
+    );
+
+    // The master list is trimmed by C's `isspace` (vertical tab included), and an empty one
+    // falls back to the placeholder. Chinese columns are padded by their widest width.
+    let mut cjk = SectionBoardEntry {
+        visible_article_count: 0,
+        class_title: "栏目".to_string(),
+        stitle: "描述".to_string(),
+        master_list: " \x0bmodB1\x0cmodB2 ".to_string(),
+        ..entry.clone()
+    };
+    let text = section_board_format_entry(&cjk);
+    assert!(text.starts_with("     0 ＋  Alpha"), "{text}");
+    assert!(
+        text.ends_with("modB1"),
+        "only the first master shows: {text}"
+    );
+    assert!(
+        text.contains("[栏目]    "),
+        "class title padded to 10: {text}"
+    );
+    assert!(
+        text.contains("描述              "),
+        "stitle padded to 22: {text}"
+    );
+
+    cjk.master_list = "   ".to_string();
+    assert!(section_board_format_entry(&cjk).ends_with("诚征版主中"));
+}
+
+#[test]
+fn the_native_board_navigation_keys_wrap_and_page_by_the_window() {
+    assert_eq!(section_board_move_pos(0, 3, KEY_DOWN, 2), 1);
+    assert_eq!(section_board_move_pos(2, 3, KEY_DOWN, 2), 0);
+    assert_eq!(section_board_move_pos(0, 3, KEY_UP, 2), 2);
+    assert_eq!(section_board_move_pos(0, 3, KEY_PGDN, 2), 2);
+    assert_eq!(section_board_move_pos(2, 3, KEY_PGDN, 2), 0);
+    assert_eq!(section_board_move_pos(2, 3, KEY_PGUP, 2), 1);
+    assert_eq!(section_board_move_pos(0, 3, KEY_PGUP, 2), 2);
+    assert_eq!(section_board_move_pos(2, 3, KEY_HOME, 2), 0);
+    assert_eq!(section_board_move_pos(0, 3, KEY_END, 2), 2);
+    assert_eq!(section_board_move_pos(0, 3, KEY_DOLLAR, 2), 2);
+    assert_eq!(section_board_move_pos(0, 3, KEY_SPACE, 2), 2);
+    assert_eq!(section_board_move_pos(0, 3, KEY_CTRL_B, 2), 2);
+    assert_eq!(section_board_move_pos(0, 3, KEY_CTRL_F, 2), 2);
+    assert_eq!(section_board_move_pos(9, 3, b'q' as u32, 2), 2);
+    assert_eq!(section_board_move_pos(0, 0, KEY_DOWN, 2), 0);
+}
+
+/// `test_section_list_display.c` #13: the category list counts every enabled section of a
+/// class, even unreadable ones, and opens a class's readable sections under its own title.
+#[tokio::test]
+async fn the_category_list_counts_every_enabled_section_and_opens_a_class() {
+    let mut session = native_session();
+    let screen = native_run(&mut session, "group", b"\x1b").await;
+    assert!(screen.contains("[栏目列表]"), "{screen}");
+    assert!(screen.contains("版块数量"), "{screen}");
+    assert!(
+        screen.contains(
+            "主选单[\x1b[1;32m←\x1b[0;37m,\x1b[1;32me\x1b[0;37m] \
+                           阅读[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mr\x1b[0;37m] \
+                           选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
+                           查找[\x1b[1;32mS\x1b[0;37m]"
+        ),
+        "the KBS-style hint: {screen}"
+    );
+    // Class order by class sort: Cat C (Hidden), Cat A (Disabled, Zero, Alpha), Cat B (sBeta);
+    // the disabled section is not grouped, but the unreadable Hidden still counts for Cat C.
+    assert!(
+        screen.contains("     1 ＋  catC                            [Cat C]"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("     2 ＋  catA                            [Cat A]"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("Disabled"),
+        "disabled sections are not grouped: {screen}"
+    );
+
+    // Down to Cat A, read it, leave the class screen, then leave the category list.
+    let mut session = native_session();
+    let screen = native_run(&mut session, "group", b"\x1b[Br\x1b[D\x1b[D").await;
+    assert!(screen.contains("[Cat A]"), "class title: {screen}");
+    assert!(
+        screen.contains("Zero"),
+        "first sorted readable section: {screen}"
+    );
+    assert!(
+        screen.contains("Alpha"),
+        "second sorted readable section: {screen}"
+    );
+    assert!(
+        !screen.contains("sBeta"),
+        "other classes are hidden: {screen}"
+    );
+    assert!(
+        screen.contains("[栏目列表]"),
+        "the category list is redrawn on return: {screen}"
+    );
+}
+
+/// An empty class (all members unreadable or disabled) shows the existing notice and takes a
+/// key; a client without global `S_LIST` gets the same notice from the category list itself.
+#[tokio::test]
+async fn an_empty_native_list_shows_the_notice_and_takes_a_key() {
+    let mut session = native_session();
+    // Cat C has only Hidden (P_ADMIN_S), so even a P_USER class view has no rows; entering it
+    // waits on the notice and returns to the category list.
+    let (mut term, client) = native_pair();
+    let typed = native_feed(client, &[b"\r", b" ", b"\x1b"]);
+    tokio::time::timeout(NATIVE_TIMEOUT, list_section_group(&mut term, &mut session))
+        .await
+        .expect("the category list ends on its keys");
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("没有可选项"), "{screen}");
+    assert!(screen.contains("[栏目列表]"), "{screen}");
+
+    // Without S_LIST the category list itself has nothing to show.
+    let mut session = native_session();
+    session.privs.setpriv(0, S_POST, false).unwrap();
+    let (mut term, client) = native_pair();
+    let typed = native_feed(client, &[b" "]);
+    tokio::time::timeout(NATIVE_TIMEOUT, list_section_group(&mut term, &mut session))
+        .await
+        .expect("the empty category list ends on its key");
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("没有可选项"), "{screen}");
+}
+
+/// `test_section_list_display.c` #13: idle timeouts must not clear and redraw the list; only a
+/// cursor move or a full redraw request repaints the native board lists.
+#[tokio::test]
+async fn idle_timeouts_do_not_redraw_the_native_board_lists() {
+    for (view, title) in [("group", "[栏目列表]"), ("all", "[版块列表]")] {
+        let mut session = native_session();
+        let (mut term, client) = native_pair();
+        let probe = tokio::spawn(async move {
+            let mut client = client;
+            let mut seen = Vec::new();
+            let deadline = tokio::time::Instant::now() + NATIVE_TIMEOUT;
+            while seen.is_empty() && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                seen.extend_from_slice(&client.take_available());
+            }
+            // Let any trailing part of the first paint land, then sit idle across key timeouts.
+            native_settle(&mut client, &mut seen, Duration::from_millis(150)).await;
+            let mut idle = Vec::new();
+            let idle_deadline = tokio::time::Instant::now() + NATIVE_QUIET;
+            while tokio::time::Instant::now() < idle_deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                idle.extend_from_slice(&client.take_available());
+            }
+            client.push(b"\x1b");
+            (seen, idle)
+        });
+        let view = view.to_string();
+        tokio::time::timeout(NATIVE_TIMEOUT, async {
+            match view.as_str() {
+                "group" => {
+                    let _ = list_section_group(&mut term, &mut session).await;
+                }
+                _ => {
+                    let _ = list_section_all(&mut term, &mut session).await;
+                }
+            }
+        })
+        .await
+        .expect("the view ends on ESC");
+        let (seen, idle) = probe.await.expect("probe task");
+        let screen = String::from_utf8_lossy(&seen);
+        assert!(screen.contains(title), "the view painted: {screen}");
+        assert!(
+            idle.is_empty(),
+            "an idle timeout must not redraw the list: {} extra bytes: {}",
+            idle.len(),
+            String::from_utf8_lossy(&idle)
+        );
+    }
+}
+
+/// `test_section_list_display.c` #13: the all-boards list shows the live count, class,
+/// description and trimmed master list in loader order, hides unreadable and disabled rows,
+/// and follows the reader's level live.
+#[tokio::test]
+async fn the_all_boards_list_filters_by_privilege_and_level() {
+    let mut session = native_session();
+    let screen = native_run(&mut session, "all", b"\x1b").await;
+    assert!(screen.contains("[版块列表]"), "{screen}");
+    assert!(screen.contains("文章数量"), "{screen}");
+    assert!(screen.contains("查找[\x1b[1;32mS\x1b[0;37m]"), "{screen}");
+    assert!(screen.contains("Zero"), "{screen}");
+    assert!(screen.contains("诚征版主中"), "{screen}");
+    assert!(
+        screen.contains("   123 ＋  Alpha               [Cat A]     Alpha Desc            modA1"),
+        "{screen}"
+    );
+    assert!(screen.contains("sBeta"), "{screen}");
+    assert!(screen.contains("[Cat B]"), "{screen}");
+    assert!(screen.contains("modB1"), "{screen}");
+    assert!(
+        !screen.contains("modB2"),
+        "only the first master fits the row: {screen}"
+    );
+    assert!(
+        !screen.contains("Hidden"),
+        "unreadable sections are hidden: {screen}"
+    );
+    assert!(
+        !screen.contains("Disabled"),
+        "disabled sections are hidden: {screen}"
+    );
+
+    // A guest sees only guest-readable sections.
+    let mut session = native_session();
+    session.privs.level = P_GUEST;
+    let screen = native_run(&mut session, "all", b"\x1b").await;
+    assert!(screen.contains("Zero"), "{screen}");
+    assert!(screen.contains("Alpha"), "{screen}");
+    assert!(
+        !screen.contains("sBeta"),
+        "guest does not see user-level boards: {screen}"
+    );
+    assert!(!screen.contains("Hidden"), "{screen}");
+
+    // Enter/r opens the selected board's article list and ESC returns to the board list.
+    let mut session = native_session();
+    let screen = native_run(&mut session, "all", b"r\x1b[D\x1b[D").await;
+    assert!(
+        screen.contains("讨论区 [Zero]"),
+        "the board list opened: {screen}"
+    );
+    assert!(
+        screen.contains("[版块列表]"),
+        "the all-boards list is redrawn on return: {screen}"
+    );
+}
+
+/// The favourites view runs each enabled section through `favor_section_filter`, so only the
+/// starred, readable ones are listed; nothing starred shows the notice instead of an empty grid.
+#[tokio::test]
+async fn the_favorite_boards_view_lists_only_starred_sections() {
+    let mut session = native_session();
+    session.privs.setpriv(10, S_LIST, true).unwrap();
+    let screen = native_run(&mut session, "favor", b"\x1b").await;
+    assert!(screen.contains("[版块收藏]"), "{screen}");
+    assert!(screen.contains("sBeta"), "{screen}");
+    assert!(
+        !screen.contains("Alpha"),
+        "non-favorites are hidden: {screen}"
+    );
+
+    let mut session = native_session();
+    let (mut term, client) = native_pair();
+    let typed = native_feed(client, &[b" "]);
+    tokio::time::timeout(NATIVE_TIMEOUT, list_section_favor(&mut term, &mut session))
+        .await
+        .expect("the empty favorite list ends on its key");
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("没有可选项"), "{screen}");
+}
+
+/// `s`/`S`/`/` open the section search from the native boards, while Ctrl-S no longer does.
+#[tokio::test]
+async fn the_native_boards_search_key_prompt_cancels_back_to_the_list() {
+    for key in [b"/".as_slice(), b"s", b"S"] {
+        let mut session = native_session();
+        let (mut term, client) = native_pair();
+        let typed = native_feed(client, &[key, b"\r", b"\x1b"]);
+        tokio::time::timeout(NATIVE_TIMEOUT, list_section_all(&mut term, &mut session))
+            .await
+            .expect("the board list ends on its keys");
+        let screen = native_screen(typed.await.unwrap());
+        assert!(
+            screen.contains("查找版块: "),
+            "key {:?} opens the search prompt: {screen}",
+            key
+        );
+        assert!(
+            screen.contains("[版块列表]"),
+            "cancel returns to the list: {screen}"
+        );
+    }
+
+    let mut session = native_session();
+    let screen = native_run(&mut session, "all", b"\x13\x1b[D").await;
+    assert!(
+        !screen.contains("查找版块: "),
+        "Ctrl-S no longer searches: {screen}"
+    );
+}
+
+fn search_session() -> Session {
+    let mut session = crate::session::offline_session();
+    session.privs.setpriv(0, S_LIST, false).unwrap();
+    let mut board = Board::default();
+    board.create_section(1, "SysOp", "SysOp", "").unwrap();
+    board.create_section(2, "SysOp2", "SysOp2", "").unwrap();
+    board.create_section(3, "SMTP", "SMTP", "").unwrap();
+    board.create_section(99, "Hidden", "Hidden", "").unwrap();
+    *session.state.board_mut() = board;
+    session.state.publish_roster(Roster::default());
+    session
+}
+
+#[tokio::test]
+async fn the_section_search_select_returns_a_single_readable_match() {
+    let mut session = search_session();
+    let (mut term, client) = native_pair();
+    let typed = native_feed(client, &[b"smt\r"]);
+    let found = tokio::time::timeout(
+        NATIVE_TIMEOUT,
+        section_list_search_select(&mut term, &mut session),
+    )
+    .await
+    .expect("the search ends on its input");
+    assert_eq!(found, Ok(Some("SMTP".to_string())));
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("查找版块: "), "{screen}");
+
+    // A match the reader may not list is treated as no match and takes a key.
+    let mut session = search_session();
+    session.privs.setpriv(3, S_NONE, false).unwrap();
+    let (mut term, client) = native_pair();
+    let typed = native_feed(client, &[b"smt\r", b" "]);
+    let found = tokio::time::timeout(
+        NATIVE_TIMEOUT,
+        section_list_search_select(&mut term, &mut session),
+    )
+    .await
+    .expect("the search ends on its input");
+    assert_eq!(found, Ok(None));
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("没有找到符合条件的版块"), "{screen}");
+}
+
+#[tokio::test]
+async fn the_section_search_select_lists_candidates_and_accepts_an_exact_enter() {
+    // Several candidates are listed in a grid with the Enter hint; ESC cancels.
+    let mut session = search_session();
+    let (mut term, client) = native_pair();
+    let typed = native_feed(client, &[b"s\r", b"\x1b"]);
+    let found = tokio::time::timeout(
+        NATIVE_TIMEOUT,
+        section_list_search_select(&mut term, &mut session),
+    )
+    .await
+    .expect("the search ends on ESC");
+    assert_eq!(found, Ok(None));
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("存在多个匹配的版块"), "{screen}");
+    assert!(screen.contains("SysOp"), "{screen}");
+    assert!(screen.contains("SMTP"), "{screen}");
+
+    // Enter on a prefix that is exactly the first candidate selects it.
+    let mut session = search_session();
+    let (mut term, client) = native_pair();
+    let typed = native_feed(client, &[b"SysOp\r", b"\r"]);
+    let found = tokio::time::timeout(
+        NATIVE_TIMEOUT,
+        section_list_search_select(&mut term, &mut session),
+    )
+    .await
+    .expect("the search ends on Enter");
+    assert_eq!(found, Ok(Some("SysOp".to_string())));
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("存在多个匹配的版块"), "{screen}");
+
+    // Typing a character narrows the prefix; Enter without an exact match reports no match.
+    let mut session = search_session();
+    let (mut term, client) = native_pair();
+    let typed = native_feed(client, &[b"s\r", b"y", b"\r", b"\r", b" "]);
+    let found = tokio::time::timeout(
+        NATIVE_TIMEOUT,
+        section_list_search_select(&mut term, &mut session),
+    )
+    .await
+    .expect("the search ends on its keys");
+    assert_eq!(found, Ok(None));
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("没有找到符合条件的版块"), "{screen}");
+
+    // An invalid section name is reported and re-prompted; an empty answer cancels.
+    let mut session = search_session();
+    let (mut term, client) = native_pair();
+    let typed = native_feed(
+        client,
+        &[b"bad-name\r", b" ", b"\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\r"],
+    );
+    let found = tokio::time::timeout(
+        NATIVE_TIMEOUT,
+        section_list_search_select(&mut term, &mut session),
+    )
+    .await
+    .expect("the search ends on its keys");
+    assert_eq!(found, Ok(None));
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("版块名称格式非法"), "{screen}");
+
+    // More than 60 candidates list the first 60 and print the overflow notice.
+    let mut session = crate::session::offline_session();
+    session.privs.setpriv(0, S_LIST, false).unwrap();
+    let mut board = Board::default();
+    for i in 0..61 {
+        board
+            .create_section(i + 1, &format!("Sec{i:03}"), "Sec", "")
+            .unwrap();
+    }
+    *session.state.board_mut() = board;
+    session.state.publish_roster(Roster::default());
+    let (mut term, client) = native_pair();
+    let typed = native_feed(client, &[b"sec\r", b"\x1b"]);
+    let found = tokio::time::timeout(
+        NATIVE_TIMEOUT,
+        section_list_search_select(&mut term, &mut session),
+    )
+    .await
+    .expect("the search ends on ESC");
+    assert_eq!(found, Ok(None));
+    let screen = native_screen(typed.await.unwrap());
+    assert!(screen.contains("还有更多..."), "{screen}");
+    assert!(screen.contains("Sec059"), "{screen}");
+    assert!(!screen.contains("Sec060"), "{screen}");
 }

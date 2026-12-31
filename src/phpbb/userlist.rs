@@ -86,7 +86,7 @@ pub async fn online_list_load(client: &PhpbbClient) -> Result<OnlineList, String
 
 /// The `phpbb_online_cb` body (`backend_phpbb_user_list.c:168-203`): `uid <= 0` skipped without guest counting,
 /// the cap with its one-shot log, then [`OnlineList::prepare_users`] — C's shared
-/// prepare pass runs for this backend too (`src/backend_user_list.c:104`).
+/// prepare pass runs for this backend too (`src/backend_user_list.c:101`).
 pub fn online_from(entries: &[BackendOnlineUser], guest_count: i32) -> OnlineList {
     let mut users: Vec<OnlineUser> = Vec::new();
     let mut overflow_logged = false;

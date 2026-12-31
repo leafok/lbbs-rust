@@ -8,7 +8,7 @@
 //! `ask_command` (`:421-458`), `select_menu` (`:460-739`), `death` (`:741-768`), `pressany` (`:770-781`), `guess`
 //! (`:783-852`), `win_c` (`:854-863`), `tie` (`:865-873`), `lose` (`:875-884`), `situ`
 //! (`:886-902`) and `sell` (`:904-958`). The menu reaches it through `exec_mbem`
-//! (`src/menu_proc.c:124-127`) on the parameter `C@mod:game/so/libgame.so#chicken_main`
+//! (`src/menu_proc.c:148-151`) on the parameter `C@mod:game/so/libgame.so#chicken_main`
 //! (`conf/menu.conf:238`), and the 糖糖 it spends is [`crate::money`].
 //!
 //! The record is one line of fourteen numbers and a name in `var/chicken/<UID>`, and the shared
@@ -228,7 +228,7 @@ fn setuserfile(session: &Session) -> PathBuf {
 }
 
 /// `chicken_main` (`:65-89`). The `-1`, `-2` and `0` of `:69`, `:76` and `:88` are returned to
-/// nobody: `menu_proc.c:124-137` calls the entry and redraws the menu whatever it answers.
+/// nobody: `menu_proc.c:148-161` calls the entry and redraws the menu whatever it answers.
 pub async fn chicken_main(term: &mut Terminal, session: &mut Session) -> i32 {
     let mut wallet = Wallet::default();
     if money::money_refresh(session, &mut wallet).await < 0 {

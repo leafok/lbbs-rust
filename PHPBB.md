@@ -11,7 +11,7 @@ The connector extension and persistent CLI worker live in the separate `lbbs-con
 Requirements:
 
 - a working phpBB 3.3.x installation;
-- PHP CLI with the same extensions as phpBB (`mbstring` is **not** needed by the Rust menu generator, but the connector worker may need it);
+- PHP CLI with the same extensions as phpBB;
 - the Unix user running `bbsd` must be able to read the worker and phpBB files (including `config.php`) and connect to the phpBB database;
 - `php` must be in the `PATH` of the `bbsd` / `phpbbd` process (override with `LBBS_PHP_CLI` if needed).
 
@@ -59,7 +59,7 @@ sudo -u bbs env \
   /usr/local/lbbs/bin/gen_section_menu_phpbb
 ```
 
-`LBBS_PHPBB_WORKER` defaults to `<lbbs-root>/../lbbs-connector-phpbb/bin/lbbs-worker.php`. It accepts an optional `[data-dir]` argument (default `var/` under the server root) and writes `menu_merged.conf`, `bbs_top.txt` and `bbs_top_menu.conf` there. It rebuilds the top menu and forum lists from phpBB categories and forums (`sname` is the phpBB forum name, truncated to 20 bytes, falling back to `f<forum_id>` when blank), keeps the backend-independent static menus, and marks phpBB-unavailable top-level entries with `@UNAVAILABLE`. Re-run it after adding, renaming or removing phpBB forums or changing their permissions.
+`LBBS_PHPBB_WORKER` defaults to `<lbbs-root>/../lbbs-connector-phpbb/bin/lbbs-worker.php`. It accepts an optional `[data-dir]` argument (default `var/` under the server root) and writes `menu_merged.conf`, `bbs_top.txt` and `bbs_top_menu.conf` there. It rebuilds the top menu, keeps the backend-independent static menus, marks phpBB-unavailable top-level entries with `@UNAVAILABLE`, and sets the top-level entry visibility from whether any forum is guest-readable. Board lists are loaded natively from the phpBB forum data at runtime, so the generator no longer emits board list menus.
 
 TOP10 is unavailable in phpBB mode, but `bbsd` still loads `var/bbs_top_menu.conf` and `var/bbs_top.txt` at startup. The generator writes format-valid empty placeholder files for both.
 

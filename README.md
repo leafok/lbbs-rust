@@ -73,9 +73,10 @@ unit with the three directory options appended to `ExecStart`.
 
 With the default `leafok` backend, generate the menus and digest trees once with `./bin/gen_top`,
 `./bin/gen_section_menu` and `./bin/gen_ex_list` after copying them beside `bbsd`; each takes an
-optional `[data-dir]` argument (default `var/` under the server root). With `backend phpbb`, run
-`./bin/gen_section_menu_phpbb` instead, and optionally start `./bin/phpbbd` when `phpbb_daemon`
-is set; see [PHPBB.md](PHPBB.md).
+optional `[data-dir]` argument (default `var/` under the server root). `gen_section_menu` only
+writes the excerption menus and related data files: board lists are read from the shared section
+pool and need no generated entries. With `backend phpbb`, run `./bin/gen_section_menu_phpbb`
+instead, and optionally start `./bin/phpbbd` when `phpbb_daemon` is set; see [PHPBB.md](PHPBB.md).
 
 Database-backed tests are opt-in and touch the real database or files:
 

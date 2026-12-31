@@ -3,13 +3,6 @@
 use super::*;
 use crate::section_list::Section;
 
-fn counts(article_count: i64, section_master: &str) -> Counts {
-    Counts {
-        article_count,
-        section_master: section_master.to_string(),
-    }
-}
-
 fn section(sid: i16, name: &str, title: &str) -> Section {
     Section {
         sid,
@@ -18,15 +11,6 @@ fn section(sid: i16, name: &str, title: &str) -> Section {
         comment: String::new(),
         read_user_level: 0,
         write_user_level: 0,
-    }
-}
-
-fn group(cid: i16, cname: &str, c_title: &str, rows: Vec<(Section, Counts)>) -> Group<Counts> {
-    Group {
-        cid,
-        name: cname.to_string(),
-        title: c_title.to_string(),
-        sections: rows,
     }
 }
 
@@ -137,61 +121,46 @@ fn an_empty_digest_board_is_dropped_and_the_next_one_takes_row_four() {
 }
 
 #[test]
-fn only_the_first_board_of_the_flat_list_sits_on_row_four() {
-    let groups = vec![
-        group(
-            1,
-            "One",
-            "a",
-            vec![
-                (section(1, "A", "a"), counts(1, "m")),
-                (section(2, "B", "b"), counts(2, "m")),
-            ],
-        ),
-        group(2, "Two", "b", vec![(section(3, "C", "c"), counts(3, "m"))]),
-    ];
-    let out = flat_menus(&groups, false).unwrap();
-    assert_eq!(out.matches("@LIST_SECTION   4, 4, 1, 0,").count(), 1);
-    assert_eq!(out.matches("@LIST_SECTION   0, 4, 1, 0,").count(), 2);
-}
-
-#[test]
-fn the_favourite_list_carries_the_sid_in_field_three() {
-    let groups = vec![group(
-        1,
-        "One",
-        "a",
-        vec![(section(42, "A", "a"), counts(1, "m"))],
-    )];
-    let out = flat_menus(&groups, true).unwrap();
-    assert!(out.starts_with("@LIST_SECTION   4, 4, 42, 0,   \"A\",    \""));
-}
-
-#[test]
-fn the_six_blocks_appear_in_the_php_order() {
-    let groups = vec![group(
-        1,
-        "One",
-        "a",
-        vec![(section(1, "A", "a"), counts(1, "m"))],
-    )];
-    let out = assemble(&groups, &[]).unwrap();
+fn only_the_digest_blocks_are_generated() {
+    let groups = vec![Group {
+        cid: 1,
+        name: "One".to_string(),
+        title: "a".to_string(),
+        sections: vec![(
+            section(1, "A", "a"),
+            ExCounts {
+                ex_menu_tm: None,
+                ex_article_count: 2,
+            },
+        )],
+    }];
+    let out = assemble(&groups).unwrap();
+    for marker in [
+        "%menu M_ANNOUNCE",
+        "!M_EX_One",
+        "%menu M_EX_One",
+        "@LIST_EX_SECTION",
+    ] {
+        assert!(out.contains(marker), "{marker} missing");
+    }
+    // Since `92ecedb` the board lists come from the native section views; none of the old
+    // generated board menus may reappear.
     for marker in [
         "%menu M_EGROUP",
         "!M__One",
         "%menu M__One",
-        "%menu M_ANNOUNCE",
         "%menu M_BOARD",
         "use_filter",
         "%menu M_FAVOR_SECTION",
+        "@LIST_SECTION",
     ] {
-        assert!(out.contains(marker), "{marker} missing");
+        assert!(!out.contains(marker), "{marker} should not be generated");
     }
-    assert!(out.find("%menu M__One").unwrap() < out.find("%menu M_ANNOUNCE").unwrap());
-    assert!(out.find("%menu M_BOARD").unwrap() < out.find("%menu M_FAVOR_SECTION").unwrap());
     // An empty digest pass contributes its headers but no class items.
-    assert!(!out.contains("!M_EX_One"));
-    assert!(!out.contains("%menu M_EX_One"));
+    let empty = assemble(&[]).unwrap();
+    assert!(empty.contains("%menu M_ANNOUNCE"));
+    assert!(!empty.contains("!M_EX_One"));
+    assert!(!empty.contains("%menu M_EX_One"));
 }
 
 #[test]

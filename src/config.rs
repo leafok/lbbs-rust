@@ -8,7 +8,7 @@
 use crate::paths::{MAX_CLIENT_LIMIT, MAX_CLIENT_PER_IP_LIMIT};
 use std::fmt;
 
-/// Delimiters used by `strtok_r` in `init.c:82` and `bbs_net.c:161`.
+/// Delimiters used by `strtok_r` in `init.c:82` and `bbs_net.c:162`.
 const DELIM: [u8; 4] = [b' ', b'\t', b'\r', b'\n'];
 
 /// `sizeof(char DB_*[max_len + 1]) - 1`: the buffers of `database.c:25-29`, filled by the
@@ -16,15 +16,15 @@ const DELIM: [u8; 4] = [b' ', b'\t', b'\r', b'\n'];
 const DB_HOST_MAX_LEN: usize = 256;
 const DB_FIELD_MAX_LEN: usize = 50;
 
-/// `BBS_backend_path_max_len` (`bbs.h:71`): the `strncpy` targets of the `phpbb_*` path keys
+/// `BBS_backend_path_max_len` (`bbs.h:74`): the `strncpy` targets of the `phpbb_*` path keys
 /// (`init.c:358-372`).
 const PHPBB_PATH_MAX_LEN: usize = 4096;
-/// `BBS_phpbb_batch_limit_default` (`bbs.h:72`); the 1..=1000 range is the literal check of
+/// `BBS_phpbb_batch_limit_default` (`bbs.h:75`); the 1..=1000 range is the literal check of
 /// `init.c:373-383`.
 const PHPBB_BATCH_LIMIT_DEFAULT: i64 = 1000;
 const PHPBB_BATCH_LIMIT_MIN: i64 = 1;
 const PHPBB_BATCH_LIMIT_MAX: i64 = 1000;
-/// `BBS_phpbb_worker_count_default/min/max` (`bbs.h:73-75`): `phpbb_worker_count` accepts
+/// `BBS_phpbb_worker_count_default/min/max` (`bbs.h:76-78`): `phpbb_worker_count` accepts
 /// 1..=64 (`init.c:385-395`).
 pub const PHPBB_WORKER_COUNT_DEFAULT: i64 = 4;
 pub const PHPBB_WORKER_COUNT_MIN: i64 = 1;
@@ -88,7 +88,7 @@ fn pad_min(field: &str, width: usize) -> String {
     format!("{}{field}", " ".repeat(width.saturating_sub(cells)))
 }
 
-/// `BBS_backend_leafok` / `BBS_backend_phpbb` (`bbs.h:69-70`). Only the leafok backend is
+/// `BBS_backend_leafok` / `BBS_backend_phpbb` (`bbs.h:72-73`). Only the leafok backend is
 /// implemented by this port; `backend phpbb` is parsed so the config file stays compatible, but
 /// the daemon refuses to start with it (see `main`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

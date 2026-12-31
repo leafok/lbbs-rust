@@ -5,28 +5,18 @@
 //!
 //! Instead of reading the leafok_bbs MySQL tables, this generator asks the
 //! `lbbs-connector-phpbb` worker for `{"action":"boards"}` and rebuilds the
-//! top menu, the class list, the per-category board menus and the flat board
-//! list from phpBB categories and forums. It also writes format-valid empty
-//! TOP10 placeholders (`bbs_top.txt` and `bbs_top_menu.conf`), which `bbsd`
-//! still loads at startup even though TOP10 is unavailable in phpBB mode.
-//!
-//! # Deviations from PHP
-//!
-//! * The PHP `mbstring` check is gone: Rust's `unicode_width` and UTF-8 char
-//!   boundaries give the same byte and display-cell cuts.
-//! * `strip_tags`, `html_entity_decode(ENT_QUOTES | ENT_HTML5, 'UTF-8')` and
-//!   `preg_replace('/\s+/u', ' ', …)` are implemented with a small entity table
-//!   covering HTML5 named references plus decimal/hex numeric references, and a
-//!   Unicode-aware regex for whitespace collapsing.
-//! * `PHP_BINARY` becomes `php` from `PATH`, overridable with `LBBS_PHP_CLI`
-//!   (the same variable `phpbbd` uses).
+//! top menu and the backend-independent static menus from whether any phpBB
+//! forum is readable by guests. Since v1.15.2 (`92ecedb`) the board lists are
+//! loaded natively from the phpBB forum data at runtime, so the generator no
+//! longer emits class or board menus. It also writes format-valid empty TOP10
+//! placeholders (`bbs_top.txt` and `bbs_top_menu.conf`), which `bbsd` still
+//! loads at startup even though TOP10 is unavailable in phpBB mode.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use regex::Regex;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -38,216 +28,10 @@ const USAGE: &str = "Usage: php gen_section_menu_phpbb.php [data-dir]\n";
 /// `MENU_LEVEL_GUEST` / `MENU_LEVEL_USER` (`:132-133`).
 const MENU_LEVEL_GUEST: i32 = 0;
 const MENU_LEVEL_USER: i32 = 1;
-/// `MENU_SECTION_NAME_MAX_BYTES` (`:134`).
-const SECTION_NAME_MAX_BYTES: usize = 20;
-/// `MENU_MODERATOR_MAX` / `MENU_MODERATOR_NAME_MAX_BYTES` (`:149-150`).
-const MODERATOR_MAX: usize = 3;
-const MODERATOR_NAME_MAX_BYTES: usize = 12;
 
 /// `phpbbd.c:36`-style JSON error end for the worker call (`:72-118`).
 fn worker_error(code: &str, msg: &str) -> Failure {
     Failure::new(format!("worker error: {code}: {msg}\n"), -3)
-}
-
-/// `menu_plain_text()` (`:136-141`): strip tags, decode HTML entities, collapse
-/// Unicode whitespace and trim.
-pub fn menu_plain_text(s: &str) -> String {
-    let stripped = strip_tags(s);
-    let decoded = html_entity_decode(&stripped);
-    // PCRE's `\s` without `PCRE2_UCP` matches ASCII whitespace only, so `&nbsp;`
-    // (U+00A0) survives as a distinct character just as it does in PHP.
-    let collapsed = Regex::new(r"(?-u:[\t\n\x0B\x0C\r ])+")
-        .expect("static regex")
-        .replace_all(&decoded, " ");
-    collapsed.trim().to_string()
-}
-
-/// PHP `strip_tags()` for the simple tag shapes phpBB writes in forum descriptions.
-pub fn strip_tags(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(open) = rest.find('<') {
-        out.push_str(&rest[..open]);
-        match rest[open..].find('>') {
-            Some(close) => rest = &rest[open + close + 1..],
-            None => {
-                rest = "";
-                break;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// PHP `html_entity_decode(…, ENT_QUOTES | ENT_HTML5, 'UTF-8')` for the named
-/// entities phpBB emits, plus decimal and hexadecimal numeric references.
-pub fn html_entity_decode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(start) = rest.find('&') {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start..];
-        let Some(end) = tail.find(';') else {
-            out.push_str(tail);
-            rest = "";
-            break;
-        };
-        let entity = &tail[1..end];
-        let decoded = if let Some(num) = entity.strip_prefix('#') {
-            let (radix, digits) =
-                if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
-                    (16, hex)
-                } else {
-                    (10, num)
-                };
-            u32::from_str_radix(digits, radix)
-                .ok()
-                .and_then(char::from_u32)
-        } else {
-            named_entity(entity)
-        };
-        match decoded {
-            Some(ch) => out.push(ch),
-            None => out.push_str(&tail[..=end]),
-        }
-        rest = &tail[end + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The named HTML5 entities most likely to appear in phpBB forum descriptions.
-fn named_entity(name: &str) -> Option<char> {
-    Some(match name {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        "nbsp" => '\u{00a0}',
-        "iexcl" => '\u{00a1}',
-        "cent" => '\u{00a2}',
-        "pound" => '\u{00a3}',
-        "curren" => '\u{00a4}',
-        "yen" => '\u{00a5}',
-        "brvbar" => '\u{00a6}',
-        "sect" => '\u{00a7}',
-        "uml" => '\u{00a8}',
-        "copy" => '\u{00a9}',
-        "ordf" => '\u{00aa}',
-        "laquo" => '\u{00ab}',
-        "not" => '\u{00ac}',
-        "shy" => '\u{00ad}',
-        "reg" => '\u{00ae}',
-        "macr" => '\u{00af}',
-        "deg" => '\u{00b0}',
-        "plusmn" => '\u{00b1}',
-        "sup2" => '\u{00b2}',
-        "sup3" => '\u{00b3}',
-        "acute" => '\u{00b4}',
-        "micro" => '\u{00b5}',
-        "para" => '\u{00b6}',
-        "middot" => '\u{00b7}',
-        "cedil" => '\u{00b8}',
-        "sup1" => '\u{00b9}',
-        "ordm" => '\u{00ba}',
-        "raquo" => '\u{00bb}',
-        "frac14" => '\u{00bc}',
-        "frac12" => '\u{00bd}',
-        "frac34" => '\u{00be}',
-        "iquest" => '\u{00bf}',
-        "times" => '\u{00d7}',
-        "divide" => '\u{00f7}',
-        "hellip" => '\u{2026}',
-        "ndash" => '\u{2013}',
-        "mdash" => '\u{2014}',
-        "lsquo" => '\u{2018}',
-        "rsquo" => '\u{2019}',
-        "ldquo" => '\u{201c}',
-        "rdquo" => '\u{201d}',
-        "bull" => '\u{2022}',
-        "trade" => '\u{2122}',
-        "euro" => '\u{20ac}',
-        _ => return None,
-    })
-}
-
-/// PHP `mb_strcut($s, 0, $max_bytes, 'UTF-8')`: the longest prefix of `s` no
-/// longer than `max_bytes` that ends on a UTF-8 character boundary.
-pub fn mb_strcut(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut end = max_bytes;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
-/// PHP `mb_strwidth($s, 'UTF-8')`, using the same `unicode_width` measure as the
-/// rest of the port (`text::multibyte_width` in variable-width mode).
-pub fn mb_strwidth(s: &str) -> usize {
-    s.chars()
-        .map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
-        .sum()
-}
-
-/// `menu_pad()` (`:267-271`): `mb_strimwidth($s, 0, $width, '', 'UTF-8')` plus
-/// enough spaces to reach `$width` cells.
-pub fn menu_pad(s: &str, width: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    for ch in s.chars() {
-        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        if used + w > width {
-            break;
-        }
-        out.push(ch);
-        used += w;
-    }
-    out.push_str(&" ".repeat(width.saturating_sub(used)));
-    out
-}
-
-/// `menu_escape()` (`:262-265`), PHP `addslashes()`.
-pub fn menu_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\'' => out.push_str("\\'"),
-            '\0' => out.push_str("\\0"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// `menu_section_name()` (`:143-147`).
-pub fn menu_section_name(rec: &Value) -> String {
-    let name = json_str(rec, "name");
-    let cut = mb_strcut(&name, SECTION_NAME_MAX_BYTES);
-    if !cut.is_empty() {
-        cut.to_string()
-    } else {
-        format!("f{}", json_int(rec, "board_id"))
-    }
-}
-
-/// `menu_masters()` (`:152-164`).
-pub fn menu_masters(rec: &Value) -> String {
-    let mut names = Vec::new();
-    for i in 1..=MODERATOR_MAX {
-        let name = json_str(rec, &format!("moderator_{i}"));
-        let cut = mb_strcut(&name, MODERATOR_NAME_MAX_BYTES);
-        if !cut.is_empty() {
-            names.push(cut.to_string());
-        }
-    }
-    names.join(" ")
 }
 
 fn json_str(rec: &Value, key: &str) -> String {
@@ -269,166 +53,36 @@ fn json_bool(rec: &Value, key: &str) -> bool {
         .unwrap_or(false)
 }
 
-#[derive(Debug, Clone)]
-pub struct Category {
-    pub id: i64,
-    pub name: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct Forum {
-    pub id: i64,
-    pub parent_id: i64,
-    pub name: String,
-    pub description: String,
-    pub sname: String,
-    pub masters: String,
-    pub article_count: i64,
-    pub level: i32,
-}
-
-#[derive(Debug, Clone)]
-pub struct Group {
-    pub parent_id: i64,
-    pub level: i32,
-    pub forums: Vec<Forum>,
-}
-
-#[derive(Debug, Default)]
+/// What the top menu needs from the worker's `board` records (`gen_section_menu_phpbb.php:128-141`): how many
+/// `forum_type=1` forums exist, and whether any of them is guest-readable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ParsedBoards {
-    pub categories: Vec<Category>,
-    pub forums: Vec<Forum>,
-    /// In first-seen parent order, which is the worker's `left_id` category order.
-    pub groups: Vec<Group>,
+    pub forum_count: i64,
     pub top_menu_level: i32,
 }
 
-impl ParsedBoards {
-    pub fn category(&self, id: i64) -> Option<&Category> {
-        self.categories.iter().find(|c| c.id == id)
-    }
-
-    pub fn category_title(&self, id: i64) -> String {
-        self.category(id)
-            .map(|c| c.title.clone())
-            .unwrap_or_else(|| format!("分类{id}"))
-    }
-}
-
-/// Parse the `board` records returned by `{"action":"boards"}` (`:166-228`).
+/// Count the phpBB forums returned by `{"action":"boards"}` (`gen_section_menu_phpbb.php:128-147`). A record other
+/// than `type=board` or `forum_type=1` is skipped; a guest-readable forum makes the top
+/// menu's board entries visible to guests.
 pub fn parse_boards(records: &[Value]) -> Result<ParsedBoards, String> {
-    let mut parsed = ParsedBoards::default();
+    let mut forum_count = 0i64;
+    let mut top_menu_level = MENU_LEVEL_USER;
     for rec in records {
-        if json_str(rec, "type") != "board" {
+        if json_str(rec, "type") != "board" || json_int(rec, "forum_type") != 1 {
             continue;
         }
-        match json_int(rec, "forum_type") {
-            0 => {
-                let name = json_str(rec, "name");
-                let title = menu_plain_text(&json_str(rec, "description"));
-                let title = if title.is_empty() {
-                    name.clone()
-                } else {
-                    title
-                };
-                let cat = Category {
-                    id: json_int(rec, "board_id"),
-                    name,
-                    title,
-                };
-                if let Some(existing) = parsed.categories.iter_mut().find(|c| c.id == cat.id) {
-                    *existing = cat;
-                } else {
-                    parsed.categories.push(cat);
-                }
-            }
-            1 => {
-                let level = if json_bool(rec, "can_read") {
-                    MENU_LEVEL_GUEST
-                } else {
-                    MENU_LEVEL_USER
-                };
-                parsed.forums.push(Forum {
-                    id: json_int(rec, "board_id"),
-                    parent_id: json_int(rec, "parent_id"),
-                    name: json_str(rec, "name"),
-                    description: menu_plain_text(&json_str(rec, "description")),
-                    sname: menu_section_name(rec),
-                    masters: menu_masters(rec),
-                    article_count: json_int(rec, "article_count"),
-                    level,
-                });
-            }
-            _ => {}
+        forum_count += 1;
+        if json_bool(rec, "can_read") {
+            top_menu_level = MENU_LEVEL_GUEST;
         }
     }
-    if parsed.forums.is_empty() {
+    if forum_count == 0 {
         return Err("No phpBB forum (forum_type=1) found\n".into());
     }
-    parsed.top_menu_level = MENU_LEVEL_USER;
-    for forum in &parsed.forums {
-        let pid = forum.parent_id;
-        if parsed.category(pid).is_none() {
-            let fallback = if pid == 0 {
-                "默认".to_string()
-            } else {
-                format!("分类{pid}")
-            };
-            parsed.categories.push(Category {
-                id: pid,
-                name: fallback.clone(),
-                title: fallback,
-            });
-        }
-        if let Some(group) = parsed.groups.iter_mut().find(|g| g.parent_id == pid) {
-            group.level = group.level.min(forum.level);
-            group.forums.push(forum.clone());
-        } else {
-            parsed.groups.push(Group {
-                parent_id: pid,
-                level: forum.level,
-                forums: vec![forum.clone()],
-            });
-        }
-        if forum.level == MENU_LEVEL_GUEST {
-            parsed.top_menu_level = MENU_LEVEL_GUEST;
-        }
-    }
-    Ok(parsed)
-}
-
-/// `menu_class_title()` (`:273-276`).
-pub fn menu_class_title(class_title: &str) -> String {
-    format!(
-        "[{class_title}]{}",
-        " ".repeat(10usize.saturating_sub(mb_strwidth(class_title)))
-    )
-}
-
-/// `menu_title()` (`:278-286`).
-pub fn menu_title(
-    count: i64,
-    class_title: &str,
-    name: &str,
-    description: &str,
-    masters: &str,
-) -> String {
-    let cnt = if count == 0 { 1 } else { count };
-    let pad = 5 - ((cnt as f64).log10() as i32);
-    format!(
-        "{}{} ＋  {}{}{}{}",
-        " ".repeat(pad.max(0) as usize),
-        count,
-        menu_pad(name, 20),
-        menu_class_title(class_title),
-        menu_pad(description, 22),
-        if masters.is_empty() {
-            "诚征版主中"
-        } else {
-            masters
-        }
-    )
+    Ok(ParsedBoards {
+        forum_count,
+        top_menu_level,
+    })
 }
 
 /// Drop the menus regenerated below or unavailable in phpBB mode (`:238-260`).
@@ -475,7 +129,8 @@ pub fn top10_placeholders() -> (String, String) {
     (top_text, top_menu)
 }
 
-/// The full `menu_merged.conf` (`:288-386`).
+/// The full `menu_merged.conf` (`:288-386`): the rebuilt top/favorites/talk menus followed
+/// by the static base menus. Board lists are no longer emitted here.
 pub fn assemble(parsed: &ParsedBoards, menu_src: &str) -> String {
     let mut out = String::new();
     out.push_str(&format!(
@@ -483,10 +138,10 @@ pub fn assemble(parsed: &ParsedBoards, menu_src: &str) -> String {
          %menu TOPMENU\n\
          title       0, 0, \"★ 主选单 ★\"\n\
          screen      10, 0, S_MAIN\n\
-         !M_EGROUP   11, 5, 1, {lv},   \"EGroup\",    \"(\u{001b}[1;36mE\u{001b}[m) 【 分类讨论区 】\"\n\
+         @LIST_SECTION_GROUP 11, 5, 1, {lv},   \"EGroup\",    \"(\u{001b}[1;36mE\u{001b}[m) 【 分类讨论区 】\"\n\
          @UNAVAILABLE 0, 0, 0, 0,   \"0Announce\", \"(\u{001b}[1;31m0\u{001b}[m) 【 精华公布栏 】\"\n\
          !M_FAVOR    0, 0, 0, 0,    \"FAVOR\",     \"(\u{001b}[1;32mF\u{001b}[m) 【 我的收藏夹 】\"\n\
-         !M_BOARD    0, 0, 1, {lv},    \"Board\",     \"(\u{001b}[1;36mB\u{001b}[m) 【 所有讨论区 】\"\n\
+         @LIST_SECTION_ALL   0, 0, 1, {lv},    \"Board\",     \"(\u{001b}[1;36mB\u{001b}[m) 【 所有讨论区 】\"\n\
          @UNAVAILABLE 0, 0, 0, 1,   \"Mail\",      \"(\u{001b}[1;37mM\u{001b}[m) 【 处理信件区 】\"\n\
          !M_TALK     0, 0, 0, 1,    \"Talk\",      \"(\u{001b}[1;37mT\u{001b}[m) 【 谈天说地区 】\"\n\
          !M_SERVICE  0, 0, 0, 1,    \"Service\",   \"(\u{001b}[1;33mS\u{001b}[m) 【 特别服务区 】\"\n\
@@ -521,89 +176,6 @@ pub fn assemble(parsed: &ParsedBoards, menu_src: &str) -> String {
     );
     out.push_str(&filter_base_menu(menu_src));
     out.push('\n');
-    out.push_str("#---------------------------------------------------------------------\n");
-    out.push_str("%menu M_EGROUP\n");
-    out.push_str("title       0, 0, \"[栏目列表]\"\n");
-    out.push_str("screen      2, 0, S_EGROUP\n");
-    let mut row = 4;
-    for group in &parsed.groups {
-        let cname = format!("C{}", group.parent_id);
-        let category = parsed.category(group.parent_id);
-        let name = category.map(|c| c.name.as_str()).unwrap_or("分类");
-        let title = parsed.category_title(group.parent_id);
-        let title_f = format!(
-            "{}{} ＋  {}[{}]",
-            " ".repeat((5 - ((group.forums.len().max(1) as f64).log10() as i32)).max(0) as usize),
-            group.forums.len(),
-            menu_pad(name, 32),
-            title
-        );
-        out.push_str(&format!(
-            "!M__{cname}   {row}, 4, 1, {},   \"{}\",    \"{}\"\n",
-            group.level,
-            menu_escape(&cname),
-            menu_escape(&title_f)
-        ));
-        row = 0;
-    }
-    out.push_str("%\n\n");
-
-    for group in &parsed.groups {
-        let cname = format!("C{}", group.parent_id);
-        let ctitle = parsed.category_title(group.parent_id);
-        out.push_str("#---------------------------------------------------------------------\n");
-        out.push_str(&format!("%menu M__{cname}\n"));
-        out.push_str(&format!(
-            "title       0, 0, \"[{}]\"\n",
-            menu_escape(&ctitle)
-        ));
-        out.push_str("screen      2, 0, S_BOARD\n");
-        let mut row = 4;
-        for forum in &group.forums {
-            let title_f = menu_title(
-                forum.article_count,
-                &ctitle,
-                &forum.name,
-                &forum.description,
-                &forum.masters,
-            );
-            out.push_str(&format!(
-                "@LIST_SECTION   {row}, 4, 1, {},   \"{}\",    \"{}\"\n",
-                forum.level,
-                menu_escape(&forum.sname),
-                menu_escape(&title_f)
-            ));
-            row = 0;
-        }
-        out.push_str("%\n\n");
-    }
-
-    out.push_str("#---------------------------------------------------------------------\n");
-    out.push_str("%menu M_BOARD\n");
-    out.push_str("title       0, 0, \"[版块列表]\"\n");
-    out.push_str("screen      2, 0, S_BOARD\n");
-    out.push_str("page        4, 1, 20\n");
-    let mut row = 4;
-    for group in &parsed.groups {
-        let ctitle = parsed.category_title(group.parent_id);
-        for forum in &group.forums {
-            let title_f = menu_title(
-                forum.article_count,
-                &ctitle,
-                &forum.name,
-                &forum.description,
-                &forum.masters,
-            );
-            out.push_str(&format!(
-                "@LIST_SECTION   {row}, 4, 1, {},   \"{}\",    \"{}\"\n",
-                forum.level,
-                menu_escape(&forum.sname),
-                menu_escape(&title_f)
-            ));
-            row = 0;
-        }
-    }
-    out.push_str("%\n");
     out
 }
 
@@ -753,7 +325,7 @@ pub async fn run(args: &[String], root: &Path) -> Result<(), Failure> {
         stdout,
         "Generated {} ({} forum(s))",
         output_path.display(),
-        parsed.forums.len()
+        parsed.forum_count
     );
     Ok(())
 }

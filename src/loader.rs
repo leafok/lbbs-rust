@@ -45,12 +45,15 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::board::{Article, Board, BoardError, Section};
+use crate::board::{Article, Board, BoardError, Section, SectionClass, trunc_bytes};
 use crate::cache;
 use crate::db::{ArticleRow, ContentRow, Db, OpRow, SectionRow};
 use crate::ipmask;
 use crate::mail_unread::MailUnreadMap;
-use crate::paths::{USER_OFF_LINE_SECS, VAR_ARTICLE_CACHE_DIR, VAR_GEN_EX_MENU_DIR};
+use crate::paths::{
+    MAX_CLASS, SECTION_CLASS_NAME_MAX_LEN, SECTION_CLASS_TITLE_MAX_LEN, USER_OFF_LINE_SECS,
+    VAR_ARTICLE_CACHE_DIR, VAR_GEN_EX_MENU_DIR,
+};
 use crate::roster::{OnlineList, Roster};
 use crate::state::AppState;
 use crate::text_meta::{self, TextMeta};
@@ -81,24 +84,24 @@ pub const LOADER_KILL_TIMEOUT: Duration = Duration::from_secs(5);
 /// `while`, so none of them means the loader is broken — they say how soon a retry can help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    /// `article_block_find_by_aid` found nothing (`backend_leafok_loader.c:685-706`): the article this
+    /// `article_block_find_by_aid` found nothing (`backend_leafok_loader.c:795-816`): the article this
     /// op belongs to has not been appended yet, so the batch ends and the cursor stays on this
     /// op until the article arrives through the AID scan.
     NotLoaded,
-    /// `ERR_UNKNOWN_SECTION` (`backend_leafok_loader.c:469-471`, `:726-728`, `:895-897`): an op names a board that the last
+    /// `ERR_UNKNOWN_SECTION` (`backend_leafok_loader.c:579-581`, `836-838`, `1005-1007`): an op names a board that the last
     /// config load did not include, which the C original answers by setting `SYS_conf_reload`.
     /// All three sites log the board they could not resolve.
     UnknownSection,
     /// `section_list_move_topic` refused the move. The original logs "retry in the next loop"
-    /// and leaves the cursor on the op (`:914-918`), so a topic whose head is not loaded yet
+    /// and leaves the cursor on the op (`1024-1028`), so a topic whose head is not loaded yet
     /// moves as soon as it is.
     MoveLater,
-    /// A row the op re-reads is gone: the `bbs`/`bbs_content` join of a modify (`backend_leafok_loader.c:776-778`, which
-    /// also zeroes the article's CID at `:818`) or the `bbs` row that holds a move's destination
-    /// (`:861-863`, `:881-887`). Either way the batch ends on that op, so the cursor never passes it and every
+    /// A row the op re-reads is gone: the `bbs`/`bbs_content` join of a modify (`backend_leafok_loader.c:886-888`, which
+    /// also zeroes the article's CID at `928`) or the `bbs` row that holds a move's destination
+    /// (`971-973`, `991-997`). Either way the batch ends on that op, so the cursor never passes it and every
     /// op behind it waits.
     ContentMissing,
-    /// The daemon is going down (`SYS_server_exit` at `backend_leafok_loader.c:410-413`, `:679-682`): the pass ends where
+    /// The daemon is going down (`SYS_server_exit` at `backend_leafok_loader.c:520-523`, `789-792`): the pass ends where
     /// it is and the cursor stays on the last op it applied, which is what lets the next one — or
     /// the next loader, since the cursor is in the pool — carry on from there.
     ServerExit,
@@ -156,12 +159,17 @@ pub enum LoaderError {
     SectionPoolFull,
     /// `section_list_append_article` refused a row — the board is at
     /// [`crate::paths::ARTICLE_LIMIT_PER_SECTION`], the arena is out of blocks, or the `AID` is no
-    /// newer than the arena's last (`section_list.c:935-979`). The drain turns any of those into
-    /// `ret = -3` (`backend_leafok_loader.c:498-503`), so the pass is a failure: the rows already in
+    /// newer than the arena's last (`section_list.c:1018-1062`). The drain turns any of those into
+    /// `ret = -3` (`backend_leafok_loader.c:608-613`), so the pass is a failure: the rows already in
     /// the pool stay, and the boot refuses to start on it (`main.c:534-537`).
     AppendRefused(BoardError),
+    /// The class table snapshot overflowed [`crate::paths::MAX_CLASS`] or
+    /// `section_list_sync_classes` (`backend_leafok_loader.c:439-448`, the class limit
+    /// at `:326-334`) failed to update it, which C reports as a negative return from
+    /// the section pass.
+    SectionSync,
     /// The attachment rows of a batch or an op could not be read, or the `<meta>` file could not
-    /// be written (`ret = -5` of `backend_leafok_loader.c:552-558`, `:845-854`, `:934-945`). The
+    /// be written (`ret = -5` of `backend_leafok_loader.c:662-668`, `955-964`, `1044-1055`). The
     /// specific failure has already been logged, the way C logs at the call site.
     MetaSync,
     /// A phpbb pass that the worker refused, with its reason (`utils/phpbb/`). The passes
@@ -180,6 +188,7 @@ impl fmt::Display for LoaderError {
             // C's pass line ends in the numeric code; the variant names which of the
             // `section_list.c` refusals it was.
             Self::AppendRefused(e) => write!(f, "section_list_append_article error: {e:?}"),
+            Self::SectionSync => write!(f, "section class sync failed"),
             Self::MetaSync => write!(f, "attachment meta sync failed"),
             Self::Phpbb(e) => write!(f, "phpBB loader: {e}"),
         }
@@ -193,6 +202,7 @@ impl Error for LoaderError {
             Self::UnknownSection
             | Self::SectionPoolFull
             | Self::AppendRefused(_)
+            | Self::SectionSync
             | Self::MetaSync
             | Self::Phpbb(_) => None,
         }
@@ -249,7 +259,7 @@ pub fn article_from_row(row: &ArticleRow, board: &Board) -> Article {
 /// per-board query (`:107`) produced for each of them.
 ///
 /// A board missing from the pool is created with its counters at zero; a board that is
-/// already there keeps its articles, because `section_list_update` (`section_list.c:817`)
+/// already there keeps its articles, because `section_list_update` (`section_list.c:822`)
 /// rewrites only `sname`, `stitle` and `master_list`. Renaming a board therefore leaves the
 /// arena links alone, and the articles loaded under the old name stay where they are.
 pub fn load_section_config_into(
@@ -257,19 +267,57 @@ pub fn load_section_config_into(
     rows: &[SectionRow],
     master_lists: &[String],
 ) -> Result<(), LoaderError> {
+    let mut classes: Vec<SectionClass> = Vec::new();
+    let mut need_reorder = false;
+    let mut failed: Option<LoaderError> = None;
+
     for (row, master_list) in rows.iter().zip(master_lists) {
         // `atoi(row[0])` of a `mediumint`. A NULL `sname` or `title` reaches `strncpy` in C
         // and becomes an empty string here.
         let sname = row.sname.as_deref().unwrap_or_default();
         let stitle = row.title.as_deref().unwrap_or_default();
 
+        // `backend_leafok_loader.c:310-341`: every joined row contributes its class fields before
+        // the row's board is touched, so a class is present even if the board later fails.
+        let class_id = i32::from(row.cid);
+        let class_idx = match classes.iter().position(|c| c.cid == class_id) {
+            Some(index) => index,
+            None => {
+                if classes.len() >= MAX_CLASS {
+                    tracing::error!(
+                        "section class count reach limit {} >= {MAX_CLASS}",
+                        classes.len()
+                    );
+                    failed = Some(LoaderError::SectionSync);
+                    break;
+                }
+                classes.push(SectionClass::default());
+                classes.last_mut().expect("just pushed").cid = class_id;
+                classes.len() - 1
+            }
+        };
+        classes[class_idx].sort_order = row.class_sort_order.unwrap_or(0);
+        classes[class_idx].name = trunc_bytes(
+            row.class_name.as_deref().unwrap_or_default(),
+            SECTION_CLASS_NAME_MAX_LEN,
+        );
+        classes[class_idx].title = trunc_bytes(
+            row.class_title.as_deref().unwrap_or_default(),
+            SECTION_CLASS_TITLE_MAX_LEN,
+        );
+
+        let mut created = false;
         if board.section(row.sid).is_none() {
             if board
                 .create_section(row.sid, sname, stitle, master_list)
                 .is_none()
             {
-                return Err(LoaderError::SectionPoolFull);
+                // C breaks out of the loop and still syncs the classes it already collected.
+                failed = Some(LoaderError::SectionPoolFull);
+                break;
             }
+            created = true;
+            need_reorder = true;
         } else {
             board.update_section(row.sid, sname, stitle, master_list);
         }
@@ -277,15 +325,36 @@ pub fn load_section_config_into(
         let section = board
             .section_mut(row.sid)
             .expect("the board was just created or found");
-        // `backend_leafok_loader.c:309-312`. The gen_ex menu of `175-192` is the other half of the pass, in
+        let old_class_id = section.class_id;
+        let old_section_sort_order = section.section_sort_order;
+        // `backend_leafok_loader.c:400-413`. The gen_ex menu of `175-192` is the other half of the pass, in
         // [`load_gen_ex_menus_into`], so `ex_menu_tm` here stays at zero until that lands.
-        section.class_id = i32::from(row.cid);
+        section.class_id = class_id;
         section.read_user_level = i32::from(row.read_user_level);
         section.write_user_level = i32::from(row.write_user_level);
         section.enable = row.enable;
+        section.section_sort_order = row.section_sort_order.unwrap_or(0);
+        if !created
+            && (section.class_id != old_class_id
+                || section.section_sort_order != old_section_sort_order)
+        {
+            need_reorder = true;
+        }
     }
 
-    Ok(())
+    // `backend_leafok_loader.c:439-448`: the class snapshot and the display order are synced in
+    // one call even after the loop broke on an error; a failure only replaces the result when
+    // the loop itself succeeded (`ret >= 0`), like C's `ret`.
+    if let Err(err) = board.sync_classes(&classes, need_reorder) {
+        tracing::error!("section_list_sync_classes() error ({err:?})");
+        if failed.is_none() {
+            failed = Some(LoaderError::SectionSync);
+        }
+    }
+    match failed {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
 }
 
 /// The `update_gen_ex` half of `load_section_config_from_db` (`:175-192`): the digest menu of
@@ -304,7 +373,7 @@ pub fn load_gen_ex_menus_into(board: &mut Board, rows: &[SectionRow], dir: &Path
             continue;
         };
 
-        // `db_row_time(row[7]) > p_section->ex_menu_tm` (`backend_leafok_loader.c:315`), after the
+        // `db_row_time(row[7]) > p_section->ex_menu_tm` (`backend_leafok_loader.c:413`), after the
         // `enable` test — `db_row_time` (`database.h:42-50`) is the 2038-safe read `0359f49`..v1.10.3
         // spread across the timestamp columns.
         let tm = row.ex_menu_tm.unwrap_or(0);
@@ -362,16 +431,16 @@ pub fn append_articles_into(
 
 /// [`append_articles_into`] with both answers: the rows the pool took and the failure that ended
 /// the pass, because C still syncs the attachment tables of the rows that landed before it
-/// (`backend_leafok_loader.c:552-558`) and reports the partial count to the caller.
+/// (`backend_leafok_loader.c:662-668`) and reports the partial count to the caller.
 fn append_articles_pass(
     board: &mut Board,
     rows: &[ArticleRow],
     exiting: bool,
 ) -> (usize, Option<LoaderError>) {
     let mut appended = 0;
-    // `attachment_aids[LOAD_ARTICLE_COUNT_LIMIT]` / `attachment_aid_count` (`:360-361`): one aid
+    // `attachment_aids[LOAD_ARTICLE_COUNT_LIMIT]` / `attachment_aid_count` (`470-471`): one aid
     // per post that carries attachments, the batch that is synced after the loop. C stops the
-    // pass before a post whose attachment count would overflow the fixed array (`:455`);
+    // pass before a post whose attachment count would overflow the fixed array (`565`);
     // the list here is a `Vec`, so the same test is kept to keep batches within the same size
     // rather than for memory.
     let mut attachment_aid_count = 0i32;
@@ -419,7 +488,7 @@ fn append_articles_pass(
     (appended, None)
 }
 
-/// `article_cache_generate_all` for the posts a load pass appended (`backend_leafok_loader.c:508`),
+/// `article_cache_generate_all` for the posts a load pass appended (`backend_leafok_loader.c:618`),
 /// measured in [`crate::text::WIDTH_MODE_WIDEST`] as the cache's own generation now insists.
 ///
 /// `rows` is the batch trimmed to what the pool took, in the `AID` order the query returns. The
@@ -474,7 +543,7 @@ pub fn generate_caches_from_rows(
     rendered
 }
 
-/// `article_cache_generate_all` for the `'M'` ops a replay got through (`backend_leafok_loader.c:802`).
+/// `article_cache_generate_all` for the `'M'` ops a replay got through (`backend_leafok_loader.c:912`).
 ///
 /// C renders from `p_article` after it has assigned the new `CID`, and the port reads the same
 /// article back out of the arena, so the file lands under the new name and the one the modify
@@ -902,7 +971,7 @@ pub struct Loader {
     /// `op_log_blocked_ticks`: how many passes in a row that has been the same op.
     blocked_ticks: i32,
     /// `SYS_conf_reload`, which the C original sets when a load runs into a board it does not
-    /// know (`:1149`, `:1177`). Nothing else raises it: the loader's `SIGUSR1` handler only
+    /// know (`1259`, `1287`). Nothing else raises it: the loader's `SIGUSR1` handler only
     /// reopens the log files.
     reload_config: bool,
     /// `VAR_ARTICLE_CACHE_DIR` under the server root: where [`cache::generate_all`] writes the files
@@ -990,7 +1059,7 @@ impl Loader {
         self.initial_sync().await
     }
 
-    /// `backend_phpbb_loader_initial_sync` (`backend_phpbb_loader.c:942-966`): only the snapshot
+    /// `backend_phpbb_loader_initial_sync` (`backend_phpbb_loader.c:1052-1076`): only the snapshot
     /// refuses the start. Both user tables are refreshed after their clock has been set, the clock
     /// stays set whether the refresh worked, and a failure is one log line each.
     async fn phpbb_initial_sync(&mut self) -> Result<(), LoaderError> {
@@ -1015,7 +1084,7 @@ impl Loader {
         Ok(())
     }
 
-    /// `phpbb_loader_initial_snapshot` behind `backend_phpbb_loader.c:949-953`, the one phpbb
+    /// `phpbb_loader_initial_snapshot` behind `backend_phpbb_loader.c:1059-1063`, the one phpbb
     /// startup failure that refuses the boot.
     async fn phpbb_snapshot(&mut self) -> Result<(), LoaderError> {
         let phpbb = self
@@ -1041,18 +1110,18 @@ impl Loader {
         .map_err(LoaderError::Phpbb)
     }
 
-    /// `backend_leafok_loader_initial_sync` (`backend_leafok_loader.c:1048-1106`): the two user
+    /// `backend_leafok_loader_initial_sync` (`backend_leafok_loader.c:1158-1216`): the two user
     /// lists, then the op cursor, every article, and the per-user counters.
     async fn initial_sync(&mut self) -> Result<(), LoaderError> {
         if self.state.is_phpbb() {
             return self.phpbb_initial_sync().await;
         }
 
-        // `backend_leafok_loader.c:1055-1064`: both reloads refuse the start, with their own line each.
+        // `backend_leafok_loader.c:1165-1174`: both reloads refuse the start, with their own line each.
         self.reload_roster().await?;
         self.reload_online().await?;
 
-        // `set_last_article_op_log_from_db` (`backend_leafok_loader.c:1068-1077`). Everything below that cursor is
+        // `set_last_article_op_log_from_db` (`backend_leafok_loader.c:1178-1187`). Everything below that cursor is
         // covered by the article scan, which reads every column the ops would have touched. An op
         // table with no rows leaves the pool's own zero, which is where the replay then starts —
         // the value C never overwrites because its `mysql_fetch_row` answers nothing. The seed
@@ -1067,17 +1136,17 @@ impl Loader {
             .map_err(|err| err.to_string());
         Self::report_op_log_seed(&mut self.state.board_mut(), seed);
 
-        // `backend_leafok_loader.c:1094-1095`: a C pool with no article block yet answers -1, which that line prints
+        // `backend_leafok_loader.c:1204-1205`: a C pool with no article block yet answers -1, which that line prints
         // as 0. The port's count is unsigned and starts at 0, so the clamp has nothing to clamp.
         let count = self.append_new_articles().await?;
         let last_aid = self.state.board().last_aid();
         tracing::info!("initially loaded {count} articles (last_aid={last_aid})");
 
-        // `backend_leafok_loader.c:1097-1101`: the counters come last and a failure there also refuses the start.
+        // `backend_leafok_loader.c:1207-1211`: the counters come last and a failure there also refuses the start.
         self.update_stats().await
     }
 
-    /// `backend_leafok_loader.c:1068-1077`: the boot cursor reports the watermark it landed, and a query that fails
+    /// `backend_leafok_loader.c:1178-1187`: the boot cursor reports the watermark it landed, and a query that fails
     /// names the replay it costs instead of ending the boot. Split out because the read itself
     /// needs a database.
     fn report_op_log_seed(board: &mut crate::board::Board, seed: Result<i32, String>) {
@@ -1093,19 +1162,19 @@ impl Loader {
         }
     }
 
-    /// The body of the C loop (`backend_leafok_loader.c:113-152` around `backend_leafok_loader.c:1108-1218`):
+    /// The body of the C loop (`backend_leafok_loader.c:164-203` around `backend_leafok_loader.c:1218-1328`):
     /// config when a load asked for it, then new articles, then the op log, then whichever user
     /// table is due. Public so a caller with a shutdown signal can drive the passes itself instead
     /// of waiting for [`Loader::run`] to notice.
     ///
     /// A failed stage does not end the pass. C logs it and goes on to the next stage, including the
     /// op drain: `e7923ed` removed the `if (SYS_conf_reload) continue;` that used to jump from a
-    /// failed article pass straight back to the top, and the comment left at `backend_leafok_loader.c:146-148`
+    /// failed article pass straight back to the top, and the comment left at `backend_leafok_loader.c:197-199`
     /// says why — the wait at the bottom is the loop's floor, and a pass that skipped it retried
     /// the same unresolvable board as fast as it could read. Asking for the config reload still
     /// means the *next* pass reads the config first; it no longer means the rows behind it go
-    /// unread. The two exit tests between the stages (`backend_leafok_loader.c:1157-1160`,
-    /// `:1185-1188`) mean the articles a pass got through are still counted while the user tables
+    /// unread. The two exit tests between the stages (`backend_leafok_loader.c:1267-1270`,
+    /// `1295-1298`) mean the articles a pass got through are still counted while the user tables
     /// are left for a pass that runs to the end.
     pub async fn tick(&mut self) {
         if self.state.is_phpbb() {
@@ -1118,7 +1187,7 @@ impl Loader {
             Self::report_config_pass(self.load_section_config().await);
         }
 
-        // `backend_leafok_loader.c:1119-1130`: the full rebuild on the first successful pass, a
+        // `backend_leafok_loader.c:1229-1240`: the full rebuild on the first successful pass, a
         // delta on every pass after it.
         let load_all = !self.mail_unread_loaded;
         match self.load_unread_mail_from_db(load_all).await {
@@ -1172,7 +1241,7 @@ impl Loader {
         let now = Instant::now();
         if now >= self.next_users {
             self.next_users = now + USER_LIST_INTERVAL;
-            // `backend_leafok_loader.c:1191-1204`: the clock advances even when a reload fails.
+            // `backend_leafok_loader.c:1301-1314`: the clock advances even when a reload fails.
             if let Err(e) = self.reload_roster().await {
                 tracing::error!("user_list_reload() error: {e}");
             }
@@ -1221,7 +1290,7 @@ impl Loader {
         }
     }
 
-    /// `backend_phpbb_loader_poll` (`backend_phpbb_loader.c:968-998`), which is all the phpbb
+    /// `backend_phpbb_loader_poll` (`backend_phpbb_loader.c:1078-1108`), which is all the phpbb
     /// loader pass contains: the change drain and the two clock-gated user tables. The drain
     /// never asks for a section reload, so the pass has no config stage, and it has none of the
     /// leafok stages — no mail map, no article or op replay, no counters. The clocks advance
@@ -1263,7 +1332,7 @@ impl Loader {
         }
     }
 
-    /// `phpbb_loader_poll_changes`, gated by `backend_phpbb_loader.c:977`. The drain logs its own
+    /// `phpbb_loader_poll_changes`, gated by `backend_phpbb_loader.c:1087`. The drain logs its own
     /// per-batch failures; what comes back here feeds only the caller's one line.
     async fn phpbb_poll_changes(&mut self) -> Result<(), LoaderError> {
         let phpbb = self
@@ -1289,7 +1358,7 @@ impl Loader {
         .map_err(LoaderError::Phpbb)
     }
 
-    /// The phpbb branch of `user_list_reload` (`src/backend_user_list.c:64-85`): publish, then
+    /// The phpbb branch of `user_list_reload` (`src/backend_user_list.c:62-83`): publish, then
     /// count the pool rows on C's line. A failed load has logged its own reason inside
     /// `backend_phpbb_user_list.c:155`.
     async fn phpbb_user_list_reload(&self) -> Result<(), LoaderError> {
@@ -1303,7 +1372,7 @@ impl Loader {
         Ok(())
     }
 
-    /// The phpbb branch of `user_online_list_reload` (`src/backend_user_list.c:113-131`). The
+    /// The phpbb branch of `user_online_list_reload` (`src/backend_user_list.c:110-128`). The
     /// load zeroes the login count (`backend_phpbb_user_list.c:228-231`) — there is no
     /// `user_login_log` behind a phpBB board — and the pair publishes as one pass.
     async fn phpbb_online_list_reload(&self) -> Result<(), LoaderError> {
@@ -1316,7 +1385,7 @@ impl Loader {
     }
 
     /// The loader's dedicated client, never the process-wide one the sessions use
-    /// (`backend_phpbb_loader.c:911-917`). A missing one is the create refusal [`Loader::new`]
+    /// (`backend_phpbb_loader.c:1021-1027`). A missing one is the create refusal [`Loader::new`]
     /// already logged; C's entries answer failure without retrying a config that names neither
     /// a worker nor a daemon socket.
     fn phpbb_client(&self) -> Result<&crate::phpbb::client::PhpbbClient, LoaderError> {
@@ -1327,7 +1396,7 @@ impl Loader {
     }
 
     /// `user_list_pool_reload(0)`: rebuild the roster and publish it, which is the buffer
-    /// index swap of `user_list.c:680-682` expressed as an [`std::sync::Arc`].
+    /// index swap of `user_list.c:691-693` expressed as an [`std::sync::Arc`].
     pub async fn reload_roster(&self) -> Result<(), LoaderError> {
         let rows = self.state.db.roster().await?;
         self.state.publish_roster(Roster::load(&rows));
@@ -1367,7 +1436,7 @@ impl Loader {
         Ok(())
     }
 
-    /// `load_section_config_from_db(1)` (`backend_leafok_loader.c:186`): the config rows and the digest menus together, as
+    /// `load_section_config_from_db(1)` (`backend_leafok_loader.c:237`): the config rows and the digest menus together, as
     /// `main.c:529` and `net_server.c:1103` ask for it. The loader child's own refresh (`section_list_loader.c:121`)
     /// passes `0`, and the port has no second process to keep the halves apart, so one pass does
     /// what C's two did. The master names are read before the board lock: they came back once per
@@ -1376,7 +1445,7 @@ impl Loader {
     /// place, which the next pass tries again.
     pub async fn load_section_config(&self) -> Result<(), LoaderError> {
         if self.state.is_phpbb() {
-            // `backend_phpbb_loader_load_sections` (`backend_phpbb_loader.c:932-940`): the
+            // `backend_phpbb_loader_load_sections` (`backend_phpbb_loader.c:1042-1050`): the
             // `(void)update_gen_ex` flag means a phpbb pass never touches the digest menus.
             let client = self.phpbb_client()?;
             return crate::phpbb::loader::load_sections(client, &self.state)
@@ -1385,8 +1454,8 @@ impl Loader {
         }
 
         let rows = self.state.db.sections().await?;
-        // `backend_leafok_loader.c:228-235` numbers each board's masters `1..=3` in the order the old
-        // per-board query used, so one round trip feeds the merge at `:265-275`.
+        // `backend_leafok_loader.c:284-291` numbers each board's masters `1..=3` in the order the old
+        // per-board query used, so one round trip feeds the merge at `351-361`.
         let masters = self.state.db.masters().await?;
         let sids = rows.iter().map(|row| row.sid).collect::<Vec<i16>>();
         let master_lists = crate::db::master_lists(&sids, &masters);
@@ -1397,7 +1466,7 @@ impl Loader {
         Ok(())
     }
 
-    /// `backend_leafok_loader.c:121-128`: a config pass answers with exactly one line, the success
+    /// `backend_leafok_loader.c:172-179`: a config pass answers with exactly one line, the success
     /// one on the common stream (`log_common("Reloaded sections")`) and the failure one on the
     /// error stream.
     fn report_config_pass(result: Result<(), LoaderError>) {
@@ -1416,7 +1485,7 @@ impl Loader {
         );
     }
 
-    /// `load_unread_mail_from_db` (`backend_leafok_loader.c:997-1023`): rebuild the unread-mail map
+    /// `load_unread_mail_from_db` (`backend_leafok_loader.c:1107-1133`): rebuild the unread-mail map
     /// (`mail_unread_load_all`) or merge only the letters past its watermark
     /// (`mail_unread_load_incremental`), then publish the new map. The `Err` string is C's negative
     /// return (`-2` for a query, `-3` for a full table), which the caller reports in
@@ -1818,7 +1887,7 @@ pub async fn supervise(loader: Loader, root: PathBuf) {
                 // which ran gave up, as opposed to one that never started. C's second `-2` site is
                 // a relaunch that cannot be forked (`818`), which a spawned task has no
                 // equivalent of, and the loader's pool-not-attached line at
-                // `backend_leafok_loader.c:642` has none either: this pool is always attached.
+                // `backend_leafok_loader.c:752` has none either: this pool is always attached.
                 tracing::error!("section_list_loader task exited too quickly. Exiting...");
                 state.server_gave_up(-2);
                 state.exit();

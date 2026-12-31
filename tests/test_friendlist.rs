@@ -71,7 +71,8 @@ async fn the_friend_page_lists_the_saved_friends() {
         !screen.contains("查找["),
         "no search key on the friend list"
     );
-    assert!(screen.contains("加删好友["), "{screen}");
+    assert!(screen.contains("寄信[\x1b[1;32mm\x1b[0;37m]"), "{screen}");
+    assert!(screen.contains("加,减朋友["), "{screen}");
     assert!(screen.contains("菜单选择"), "bob's activity: {screen}");
 }
 

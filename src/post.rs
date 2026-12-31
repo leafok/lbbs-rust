@@ -273,7 +273,7 @@ pub async fn display_article_meta(term: &mut Terminal, session: &Session, aid: i
 /// `article_excerption_set` (`article_op.c:115-338`): put an article into the 精华 digest, or take
 /// it back out. The caller hands over the toggle it read off the list, which is what C's `x` handler
 /// does with `article_excerption_of(p_articles[selected_index])`
-/// (`section_list_display.c:1466-1467`).
+/// (`section_list_display.c:1471-1472`).
 ///
 /// Nothing is drawn. C runs this between two repaints of the list, and the marker on the row is
 /// the whole response — including the silence of an article that already carried the flag.
@@ -284,7 +284,7 @@ pub async fn display_article_meta(term: &mut Terminal, session: &Session, aid: i
 ///
 /// This is the one write path here that touches the in-memory pool, and C no longer has it:
 /// `c92c83c` removed `section_list_set_article_excerption` and made the article blocks read-only for
-/// a session process (`section_list.c:256-276`), so a toggle now lives in a process-local view
+/// a session process (`section_list.c:257-277`), so a toggle now lives in a process-local view
 /// instead — `article_op.c:36-68` parks `(mid, set)` in an LRU keyed by aid, and `:70-101` lets it
 /// override the shared copy until the loader's watermark passes `mid` (`:89`), then retires it. The
 /// commit failing deletes that entry (`:315-324`), which is the same step as the port restoring the
@@ -852,7 +852,7 @@ pub async fn article_modify(
     Ok(true)
 }
 
-/// `BBS_msg_max_len` (`bbs.h:26`), the size of the reply notification `article_reply` builds.
+/// `BBS_msg_max_len` (`bbs.h:29`), the size of the reply notification `article_reply` builds.
 const MSG_MAX_LEN: usize = 1024;
 
 /// The arena fields `article_reply` quotes from — `aid`, the thread it belongs to, and the

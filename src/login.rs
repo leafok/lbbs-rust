@@ -41,7 +41,7 @@ use crate::term::key::{CR, KEY_NULL, KEY_TIMEOUT};
 pub const LOGIN_RETRY_TIMES: u32 = 3;
 /// `BBS_username_min_len` (`backend_leafok_login.c:39`); the maximum is [`USERNAME_MAX_LEN`].
 pub const USERNAME_MIN_LEN: usize = 3;
-/// `BBS_password_min_len` (`backend_leafok_login.c:40`) and `BBS_password_max_len` (`bbs.h:22`).
+/// `BBS_password_min_len` (`backend_leafok_login.c:40`) and `BBS_password_max_len` (`bbs.h:25`).
 pub const PASSWORD_MIN_LEN: usize = 5;
 pub const PASSWORD_MAX_LEN: usize = 12;
 /// `BBS_allowed_login_failures_within_interval` (`backend_leafok_login.c:42`).

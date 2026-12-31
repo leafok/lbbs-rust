@@ -14,11 +14,12 @@
 //! * `section_list_create` keys sections as `int32_t` while [`Section::sid`] is `i16`; a
 //!   `board_id` that does not fit is refused with an error instead of silently wrapping.
 
-use crate::board::{Article, Board};
+use crate::board::{Article, Board, SectionClass, trunc_bytes};
 use crate::cache;
 use crate::paths::{
-    ARTICLE_TITLE_MAX_LEN, MASTER_LIST_BYTES, NICKNAME_MAX_LEN, SECTION_NAME_MAX_LEN,
-    USERNAME_MAX_LEN,
+    ARTICLE_TITLE_MAX_LEN, MASTER_LIST_BYTES, MAX_CLASS, NICKNAME_MAX_LEN,
+    SECTION_CLASS_NAME_MAX_LEN, SECTION_CLASS_TITLE_MAX_LEN, SECTION_NAME_MAX_LEN,
+    SECTION_TITLE_MAX_LEN, USERNAME_MAX_LEN,
 };
 use crate::phpbb::client::{BackendArticle, BackendBoard, PhpbbClient};
 use crate::phpbb::section::{self, aid_index, move_article};
@@ -26,7 +27,7 @@ use crate::phpbb::text::text_to_lml;
 use crate::privilege::P_USER;
 use crate::text_meta::{Attachment, FILENAME_MAX_LEN, MAX_ATTACHMENTS};
 
-/// `phpbb_changes_cursor` (`backend_phpbb_loader.c:32`): the durable watermark between poll passes. C keeps it
+/// `phpbb_changes_cursor` (`backend_phpbb_loader.c:31`): the durable watermark between poll passes. C keeps it
 /// as a module static; the port holds it in [`PhpbbLoader`].
 pub struct PhpbbLoader {
     pub changes_cursor: String,
@@ -71,7 +72,7 @@ pub struct CacheEnv<'a> {
 }
 
 /// `BBS_BACKEND_MODERATOR_MAX` joined into the section's buffer budget: the C stack
-/// buffer is `(BBS_username_max_len + 1) * 3 + 1` (`backend_phpbb_loader.c:163`).
+/// buffer is `(BBS_username_max_len + 1) * 3 + 1` (`backend_phpbb_loader.c:207`).
 const MASTER_LIST_BUF: usize = MASTER_LIST_BYTES + 1;
 
 /// `phpbb_make_cid` (`backend_phpbb_loader.c:99-118`): FNV-1a over `"%lld:%s"`, forced to an odd positive
@@ -108,12 +109,92 @@ fn section_pos(board: &Board, sid: i16) -> Option<usize> {
     board.sections.iter().position(|s| s.sid == sid)
 }
 
-/// `phpbb_section_cb` (`backend_phpbb_loader.c:150-217`) for one board record; returns whether the section
-/// count grew. Boards with non-post types are skipped silently, as C's callback does.
-fn apply_board(board: &mut Board, b: &BackendBoard) -> Result<(), String> {
+/// `PHPBB_SECTION_CTX` (`backend_phpbb_loader.c:159-167`): the category table and section order
+/// the callback builds during one `load_sections` pass.
+struct SectionCtx {
+    classes: Vec<SectionClass>,
+    next_class_order: i32,
+    next_section_order: i32,
+    need_reorder: bool,
+    count: i32,
+}
+
+impl Default for SectionCtx {
+    fn default() -> Self {
+        Self {
+            classes: Vec::new(),
+            next_class_order: 0,
+            next_section_order: 0,
+            need_reorder: false,
+            count: 0,
+        }
+    }
+}
+
+impl SectionCtx {
+    /// `phpbb_find_class` (`backend_phpbb_loader.c:169-181`).
+    fn find_class_index(&self, class_id: i32) -> Option<usize> {
+        self.classes.iter().position(|class| class.cid == class_id)
+    }
+
+    /// `phpbb_add_class` (`backend_phpbb_loader.c:183-200`): a new class takes the next `sort_order` in board order.
+    fn add_class(&mut self, class_id: i32, name: &str, title: &str) -> Option<()> {
+        if self.classes.len() >= MAX_CLASS {
+            tracing::error!("phpBB section class count reached limit {MAX_CLASS}");
+            return None;
+        }
+        self.classes.push(SectionClass {
+            cid: class_id,
+            sort_order: self.next_class_order,
+            name: trunc_bytes(name, SECTION_CLASS_NAME_MAX_LEN),
+            title: trunc_bytes(title, SECTION_CLASS_TITLE_MAX_LEN),
+        });
+        self.next_class_order += 1;
+        Some(())
+    }
+}
+
+/// `phpbb_section_cb` (`backend_phpbb_loader.c:202-303`) for one board record. Categories
+/// (`forum_type = 0`) populate the class table; forums (`1`) become sections; links are skipped.
+fn apply_board(board: &mut Board, b: &BackendBoard, ctx: &mut SectionCtx) -> Result<(), String> {
+    let class_title = if b.title.is_empty() {
+        &b.name
+    } else {
+        &b.title
+    };
+
+    if b.board_type == 0 {
+        // FORUM_CAT: its own board id is the class id.
+        match ctx.find_class_index(b.board_id) {
+            Some(index) => {
+                let class = &mut ctx.classes[index];
+                class.name = trunc_bytes(&b.name, SECTION_CLASS_NAME_MAX_LEN);
+                class.title = trunc_bytes(class_title, SECTION_CLASS_TITLE_MAX_LEN);
+                return Ok(());
+            }
+            None => {
+                return ctx
+                    .add_class(b.board_id, &b.name, class_title)
+                    .ok_or_else(|| "section class limit reached".to_string());
+            }
+        }
+    }
     if b.board_type != 1 {
+        // FORUM_POST; skip link (2).
         return Ok(());
     }
+
+    // A forum whose category record was not seen (or has parent_id 0) gets a fallback class.
+    if ctx.find_class_index(b.parent_id).is_none() {
+        let fallback = if b.parent_id == 0 {
+            "默认".to_string()
+        } else {
+            format!("分类{}", b.parent_id)
+        };
+        ctx.add_class(b.parent_id, &fallback, &fallback)
+            .ok_or_else(|| "section class limit reached".to_string())?;
+    }
+
     let Ok(sid) = i16::try_from(b.board_id) else {
         tracing::error!(
             "phpbb_loader: board_id {} exceeds the section id range",
@@ -121,39 +202,34 @@ fn apply_board(board: &mut Board, b: &BackendBoard) -> Result<(), String> {
         );
         return Ok(());
     };
-    let mut sname = crate::board::trunc_bytes(&b.name, SECTION_NAME_MAX_LEN);
+    let mut sname = trunc_bytes(&b.name, SECTION_NAME_MAX_LEN);
     if sname.is_empty() {
-        sname = crate::board::trunc_bytes(&format!("f{}", b.board_id), SECTION_NAME_MAX_LEN);
+        sname = trunc_bytes(&format!("f{}", b.board_id), SECTION_NAME_MAX_LEN);
     }
-    let stitle = if b.title.is_empty() {
-        &b.name
-    } else {
-        &b.title
-    };
+    let stitle = trunc_bytes(class_title, SECTION_TITLE_MAX_LEN);
     let master_list = build_master_list(b);
 
     let existed = section_pos(board, sid);
-    match existed {
-        Some(i) => {
-            // `section_list_update` fails only for a name collision; Board::update_section
-            // is infallible here (v1.15 rename semantics), so the C error leg has no port
-            // equivalent.
-            let _ = i;
-            board.update_section(sid, &sname, stitle, &master_list);
+    if existed.is_none() {
+        if board
+            .create_section(sid, &sname, &stitle, &master_list)
+            .is_none()
+        {
+            tracing::error!("section_list_create(sid={sid}) error");
+            return Err("section_list_create failed".to_string());
         }
-        None => {
-            if board
-                .create_section(sid, &sname, stitle, &master_list)
-                .is_none()
-            {
-                tracing::error!("section_list_create(sid={sid}) error");
-                return Err("section_list_create failed".to_string());
-            }
-        }
+        ctx.need_reorder = true;
+    } else {
+        // `section_list_update` fails only for a name collision; Board::update_section is
+        // infallible here (v1.15 rename semantics), so the C error leg has no port equivalent.
+        board.update_section(sid, &sname, &stitle, &master_list);
     }
 
     let i = section_pos(board, sid).expect("section just created or updated");
     let p_section = &mut board.sections[i];
+    if p_section.class_id != b.parent_id || p_section.section_sort_order != ctx.next_section_order {
+        ctx.need_reorder = true;
+    }
     p_section.class_id = b.parent_id;
     p_section.read_user_level = if b.can_read != 0 { 0 } else { P_USER };
     p_section.write_user_level = if b.can_post != 0 || b.can_reply != 0 {
@@ -162,10 +238,13 @@ fn apply_board(board: &mut Board, b: &BackendBoard) -> Result<(), String> {
         P_USER
     };
     p_section.enable = true;
+    p_section.section_sort_order = ctx.next_section_order;
+    ctx.next_section_order += 1;
+    ctx.count += 1;
     Ok(())
 }
 
-/// `phpbb_loader_load_sections` (`backend_phpbb_loader.c:219-231`). The uid/client-ip arguments C passes are
+/// `phpbb_loader_load_sections` (`backend_phpbb_loader.c:305-343`). The uid/client-ip arguments C passes are
 /// fixed (`0`, `"127.0.0.1"`). The reply arrives before the pool is touched, so no board
 /// guard is held across the worker call.
 pub async fn load_sections(
@@ -180,18 +259,30 @@ pub async fn load_sections(
         }
     };
     let mut board = state.board_mut();
-    let mut count = 0;
+    let mut ctx = SectionCtx::default();
+    let mut result: Result<(), String> = Ok(());
     for b in &boards {
-        apply_board(&mut board, b)?;
-        if b.board_type == 1 {
-            count += 1;
+        if let Err(err) = apply_board(&mut board, b, &mut ctx) {
+            result = Err(err);
+            break;
         }
     }
-    tracing::info!("Loaded {count} phpBB forum section(s)");
-    Ok(())
+
+    // `backend_phpbb_loader.c:328-336`: class updates stay per-section; only class table changes,
+    // new sections or changed section order make the sync take the global write lock.
+    if let Err(err) = board.sync_classes(&ctx.classes, ctx.need_reorder) {
+        tracing::error!("section_list_sync_classes() error ({err:?})");
+        if result.is_ok() {
+            result = Err(format!("section_list_sync_classes error: {err:?}"));
+        }
+    }
+    if result.is_ok() {
+        tracing::info!("Loaded {} phpBB forum section(s)", ctx.count);
+    }
+    result
 }
 
-/// `prepare_article` (`backend_phpbb_loader.c:233-295`): the article projection, its LML content, and the
+/// `prepare_article` (`backend_phpbb_loader.c:343-405`): the article projection, its LML content, and the
 /// masked source ip. `visible` is cleared together with `tid` when a visible reply's
 /// root is missing or hidden.
 fn prepare_article(board: &Board, rec: &BackendArticle, sid: i16) -> (Article, String, String) {
@@ -239,7 +330,7 @@ fn prepare_article(board: &Board, rec: &BackendArticle, sid: i16) -> (Article, S
     (article, content_lml, sub_ip)
 }
 
-/// `phpbb_sync_attachment_meta` (`backend_phpbb_loader.c:297-320`).
+/// `phpbb_sync_attachment_meta` (`backend_phpbb_loader.c:407-430`).
 fn sync_attachment_meta(
     env: &CacheEnv<'_>,
     article: &Article,
@@ -257,7 +348,7 @@ fn sync_attachment_meta(
     cache::update_meta_attachments(env.cache_dir, article, &attachments).map_err(|e| e.to_string())
 }
 
-/// `phpbb_attachments_differ` (`backend_phpbb_loader.c:322-355`).
+/// `phpbb_attachments_differ` (`backend_phpbb_loader.c:432-465`).
 fn attachments_differ(
     env: &CacheEnv<'_>,
     existing: &Article,
@@ -293,7 +384,7 @@ fn attachments_differ(
     false
 }
 
-/// `phpbb_apply_article` (`backend_phpbb_loader.c:357-692`): the whole dispatch ladder. Returns the C `ret`:
+/// `phpbb_apply_article` (`backend_phpbb_loader.c:467-802`): the whole dispatch ladder. Returns the C `ret`:
 /// a negative outcome aborts the batch like the aborting line callback.
 fn apply_article(
     ctx: &mut ApplyCtx,
@@ -661,7 +752,7 @@ fn apply_article(
     ret
 }
 
-/// `phpbb_apply_change` (`backend_phpbb_loader.c:694-742`): a change record only ever hides its article.
+/// `phpbb_apply_change` (`backend_phpbb_loader.c:804-852`): a change record only ever hides its article.
 fn apply_change(ctx: &mut ApplyCtx, board: &mut Board, rec: &BackendArticle) -> i32 {
     if rec.article_id <= 0 {
         return 0;
@@ -688,7 +779,7 @@ fn apply_change(ctx: &mut ApplyCtx, board: &mut Board, rec: &BackendArticle) -> 
     0
 }
 
-/// `phpbb_article_cb` (`backend_phpbb_loader.c:744-755`).
+/// `phpbb_article_cb` (`backend_phpbb_loader.c:854-865`).
 fn apply_record(
     ctx: &mut ApplyCtx,
     board: &mut Board,
@@ -702,7 +793,7 @@ fn apply_record(
     }
 }
 
-/// `phpbb_drain_pending_reparent` (`backend_phpbb_loader.c:757-794`): C pushes onto a list head and walks it,
+/// `phpbb_drain_pending_reparent` (`backend_phpbb_loader.c:867-904`): C pushes onto a list head and walks it,
 /// so records drain in reverse append order.
 fn drain_pending_reparent(ctx: &mut ApplyCtx, board: &mut Board) -> i32 {
     let mut ret = 0;
@@ -743,7 +834,7 @@ fn drain_pending_reparent(ctx: &mut ApplyCtx, board: &mut Board) -> i32 {
     ret
 }
 
-/// `(batch_limit > 0) ? clamp : BBS_phpbb_batch_limit` (`backend_phpbb_loader.c:812`, `:869`).
+/// `(batch_limit > 0) ? clamp : BBS_phpbb_batch_limit` (`backend_phpbb_loader.c:922`, `979`).
 fn clamped_limit(batch_limit: i64) -> i64 {
     if batch_limit > 0 {
         batch_limit.min(1000)
@@ -752,7 +843,7 @@ fn clamped_limit(batch_limit: i64) -> i64 {
     }
 }
 
-/// `phpbb_loader_initial_snapshot` (`backend_phpbb_loader.c:796-861`): the whole board, projected under the
+/// `phpbb_loader_initial_snapshot` (`backend_phpbb_loader.c:906-971`): the whole board, projected under the
 /// global lock, ending with the watermark set to the *baseline* — so the poll pass re-
 /// reads whatever changed during the snapshot.
 pub async fn initial_snapshot(
@@ -830,7 +921,7 @@ pub async fn initial_snapshot(
     Ok(())
 }
 
-/// `phpbb_loader_poll_changes` (`backend_phpbb_loader.c:863-903`): one bounded catch-up pass over the change
+/// `phpbb_loader_poll_changes` (`backend_phpbb_loader.c:973-1013`): one bounded catch-up pass over the change
 /// log; the watermark advances even through a partial drain.
 pub async fn poll_changes(
     loader: &mut PhpbbLoader,
@@ -885,3 +976,7 @@ pub async fn poll_changes(
     loader.changes_cursor = cursor;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/test_phpbb_loader.rs"]
+mod tests;

@@ -8,7 +8,7 @@
 //!   keeps a newline for `<br…>`, and decodes entities.
 //! * [`bbcode_to_lml`] — `:1096-1293`: the frame-stack BBCode renderer.
 //! * [`text_to_lml`] — `:1295-1324`: the two composed, which is what the loader runs
-//!   over `rec->content` (`backend_phpbb_loader.c:291`).
+//!   over `rec->content` (`backend_phpbb_loader.c:401`).
 //!
 //! # Deviations from C
 //!
@@ -18,7 +18,7 @@
 //!   article-content buffer runs to completion here. Consumers that store the
 //!   result into a C-sized destination apply the cap.
 //! * A numeric entity for a lone surrogate encodes as U+FFFD on the way out — C
-//!   emitted its raw three-byte `phpbb_text_encode_utf8` form (`:164-194`) which no
+//!   emitted its raw three-byte `phpbb_text_encode_utf8` form (`208-272`) which no
 //!   valid UTF-8 reader accepts.
 
 /// `PHPBB_TEXT_FRAME_MAX` (`backend_phpbb_text.c:23`): frames past depth 32 are not

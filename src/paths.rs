@@ -606,6 +606,8 @@ pub const MAX_SPLIT_FILE_LINES: usize = 65536;
 pub const USERNAME_MAX_LEN: usize = 12;
 pub const SECTION_NAME_MAX_LEN: usize = 20;
 pub const SECTION_TITLE_MAX_LEN: usize = 40;
+pub const SECTION_CLASS_NAME_MAX_LEN: usize = 20;
+pub const SECTION_CLASS_TITLE_MAX_LEN: usize = 40;
 pub const NICKNAME_MAX_LEN: usize = 40;
 pub const USER_TZ_MAX_LEN: usize = 50;
 pub const CURRENT_ACTION_MAX_LEN: usize = 20;
@@ -630,7 +632,7 @@ pub const USER_INTRO_MAX_LINE: usize = 10;
 /// (`user_list.c:233-235`) refuses an intro that would overflow it — that user keeps none.
 pub const USER_INTRO_BUF_LEN: usize = 256 * 100_000;
 
-/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`section_list.h:65`): one run of
+/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`section_list.h:75`): one run of
 /// up to three masters, the NUL excluded.
 pub const MASTER_LIST_BYTES: usize = (USERNAME_MAX_LEN + 1) * 3;
 
@@ -648,6 +650,7 @@ pub const PAGE_INDEX_CAPACITY: usize =
 /// `BBS_max_section`, `BBS_max_user_count` and `BBS_max_user_online_count`: the sizes the C
 /// pools are `mmap`ed with.
 pub const MAX_SECTION: usize = 200;
+pub const MAX_CLASS: usize = 30;
 pub const MAX_USER_COUNT: usize = 100000;
 pub const MAX_USER_ONLINE_COUNT: usize = 10000;
 

@@ -10,8 +10,8 @@
 //! `185-188`.
 //!
 //! Both screens are reached from the board list: `Ctrl-A` shows the author of the row under
-//! the cursor (`section_list_display.c:1404-1430`) and `u` opens the search
-//! (`section_list_display.c:1745-1752`), which ends in the same profile screen. Both are
+//! the cursor (`section_list_display.c:1409-1435`) and `u` opens the search
+//! (`section_list_display.c:1750-1757`), which ends in the same profile screen. Both are
 //! reached from the two roster pages too, where the keys are `Enter` and `s`
 //! ([`crate::userlist`]).
 //!
@@ -22,8 +22,8 @@
 //!
 //! * C hands its callers a return code per failure (`-1` for a `NULL` row, `-2` for a lost
 //!   user, `-3` for a failed profile screen) and both callers drop it: `user_list_search`'s
-//!   value is discarded at `section_list_display.c:1773` and `user_info_display`'s at
-//!   `:1434-1436`, where only the `log_error` survives. The port returns nothing and logs in
+//!   value is discarded at `section_list_display.c:1778` and `user_info_display`'s at
+//!   `1439-1441`, where only the `log_error` survives. The port returns nothing and logs in
 //!   place. The `NULL` row is a `&UserInfo` here, so that branch has no input.
 //! * `query_user_info_by_uid` copies the introduction into the caller's
 //!   `char user_intro[BBS_user_intro_max_len + 1]` and points `USER_INFO::intro` at it, so
@@ -214,7 +214,7 @@ pub async fn user_info_display(term: &mut Terminal, session: &mut Session, user:
 
 /// The buffer C formats into `user_info_f` (`:172-183`), assembled in the same order.
 fn profile_screen(term: &Terminal, session: &Session, user: &UserInfo) -> Vec<u8> {
-    // `get_user_article_cnt` (`user_list.c:1722-1739`), whose `-1` for a uid the stat table does
+    // `get_user_article_cnt` (`user_list.c:1733-1750`), whose `-1` for a uid the stat table does
     // not have is `unwrap_or(-1)` here.
     let article_cnt = session
         .state
@@ -420,7 +420,7 @@ pub async fn search_select(term: &mut Terminal, session: &mut Session) -> Result
 
         let prefix = String::from_utf8_lossy(&username).into_owned();
         if !browse::valid_username(&prefix) {
-            // The same rule the `/`-style author search runs (`section_list_display.c:1604`),
+            // The same rule the `/`-style author search runs (`section_list_display.c:1609`),
             // and the same refusal: a row of text and a key (`:user_list_display.c:590-598`).
             term.moveto(3, 1);
             term.clrtoeol();
@@ -493,7 +493,7 @@ pub async fn search_select(term: &mut Terminal, session: &mut Session) -> Result
 /// `user_list_search` (`user_list_display.c:359`): the selection, then the profile of whoever
 /// was picked. C's `ret != 1` early return, its `-2` for a user the second query lost and its
 /// `-3` for a failed profile screen are all invisible here — the only caller
-/// (`section_list_display.c:1746`) discards the value and the port has no third failure mode.
+/// (`section_list_display.c:1751`) discards the value and the port has no third failure mode.
 pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
     let Ok(Some(uid)) = search_select(term, session).await else {
         return;

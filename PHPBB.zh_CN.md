@@ -11,7 +11,7 @@ connector 扩展与常驻 CLI worker 位于独立的 `lbbs-connector-phpbb` 仓�
 要求：
 
 - 可用的 phpBB 3.3.x 站点；
-- 与 phpBB 同扩展的 PHP CLI（Rust 菜单生成器**不再**要求 `mbstring`，但 connector worker 可能需要）；
+- 与 phpBB 同扩展的 PHP CLI；
 - 运行 `bbsd` 的系统用户能够读取 worker 与 phpBB 文件（含 `config.php`）并连接 phpBB 数据库；
 - `bbsd` / `phpbbd` 进程的 `PATH` 中有 `php`（必要时可用 `LBBS_PHP_CLI` 指定）。
 
@@ -59,7 +59,7 @@ sudo -u bbs env \
   /usr/local/lbbs/bin/gen_section_menu_phpbb
 ```
 
-`LBBS_PHPBB_WORKER` 缺省为 `<lbbs-root>/../lbbs-connector-phpbb/bin/lbbs-worker.php`。它接受可选的 `[data-dir]` 参数（默认服务器根目录下的 `var/`），在其中写出 `menu_merged.conf`、`bbs_top.txt` 与 `bbs_top_menu.conf`。它按 phpBB 分类与版块重建主选单与版块列表（`sname` 为 phpBB 版块名，截断到 20 字节，为空时回退为 `f<forum_id>`），保留与后端无关的静态菜单，并把 phpBB 下不可用的主选单项标为 `@UNAVAILABLE`。增删版块或调整权限后需重新运行。
+`LBBS_PHPBB_WORKER` 缺省为 `<lbbs-root>/../lbbs-connector-phpbb/bin/lbbs-worker.php`。它接受可选的 `[data-dir]` 参数（默认服务器根目录下的 `var/`），在其中写出 `menu_merged.conf`、`bbs_top.txt` 与 `bbs_top_menu.conf`。它重建主选单、保留与后端无关的静态菜单、把 phpBB 下不可用的主选单项标为 `@UNAVAILABLE`，并按是否存在游客可读版块设置顶层入口可见级别。版块列表在运行时由内存池原生加载，生成器不再生成版块列表菜单。
 
 phpBB 模式下 TOP10 不可用，但 `bbsd` 启动时仍会加载 `var/bbs_top_menu.conf` 与 `var/bbs_top.txt`；生成器会写出格式合法的空占位文件。
 

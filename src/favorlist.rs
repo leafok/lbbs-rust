@@ -4,8 +4,8 @@
 //!
 //! Port of `src/article_favor_display.c` — the screen `article_favor_draw_screen` (`39`),
 //! the rows `article_favor_draw_items` (`:83`), the key loop `article_favor_select`
-//! (`:169`) and the driver `article_favor_display` (`:323`) — reached from the top
-//! menu's `FAVOR_TOPIC` item (`menu_proc.c:461-474`), which is the name the C table gives it
+//! (`:169`) and the driver `article_favor_display` (`329`) — reached from the top
+//! menu's `FAVOR_TOPIC` item (`menu_proc.c:485-498`), which is the name the C table gives it
 //! while the file it lives in says "favor articles".
 //!
 //! The star table is [`crate::favorlog`]; this module only reads it, plus the one write the
@@ -16,7 +16,7 @@
 //! A page is one screen tall: `article_favor_query_page` (`article_favor_display.c:62`) asks for `screen_list_rows()`
 //! rows, the row drawer wipes `clrline(4, screen_rows - 1)` (`:99`), and a window change between
 //! screens re-derives the page around the selected row — `KEY_RESIZE` returns `REDRAW_SCREEN`
-//! (`:291-292`), and both the loop top (`:362-371`) and that arm (`:436-446`) keep the selected article at
+//! (`297-298`), and both the loop top (`368-377`) and that arm (`442-452`) keep the selected article at
 //! `pos = page_id * page_size + selected_index` under the new height.
 //!
 //! # Deviations from C
@@ -35,16 +35,16 @@
 //!   were skipped on the common stream before saving and folding the trimmed list. Only the
 //!   parameter guard, a failed flush (`article_favor.c:281-290`) and a page id the list no longer
 //!   has (`article_favor.c:301-305`) still return, and the screen ends on those
-//!   (`article_favor_display.c:346-351`, `:419-425`) — including when the abandoned page is the
+//!   (`article_favor_display.c:352-357`, `425-431`) — including when the abandoned page is the
 //!   one a removal just made unreachable: unstar the last row of the last page and the `page_id`
 //!   the key loop kept is out of range for the shorter list, so the list exits instead of clamping
 //!   to the new tail.
 //! * `article_favor_set` reports a failed save or merge as `-2` (`article_favor.c:207-263`); the port's merge is a
 //!   `Vec` fold that cannot fail, so only its database half has an error to report.
-//! * After `LOCATE_ARTICLE` C redraws only the list rows and the bottom row — no
-//!   `article_favor_draw_screen()`, unlike the help and `n` arms — so the board the reader came
-//!   back from leaves its own header and key line on the screen. Kept.
-//! * The doubled `\x1b[0;37m` after the `-` of the key line (`:45`) is C's, kept.
+//! * A favorite whose article is no longer visible is refused with a notice instead of opening
+//!   the board's deleted-article viewer (`article_favor_display.c:468-476`), and the favorite
+//!   header is redrawn after `LOCATE_ARTICLE` whatever the board or the notice left behind
+//!   (`:478-482`).
 //! * `user_online_update(NULL)` on each accepted key is [`Session::record_activity`], as
 //!   elsewhere in the port.
 
@@ -75,15 +75,20 @@ const KEY_UPPER_N: u32 = b'N' as u32;
 const KEY_LOWER_N: u32 = b'n' as u32;
 const KEY_DOLLAR: u32 = b'$' as u32;
 const KEY_MINUS: u32 = b'-' as u32;
+const KEY_LOWER_D: u32 = b'd' as u32;
+const KEY_LOWER_E: u32 = b'e' as u32;
+const KEY_R: u32 = b'r' as u32;
 const KEY_LOWER_H: u32 = b'h' as u32;
+const KEY_CTRL_B: u32 = b'B' as u32 & 0x1f;
+const KEY_CTRL_F: u32 = b'F' as u32 & 0x1f;
 
 /// The action `user_online_update` is called with at the top of each round (`:402`).
 const ACTION_FAVOR: &str = "ARTICLE_FAVOR";
 
 /// Row 2, the key line, whose `%s` names the column `n` will switch *to* (`:43-46`).
-const KEY_LINE: &str = "返回[\x1b[1;32m←\x1b[0;37m,\x1b[1;32mESC\x1b[0;37m] 选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
-	定位[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mENTER\x1b[0;37m] 移除[\x1b[1;32m-\x1b[0;37m\x1b[0;37m] \
-	{column}[\x1b[1;32mn\x1b[0;37m] 帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m";
+const KEY_LINE: &str = "离开[\x1b[1;32m←\x1b[0;37m,\x1b[1;32me\x1b[0;37m] 选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
+	定位[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mr\x1b[0;37m] 移除[\x1b[1;32md\x1b[0;37m] \
+	{column}[\x1b[1;32mn\x1b[0;37m] 求助[\x1b[1;32mh\x1b[0;37m]\x1b[m";
 
 /// Row 3, the two column titles (`:50` and `:54`), both padded to the same width.
 const SNAME_TITLE: &str = "\x1b[44;37m  \x1b[1;37m 编  号   版块名称             日  期  文章标题                               \x1b[m";
@@ -309,7 +314,7 @@ impl View {
         }
     }
 
-    /// `show_bottom` of the page counter (`article_favor_display.c:395-399`), with an empty list as page 1/1.
+    /// `show_bottom` of the page counter (`article_favor_display.c:401-405`), with an empty list as page 1/1.
     fn show_page_info(&self, term: &mut Terminal, session: &Session) {
         let info = format!(
             "\x1b[33m[第\x1b[36m{}\x1b[33m/\x1b[36m{}\x1b[33m页]",
@@ -347,7 +352,7 @@ impl View {
                     tracing::debug!("KEY_NULL");
                     return FavorCmd::ExitList;
                 }
-                KEY_ESC | KEY_LEFT => return FavorCmd::ExitList,
+                KEY_ESC | KEY_LEFT | KEY_LOWER_E => return FavorCmd::ExitList,
                 KEY_TIMEOUT => {
                     if session::now() - session.last_access_tm >= MAX_USER_IDLE_TIME as i64 {
                         tracing::debug!("User input timeout");
@@ -356,21 +361,21 @@ impl View {
                     continue;
                 }
                 KEY_LOWER_N => return FavorCmd::SwitchName,
-                KEY_MINUS => {
+                KEY_MINUS | KEY_LOWER_D => {
                     if item_count > 0 {
                         return FavorCmd::UnsetFavor;
                     }
                 }
-                CR | KEY_RIGHT => {
+                CR | KEY_RIGHT | KEY_R => {
                     if item_count > 0 {
                         return FavorCmd::LocateArticle;
                     }
                 }
-                KEY_HOME | KEY_UPPER_P | KEY_PGUP | KEY_LOWER_K | KEY_UP => {
+                KEY_HOME | KEY_UPPER_P | KEY_CTRL_B | KEY_PGUP | KEY_LOWER_K | KEY_UP => {
                     if ch == KEY_HOME {
                         self.page_id = 0;
                     }
-                    if matches!(ch, KEY_HOME | KEY_UPPER_P | KEY_PGUP) {
+                    if matches!(ch, KEY_HOME | KEY_UPPER_P | KEY_CTRL_B | KEY_PGUP) {
                         self.selected = 0;
                     }
                     if self.selected <= 0 {
@@ -391,11 +396,21 @@ impl View {
                         self.selected -= 1;
                     }
                 }
-                KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_PGDN | KEY_LOWER_J | KEY_DOWN => {
+                KEY_DOLLAR
+                | KEY_END
+                | KEY_UPPER_N
+                | KEY_CTRL_F
+                | 0x20 // space pages down like PgDn
+                | KEY_PGDN
+                | KEY_LOWER_J
+                | KEY_DOWN => {
                     if matches!(ch, KEY_DOLLAR | KEY_END) && total_page > 0 {
                         self.page_id = total_page - 1;
                     }
-                    if matches!(ch, KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_PGDN) && item_count > 0
+                    if matches!(
+                        ch,
+                        KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_CTRL_F | 0x20 | KEY_PGDN
+                    ) && item_count > 0
                     {
                         self.selected = item_count - 1;
                     }
@@ -531,7 +546,7 @@ fn row_line(
     )
 }
 
-/// `article_favor_display` (`:323`), reached as `favor_topic` (`menu_proc.c:461-474`), which
+/// `article_favor_display` (`:323`), reached as `favor_topic` (`menu_proc.c:485-498`), which
 /// drops the return code into a `log_error` and asks for a redraw either way. The `param` the
 /// menu hands the item is discarded by C and so by the port.
 pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
@@ -545,7 +560,7 @@ pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
     }
 
     while !session.state.is_exiting() {
-        // `article_favor_display.c:360-372`: the window may have changed while a sub-screen (the pager, the board
+        // `article_favor_display.c:366-378`: the window may have changed while a sub-screen (the pager, the board
         // list) owned the display; re-derive the grid around the selected article.
         if term.list_rows() as i32 != view.page_size {
             if screen::screen_wait_min_size(term).await < 0 {
@@ -599,7 +614,7 @@ pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
                 }
             }
             FavorCmd::RedrawScreen => {
-                // `article_favor_display.c:436-461`: wait for a usable window, draw the frame, then rebuild the
+                // `article_favor_display.c:442-467`: wait for a usable window, draw the frame, then rebuild the
                 // screen-sized page around the selected article.
                 if screen::screen_wait_min_size(term).await < 0 {
                     return;
@@ -614,11 +629,22 @@ pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {
                 let Some((sname, aid)) = view.selected_row() else {
                     continue;
                 };
-                // C ignores the board's return code and redraws nothing but the rows, so the
-                // header the board used stays on the screen until the reader leaves.
-                if let Err(e) = browse::Listing::run(term, session, sname, aid).await {
+                let visible = usize::try_from(view.selected)
+                    .ok()
+                    .and_then(|index| view.rows.get(index))
+                    .is_some_and(|row| row.article.visible);
+                if !visible {
+                    // `article_favor_display.c:468-475`: a favorite whose article was deleted
+                    // gets a notice instead of the board's deleted-article viewer.
+                    screen::clearscr(term);
+                    term.moveto(1, 1);
+                    term.print("该文章已被删除，无法定位到所在版块");
+                    screen::press_any_key(term).await;
+                } else if let Err(e) = browse::Listing::run(term, session, sname, aid).await {
                     tracing::error!("section_list_display(sname={sname}, aid={aid}) error: {e:?}");
                 }
+                // `:478-482`: the board list or the notice owned the whole screen while it ran.
+                draw_screen(term, session);
             }
             FavorCmd::SwitchName => {
                 session.display_sname = !session.display_sname;

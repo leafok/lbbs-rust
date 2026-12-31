@@ -3,6 +3,7 @@
 use super::*;
 use crate::board::Board;
 use crate::favorlog::FavorLog;
+use crate::privilege::S_LIST;
 use crate::term::{ByteIo, Pipe};
 use std::time::Duration;
 
@@ -326,7 +327,7 @@ async fn the_help_page_leaves_the_list_redrawn_behind_it() {
     assert_eq!(count(&screen, &row_marker(101)), 2);
 }
 
-/// `article_favor_display.c:278` and `422-442`: the first key read applies the transport's
+/// `article_favor_display.c:284` and `422-442`: the first key read applies the transport's
 /// new size, answers `KEY_RESIZE`, and the redraw arm rebuilds the page around the selected
 /// row — a 30-row window lists 26 stars a page instead of 20.
 #[tokio::test]
@@ -351,4 +352,109 @@ async fn a_window_change_rebuilds_the_favor_page_at_the_new_grid() {
     assert_eq!(term.rows(), 30);
     // At 20 rows the first page ends at 119; the redraw at 26 rows brings 125 into view.
     assert!(screen.contains(&row_marker(125)), "{screen}");
+}
+
+/// `test_article_favor_display.c` (v1.15.2): the KBS aliases `d`, `e` and `r` answer the same
+/// commands as `-`, Esc and Enter.
+#[tokio::test]
+async fn kbs_aliases_remove_exit_and_locate_like_the_original_keys() {
+    let articles = [post(101, 1, "t"), post(102, 1, "t")];
+    let mut session = starred(&[101, 102], &articles);
+    let screen = run(&mut session, b"d\x1b").await;
+    assert!(
+        !session.favor.is_favor(101),
+        "d removes the star under the cursor"
+    );
+    assert!(session.favor.is_favor(102));
+    assert_eq!(count(&screen, &row_marker(102)), 2, "{screen}");
+
+    // `e` exits like Esc without needing a second key.
+    let mut session = starred(&[101], &[post(101, 1, "t")]);
+    let screen = run(&mut session, b"e").await;
+    assert!(screen.contains("[主题收藏]"), "{screen}");
+
+    // `r` locates a visible favorite in its board, then the header is drawn again on return.
+    let mut session = starred(&[101], &[post(101, 1, "t")]);
+    session.privs.setpriv(0, S_LIST, false).unwrap();
+    let screen = run(&mut session, b"r\x1b[D\x1b").await;
+    assert!(
+        screen.contains("讨论区 [test]"),
+        "the board list opened: {screen}"
+    );
+    assert_eq!(
+        count(&screen, "[主题收藏]"),
+        2,
+        "favorite header is redrawn after locating: {screen}"
+    );
+    assert_eq!(
+        count(&screen, USERNAME_TITLE),
+        3,
+        "one per favorite draw plus the board list between them: {screen}"
+    );
+}
+
+/// Space, Ctrl-F and Ctrl-B page the current list like PgDn/PgUp (`test_article_favor_display.c`).
+#[tokio::test]
+async fn space_ctrl_f_and_ctrl_b_turn_the_page_and_keep_the_cursor() {
+    let articles: Vec<Article> = (1..=21).map(|aid| post(aid, 1, "t")).collect();
+    let aids: Vec<i32> = (1..=21).collect();
+
+    for key in [b" \x1b".as_slice(), b"\x06\x1b"] {
+        let mut session = starred(&aids, &articles);
+        let screen = run(&mut session, key).await;
+        assert!(
+            screen.contains("第\x1b[36m2\x1b[33m/\x1b[36m2\x1b[33m页"),
+            "key {:?} moves to page 2: {screen}",
+            key
+        );
+        assert!(screen.contains(&row_marker(21)), "{screen}");
+    }
+
+    // `$` selects the tail on page 2, then Ctrl-B moves to the tail of page 1.
+    let mut session = starred(&aids, &articles);
+    let screen = run(&mut session, b"$\x02\x1b").await;
+    assert!(
+        screen.contains("第\x1b[36m1\x1b[33m/\x1b[36m2\x1b[33m页"),
+        "Ctrl-B returns to page 1: {screen}"
+    );
+}
+
+/// `article_favor_display.c:468-482`: a favorite whose post was deleted gets a notice and never
+/// enters the board list, and the favorite header is restored behind the notice.
+#[tokio::test]
+async fn a_deleted_favorite_shows_a_notice_and_restores_the_header() {
+    let mut article = post(101, 1, "已删除");
+    article.visible = false;
+    let mut session = starred(&[101], &[article]);
+
+    let (mut term, client) = pair();
+    let typing = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b"\r");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b" ");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        client.push(b"\x1b");
+        client
+    });
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        article_favor_display(&mut term, &mut session),
+    )
+    .await
+    .expect("the page ends on its keys");
+    let _ = term.flush().await;
+    let mut client = typing.await.unwrap();
+    let screen = String::from_utf8_lossy(&client.take_available()).into_owned();
+
+    assert!(
+        screen.contains("该文章已被删除，无法定位到所在版块"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("讨论区 [test]"),
+        "no board list is opened: {screen}"
+    );
+    assert_eq!(count(&screen, "[主题收藏]"), 2, "header restored: {screen}");
+    assert_eq!(count(&screen, USERNAME_TITLE), 2, "{screen}");
 }

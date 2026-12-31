@@ -49,9 +49,9 @@ pub const USER_ACTIONS: [(&str, &str); 18] = [
     ("WWW", "Web浏览"),
 ];
 
-/// `trie_dict_get(p_trie_action_dict, ...)`. `None` is an action the daemon does not know,
-/// and the prepare half of [`OnlineList::load`] drops those rows the way `user_list.c:618-624`
-/// does.
+/// `trie_dict_get(p_trie_action_dict, ...)`. `None` is an action missing from the dictionary:
+/// section names are stored as `current_action` when a user enters a board (v1.15.2,
+/// `a0b6199`), and the online list keeps those rows, falling back to the raw action.
 pub fn action_title(action: &str) -> Option<&'static str> {
     USER_ACTIONS
         .iter()
@@ -289,7 +289,7 @@ fn cmp_username_full(a: &str, b: &str) -> Ordering {
 /// as no rows like every other range error here.
 fn page_window<T>(items: &[T], page_id: i32, page_size: i32) -> Option<&[T]> {
     let per_page = usize::try_from(page_size).ok()?;
-    // The C parameter test is `page_size <= 0` (`user_list.c:1128`), an invalid argument
+    // The C parameter test is `page_size <= 0` (`user_list.c:1139`), an invalid argument
     // rather than an empty page.
     if per_page == 0 {
         return None;
@@ -311,7 +311,9 @@ pub struct OnlineUser {
     pub user: UserInfo,
     pub ip: String,
     pub current_action: String,
-    /// `current_action_title`: `Some("")` for a session that has not set an action yet.
+    /// `current_action_title`: `Some("")` for a session that has not set an action yet,
+    /// `Some(title)` for a known action, and `None` for an action missing from the dictionary
+    /// (a board name), which the screens print verbatim.
     pub current_action_title: Option<&'static str>,
     pub login_tm: i64,
     pub last_tm: i64,
@@ -331,16 +333,15 @@ pub struct OnlineList {
 
 impl OnlineList {
     /// `backend_leafok_user_online_list_load` (`backend_leafok_user_list.c:128-259`) followed by
-    /// `user_online_list_prepare` (`user_list.c:567-642`), kept as two stages so the pool limit
-    /// lands where C's does: on the *loaded* rows, before a missing user or an unknown action is
-    /// resolved away. A row past the limit is skipped, not fatal — the one-shot
-    /// `Too many online users` (`backend_leafok_user_list.c:186-192`) replaced the old `break` that also stopped counting
-    /// later guests — and the action label is looked up in the prepare stage, where v1.15.0
-    /// widened the drop test from `trie_dict_get(...) < 0` to `<= 0`, logging the row it drops.
-    /// The port's `action_title` has no zero-valued hit, so unknown-is-dropped is the whole rule.
+    /// `user_online_list_prepare` (`user_list.c:567-653`), kept as two stages so the pool limit
+    /// lands where C's does: on the *loaded* rows, before a missing user is resolved away. A
+    /// row past the limit is skipped, not fatal — the one-shot `Too many online users`
+    /// (`backend_leafok_user_list.c:186-192`) replaced the old `break` that also stopped counting
+    /// later guests — and the action label is looked up in the prepare stage. Since v1.15.2
+    /// (`a0b6199`) an action missing from the dictionary keeps its row with a NULL title rather
+    /// than being dropped; only a lookup error would, and the port's `action_title` has none.
     ///
-    /// The old deviation is gone with it: C's `user_count` now names only kept rows, exactly as
-    /// the port's does.
+    /// The old deviation is gone with it: C's `user_count` now names exactly the kept rows.
     pub fn load(rows: &[OnlineRow], roster: &Roster) -> Self {
         let mut users: Vec<OnlineUser> = Vec::new();
         let mut guest_count = 0;
@@ -385,34 +386,26 @@ impl OnlineList {
         Self::prepare_users(users, guest_count)
     }
 
-    /// `user_online_list_prepare` (`user_list.c:567-642`) on rows the backend already
-    /// collected: the title rule, the drop of unknown actions, the renumbering and the
+    /// `user_online_list_prepare` (`user_list.c:567-653`) on rows the backend already
+    /// collected: the title rule (unknown actions keep a NULL title), the renumbering and the
     /// uid index. Shared with the phpBB loader, whose entries are synthesised from worker
     /// records instead of `user_online` rows (`phpbb::userlist`).
     pub(crate) fn prepare_users(users: Vec<OnlineUser>, guest_count: i32) -> Self {
-        // `user_list.c:589-642`: the prepare pass — `uid <= 0` compaction (impossible here, the
+        // `user_list.c:589-653`: the prepare pass — `uid <= 0` compaction (impossible here, the
         // roster only holds positive ids), string re-copies (owned already), the title rule, and
         // the renumbering.
         let mut users: Vec<OnlineUser> = users
             .into_iter()
-            .filter_map(|mut u| {
+            .map(|mut u| {
                 u.current_action_title = if u.current_action.is_empty() {
                     // `user_list.c:614-617`: a session without an action yet reads as the empty title.
                     Some("")
                 } else {
-                    match action_title(&u.current_action) {
-                        Some(title) => Some(title),
-                        None => {
-                            tracing::error!(
-                                "trie_dict_get(p_trie_action_dict, {}) error on session_id={}",
-                                u.current_action,
-                                u.session_id
-                            );
-                            return None;
-                        }
-                    }
+                    // `user_list.c:618-630` (`a0b6199`): a missing dictionary entry keeps the row
+                    // with a NULL title instead of dropping the user.
+                    action_title(&u.current_action)
                 };
-                Some(u)
+                u
             })
             .collect();
         for (id, u) in users.iter_mut().enumerate() {
@@ -457,7 +450,7 @@ impl OnlineList {
         let Ok(start) = usize::try_from(start_id) else {
             return Vec::new();
         };
-        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1628-1632`)
+        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1639-1643`)
         // before its copy loop gives up; the empty answer is what that loop would have returned.
         let Some(rest) = self.index_uid.get(start..) else {
             return Vec::new();

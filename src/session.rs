@@ -54,7 +54,7 @@ pub const CURRENT_ACTION_REFRESH_INTERVAL: i64 = 60;
 /// `BBS_mail_check_interval` (`bbs.c:83`): how often the shared unread map is consulted, however
 /// often a screen asks for a heartbeat.
 pub const MAIL_CHECK_INTERVAL: i64 = 60;
-/// `BBS_mail_notify_none`/`_mail`/`_reply` (`include/bbs.h:135-137`), the flags
+/// `BBS_mail_notify_none`/`_mail`/`_reply` (`include/bbs.h:138-140`), the flags
 /// [`crate::screen::show_top`] blinks over.
 pub const MAIL_NOTIFY_NONE: u32 = 0;
 pub const MAIL_NOTIFY_MAIL: u32 = 1 << 0;
@@ -131,7 +131,7 @@ pub struct Session {
     /// `BBS_user_friend` (`user_friend.c:19`): the saved friend uids plus this session's
     /// toggles, loaded with the two logs above and flushed with them at logout.
     pub friend: FriendLog,
-    /// `section_aid_locations` (`section_list_display.c:49`): where this reader was last left
+    /// `section_aid_locations` (`section_list_display.c:50`): where this reader was last left
     /// in each board, keyed by `sid` instead of by the board's slot in the shared-memory pool.
     /// Loaded before the two tables above and written just after the goodbye file.
     pub aid_locations: HashMap<i16, i32>,
@@ -444,7 +444,7 @@ impl Session {
     }
 
     /// `snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid)`
-    /// (`section_list_display.c:2406`, `1783`): one file per account, guests (uid 0) included.
+    /// (`section_list_display.c:3250`, `1783`): one file per account, guests (uid 0) included.
     fn aid_locations_path(&self) -> PathBuf {
         self.root
             .join(VAR_SECTION_AID_LOC_DIR())
@@ -622,9 +622,9 @@ impl MenuView for Session {
 
     fn filter_allows(&self, filter: Action, item: &MenuItem) -> bool {
         match filter {
-            // `favor_section_filter` (`menu_proc.c:213-223`), where the item's "priv"
+            // `favor_section_filter` (`menu_proc.c:237-247`), where the item's "priv"
             // field carries the board number to look up. The backend feature test
-            // (`:217`) hides the whole favourites menu when the store does not back it;
+            // (`241`) hides the whole favourites menu when the store does not back it;
             // phpbb keeps FAVOR, so only a hypothetical backend lacks it.
             Action::FavorSectionFilter => {
                 self.state.feature_available(BackendFeature::Favor)

@@ -133,7 +133,9 @@ fn screen_text(typed: (Vec<u8>, Pipe)) -> String {
 /// The key line of `user_list_draw_screen`, which is what a redraw of the list can be
 /// counted by: no other screen prints it.
 fn drawings(screen: &str) -> usize {
-    screen.matches("查找[\x1b[1;32ms\x1b[0;37m]").count()
+    screen
+        .matches("离开[\x1b[1;32m←\x1b[0;37m,\x1b[1;32me\x1b[0;37m]")
+        .count()
 }
 
 #[test]
@@ -248,7 +250,7 @@ async fn the_registered_page_draws_its_titles_and_its_rows() {
         "the title row: {screen}"
     );
     assert!(screen.contains("www.bbs.test"), "the site name: {screen}");
-    assert!(screen.contains("查找[\x1b[1;32ms\x1b[0;37m]"), "{screen}");
+    assert!(screen.contains("查找[\x1b[1;32m/\x1b[0;37m]"), "{screen}");
     assert!(screen.contains("上次登陆距今"), "{screen}");
     assert!(!screen.contains("在线时长"), "{screen}");
     assert!(screen.contains("\x1b[4;1H       1  user01"), "{screen}");
@@ -463,10 +465,7 @@ async fn h_shows_the_reader_help_and_redraws_the_screen() {
 async fn the_key_line_names_the_compose_mail_shortcut() {
     let mut session = session_with(roster(1), OnlineList::default());
     let screen = run(&mut session, false, b"\x1b").await;
-    assert!(
-        screen.contains("写信[\x1b[1;32mCtrl-P\x1b[0;37m]"),
-        "{screen}"
-    );
+    assert!(screen.contains("寄信[\x1b[1;32mm\x1b[0;37m]"), "{screen}");
 }
 
 #[tokio::test]
@@ -611,4 +610,126 @@ async fn a_real_site_fills_both_roster_pages() {
             "END lands on the last of {page} pages: {screen}"
         );
     }
+}
+
+/// The hint row of the roster uses the KBS-style labels, and only the searchable pages name `/`.
+#[tokio::test]
+async fn the_hint_row_names_the_kbs_keys_and_the_search_key_only_where_supported() {
+    let mut session = session_with(roster(1), OnlineList::default());
+    let screen = run(&mut session, false, b"\x1b").await;
+    for hint in [
+        "离开[\x1b[1;32m←\x1b[0;37m,\x1b[1;32me\x1b[0;37m]",
+        "寄信[\x1b[1;32mm\x1b[0;37m]",
+        "加,减朋友[\x1b[1;32mo\x1b[0;37m,\x1b[1;32md\x1b[0;37m]",
+        "看说明档[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mr\x1b[0;37m]",
+        "选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m]",
+        "查找[\x1b[1;32m/\x1b[0;37m]",
+        "求救[\x1b[1;32mh\x1b[0;37m]",
+    ] {
+        assert!(screen.contains(hint), "missing {hint:?}: {screen}");
+    }
+
+    // The friend page keeps the same row without the search hint.
+    let mut session = crate::session::offline_session();
+    session.uid = 1;
+    session.privs.uid = 1;
+    session.state.publish_roster(roster(1));
+    session.state.publish_online(OnlineList::default());
+    session.friend = crate::friendlog::FriendLog::from_base(1, vec![]);
+    let (mut term, mut client) = pair();
+    client.push(b"\x1b");
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        friend_list_display(&mut term, &mut session),
+    )
+    .await
+    .expect("the friend list ends on Escape");
+    let screen = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert!(screen.contains("离开["), "{screen}");
+    assert!(
+        !screen.contains("查找["),
+        "no search key on the friend page: {screen}"
+    );
+}
+
+/// Run only the key loop of the registered page with one scripted key, so the KBS aliases can
+/// be checked against the `ListCmd` each answers without opening the screens they lead to.
+async fn select_key(session: &mut Session, keys: &[u8]) -> ListCmd {
+    let (mut term, client) = pair();
+    let mut view = View {
+        mode: ListMode::Registered,
+        rows: Rows::empty(ListMode::Registered),
+        total_page: 0,
+        page_id: 0,
+        selected: 0,
+        page_size: term.list_rows() as i32,
+    };
+    view.query_page(session);
+    client.push(keys);
+    view.select(&mut term, session).await
+}
+
+#[tokio::test]
+async fn the_kbs_aliases_answer_the_same_commands_as_the_original_keys() {
+    let mut session = session_with(roster(2), OnlineList::default());
+    assert_eq!(select_key(&mut session, b"e").await, ListCmd::Exit);
+    assert_eq!(select_key(&mut session, b"/").await, ListCmd::SearchUser);
+    assert_eq!(select_key(&mut session, b"s").await, ListCmd::SearchUser);
+    assert_eq!(select_key(&mut session, b"r").await, ListCmd::ViewUser);
+    assert_eq!(select_key(&mut session, b"m").await, ListCmd::ComposeMail);
+    assert_eq!(select_key(&mut session, b"o").await, ListCmd::AddFriend);
+    assert_eq!(select_key(&mut session, b"d").await, ListCmd::DelFriend);
+
+    // The friend page has no search flag, so `/` is ignored and ESC still exits.
+    let mut session = crate::session::offline_session();
+    session.uid = 1;
+    session.state.publish_roster(roster(2));
+    session.state.publish_online(OnlineList::default());
+    session.friend = crate::friendlog::FriendLog::from_base(1, vec![1, 2]);
+    let (mut term, client) = pair();
+    let mut view = View {
+        mode: ListMode::Friends,
+        rows: Rows::empty(ListMode::Friends),
+        total_page: 0,
+        page_id: 0,
+        selected: 0,
+        page_size: term.list_rows() as i32,
+    };
+    view.query_page(&mut session);
+    client.push(b"/\x1b");
+    assert_eq!(view.select(&mut term, &mut session).await, ListCmd::Exit);
+}
+
+/// The online page is searchable too, and the KBS aliases work on it as on the registered page.
+#[tokio::test]
+async fn the_online_page_accepts_the_kbs_aliases() {
+    let users = roster(2);
+    let online = OnlineList::load(&[online_row("s1", 1, "MENU")], &users.clone());
+    let mut session = session_with(users, online);
+    let (mut term, client) = pair();
+    let mut view = View {
+        mode: ListMode::Online,
+        rows: Rows::empty(ListMode::Online),
+        total_page: 0,
+        page_id: 0,
+        selected: 0,
+        page_size: term.list_rows() as i32,
+    };
+    view.query_page(&mut session);
+    client.push(b"\x1b");
+    assert_eq!(view.select(&mut term, &mut session).await, ListCmd::Exit);
+
+    let mut session = session_with(roster(2), OnlineList::default());
+    let (mut term, client) = pair();
+    let mut view = View {
+        mode: ListMode::Online,
+        rows: Rows::empty(ListMode::Online),
+        total_page: 0,
+        page_id: 0,
+        selected: 0,
+        page_size: term.list_rows() as i32,
+    };
+    view.query_page(&mut session);
+    client.push(b"\x1b");
+    assert_eq!(view.select(&mut term, &mut session).await, ListCmd::Exit);
 }

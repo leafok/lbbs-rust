@@ -200,7 +200,7 @@ fn main() -> ExitCode {
 
     // main.c leaves the backend choice to the `BBS_backend` dispatch (`src/backend_*.c`).
     // A phpbb daemon whose worker cannot even be constructed refuses here, the way
-    // `backend_phpbb_loader_init` (`backend_phpbb_loader.c:901-918`) refuses the start.
+    // `backend_phpbb_loader_init` (`backend_phpbb_loader.c:1011-1028`) refuses the start.
     if config.backend == config::Backend::Phpbb
         && phpbb::client::PhpbbClient::create(
             &config.phpbb_worker,
@@ -377,8 +377,8 @@ async fn serve(startup: Startup) -> Result<(i32, bool), StartupError> {
     // per-user counters (`bbs_backend_loader_load_sections(1)` then
     // `bbs_backend_loader_initial_sync()`), before the first client can be accepted. The `Arc`
     // comes first because the loader that does this pass is the one that carries on doing them:
-    // C's `section_list_loader_launch` forked (`backend_leafok_loader.c:1097-1100`), so the child kept the op
-    // cursor `backend_leafok_loader.c:1068-1077` had read
+    // C's `section_list_loader_launch` forked (`backend_leafok_loader.c:1207-1210`), so the child kept the op
+    // cursor `backend_leafok_loader.c:1178-1187` had read
     // — and a loader that starts a second one from scratch never replays an article change.
     let state = std::sync::Arc::new(state);
     let mut loader = Loader::new(std::sync::Arc::clone(&state), &root);

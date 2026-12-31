@@ -68,54 +68,25 @@ fn sample_records() -> Vec<Value> {
 }
 
 #[test]
-fn plain_text_strips_tags_decodes_entities_and_collapses_space() {
-    assert_eq!(
-        menu_plain_text("A &amp; B <b>forum</b>  \n  &#x4E2D;&#25991; &nbsp; x"),
-        "A & B forum 中文 \u{00a0} x"
-    );
-}
-
-#[test]
-fn mb_strcut_respects_utf8_boundaries() {
-    assert_eq!(mb_strcut("技术讨论区", 7), "技术");
-    assert_eq!(mb_strcut("abc", 10), "abc");
-    assert_eq!(menu_section_name(&sample_records()[1]), "技术讨论区名");
-    assert_eq!(menu_section_name(&sample_records()[2]), "f3");
-}
-
-#[test]
-fn masters_and_pad_match_php_widths() {
-    let masters = menu_masters(&rec(&[
-        ("moderator_1", json!("abcdefghijklmnop")),
-        ("moderator_2", json!("bob")),
-    ]));
-    assert_eq!(masters, "abcdefghijkl bob");
-    assert_eq!(menu_pad("水区", 20), format!("水区{}", " ".repeat(16)));
-    assert_eq!(menu_class_title("水区"), "[水区]      ");
-    assert_eq!(menu_escape("a\\b\"c'd"), "a\\\\b\\\"c\\'d");
-    assert_eq!(
-        menu_title(0, "水区", "Test", "T", ""),
-        format!(
-            "     0 ＋  Test{}[水区]      T{}诚征版主中",
-            " ".repeat(16),
-            " ".repeat(21)
-        )
-    );
-}
-
-#[test]
-fn parse_boards_keeps_worker_order_and_guest_levels() {
+fn parse_boards_counts_forums_and_guest_readability() {
     let parsed = parse_boards(&sample_records()).unwrap();
-    assert_eq!(parsed.categories.len(), 1);
-    assert_eq!(parsed.categories[0].title, "A & B forum info");
-    assert_eq!(parsed.forums.len(), 2);
-    assert_eq!(parsed.forums[0].sname, "技术讨论区名");
-    assert_eq!(parsed.forums[0].masters, "alice bob");
-    assert_eq!(parsed.forums[1].level, MENU_LEVEL_USER);
-    assert_eq!(parsed.groups.len(), 1);
-    assert_eq!(parsed.groups[0].level, MENU_LEVEL_GUEST);
+    assert_eq!(parsed.forum_count, 2);
     assert_eq!(parsed.top_menu_level, MENU_LEVEL_GUEST);
     assert!(parse_boards(&[]).unwrap_err().contains("No phpBB forum"));
+    // A category-only record set (forum_type 0) has no forum either.
+    let only_cat = vec![sample_records().remove(0)];
+    assert!(
+        parse_boards(&only_cat)
+            .unwrap_err()
+            .contains("No phpBB forum")
+    );
+    // When no forum is guest-readable the top menu stays at user level.
+    let mut records = sample_records();
+    records[1]["can_read"] = json!(0);
+    assert_eq!(
+        parse_boards(&records).unwrap().top_menu_level,
+        MENU_LEVEL_USER
+    );
 }
 
 #[test]
@@ -128,17 +99,17 @@ fn filter_base_menu_drops_regenerated_and_unavailable_blocks() {
 }
 
 #[test]
-fn assemble_emits_top_menu_class_boards_and_unavailable_markers() {
+fn assemble_emits_top_menu_native_board_entries_and_unavailable_markers() {
     let parsed = parse_boards(&sample_records()).unwrap();
     let out = assemble(&parsed, "%menu M_SERVICE\ntitle 0, 0, \"S\"\n%\n");
     assert!(out.contains("%menu TOPMENU\n"));
     assert!(out.contains("@UNAVAILABLE 0, 0, 0, 0,   \"0Announce\""));
-    assert!(out.contains("!M_EGROUP   11, 5, 1, 0,"));
-    assert!(out.contains("%menu M__C1\n"));
-    assert!(out.contains("!M__C1   4, 4, 1, 0,"));
-    assert!(out.contains("%menu M_BOARD\n"));
-    assert!(out.contains("@LIST_SECTION   4, 4, 1, 0,   \"技术讨论区名\""));
-    assert!(out.contains("诚征版主中"));
+    assert!(out.contains("@LIST_SECTION_GROUP 11, 5, 1, 0,   \"EGroup\""));
+    assert!(out.contains("@LIST_SECTION_ALL   0, 0, 1, 0,    \"Board\""));
+    assert!(out.contains("%menu M_SERVICE"));
+    assert!(!out.contains("!M_EGROUP"));
+    assert!(!out.contains("M_BOARD"));
+    assert!(!out.contains("@LIST_SECTION "));
     assert!(!out.contains("%menu M_MAIL"));
     let (top_text, top_menu) = top10_placeholders();
     assert!(top_text.contains(TOP_BANNER));
@@ -203,8 +174,9 @@ while (($line = fgets(STDIN)) !== false) {
     }
     result.unwrap();
     let menu = fs::read_to_string(root.join("var/menu_merged.conf")).unwrap();
-    assert!(menu.contains("%menu M_BOARD\n"));
-    assert!(menu.contains("\"Tech\""));
+    assert!(menu.contains("@LIST_SECTION_GROUP 11, 5, 1, 0,"));
+    assert!(!menu.contains("%menu M_BOARD\n"));
+    assert!(!menu.contains("\"Tech\""));
     assert!(
         fs::read_to_string(root.join("var/bbs_top.txt"))
             .unwrap()

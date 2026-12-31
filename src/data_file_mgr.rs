@@ -3,7 +3,7 @@
 //! 数据文件管理: the eight fixed texts of the site, picked by number and edited in place.
 //!
 //! Port of `src/data_file_mgr.c` — `data_file_mgr` (`:58-235`) — reached from the top menu's
-//! `DATAMGR` item (`bbs_cmd.c:28`), the only menu action of C's that rewrites files under the
+//! `DATAMGR` item (`bbs_cmd.c:31`), the only menu action of C's that rewrites files under the
 //! site root.
 //!
 //! An edit lands on the runtime copy of the chosen file, the path [`crate::paths`] rebases onto
@@ -18,10 +18,10 @@
 //!   between — including its `OOM` — is a thing that can happen here.
 //! * [`editor::editor_display`]'s return code is dropped, as C drops the result of the call at
 //!   `:143`, and `editor_data_cleanup` (`:213-217`) is the [`EditorData`] going out of scope.
-//! * C's `atoi` of `:83` is [`crate::config::c_atoi`], and its `i < 0 || i >= data_file_cnt`
-//!   test at `:84` is one `try_from`: a negative number and a number past the list give the same answer.
-//! * `DATA_FILE_MAX_LEN` is a `usize` rather than the single member of an `enum` (`:30-33`), and
-//!   `data_file_cnt` (`:56`) is that table's length.
+//! * C's `atoi` of `86` is [`crate::config::c_atoi`], and its `i < 0 || i >= data_file_cnt`
+//!   test at `87` is one `try_from`: a negative number and a number past the list give the same answer.
+//! * `DATA_FILE_MAX_LEN` is a `usize` rather than the single member of an `enum` (`33-36`), and
+//!   `data_file_cnt` (`59`) is that table's length.
 //! * C's one `write()` of the saved text is not a loop, so a short write would leave the tail of
 //!   the file out; `write_all` is the loop C would have needed. Its `close()` error has no
 //!   counterpart — the handle is closed when it goes out of scope.

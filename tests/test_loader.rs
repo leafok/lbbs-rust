@@ -57,6 +57,10 @@ fn section_row(sid: i16, sname: &str, title: &str) -> SectionRow {
         write_user_level: 3,
         enable: true,
         ex_menu_tm: None,
+        section_sort_order: Some(10),
+        class_name: Some("test".to_owned()),
+        class_title: Some("测试".to_owned()),
+        class_sort_order: Some(10),
     }
 }
 
@@ -133,7 +137,7 @@ fn an_unknown_board_stops_the_article_load() {
     assert_eq!(board.article_count(), 1);
 }
 
-/// `backend_leafok_loader.c:498-503`: a row the arena refuses is not a quiet end of the batch. C
+/// `backend_leafok_loader.c:608-613`: a row the arena refuses is not a quiet end of the batch. C
 /// logs the refusal, leaves the pass with `ret = -3`, and keeps what already landed — the count
 /// the loop prints comes from the pool, not from the return value.
 #[test]
@@ -273,7 +277,7 @@ async fn a_stalled_op_log_only_alarms_after_sixty_passes_on_the_same_row() {
     assert_eq!(loader.blocked_ticks, 1);
 }
 
-/// `backend_leafok_loader.c:117-128`: the loader loop prints one line per config pass, and the
+/// `backend_leafok_loader.c:168-179`: the loader loop prints one line per config pass, and the
 /// success line is `log_common()` — the only C message the port routes to `bbs.log`.
 #[test]
 fn a_config_pass_announces_itself_once() {
@@ -297,7 +301,7 @@ fn a_config_pass_announces_itself_once() {
 }
 
 /// `user_list_pool_reload(1)` publishes the list and the visit total from one swap
-/// (`user_list.c:707-713`), and the total always comes from that same pass:
+/// (`user_list.c:718-724`), and the total always comes from that same pass:
 /// `backend_leafok_user_list.c:239-246` writes `atoi(row[0])` when a row came back and `0` when none did, so an empty
 /// `user_login_log` is published as an empty total rather than left at the previous value.
 #[tokio::test]
@@ -471,7 +475,7 @@ fn a_move_follows_the_sid_stored_in_bbs() {
     assert_eq!(board.section(2).unwrap().article_count, 2);
 
     // A `bbs` row that has since gone leaves the destination unreadable: the C pass logs the
-    // stall, sets `sid_dest = 0` and `ret = -4` (`backend_leafok_loader.c:872-882`), so the batch
+    // stall, sets `sid_dest = 0` and `ret = -4` (`backend_leafok_loader.c:982-992`), so the batch
     // ends on this op and the cursor never passes it.
     let replay = apply_ops(&mut board, &ops, &[OpExtra::default()], false);
     assert_eq!(replay.applied, 0);
@@ -606,7 +610,7 @@ fn a_second_load_of_the_same_config_does_not_duplicate_boards() {
     assert_eq!(board.sections.len(), 2);
 }
 
-/// `backend_leafok_loader.c:314-331`: the row's stamp decides, `enable` gates, and a menu that
+/// `backend_leafok_loader.c:412-429`: the row's stamp decides, `enable` gates, and a menu that
 /// will not read leaves the board with no tree and its stamp behind, so the next pass retries.
 #[test]
 fn a_digest_menu_loads_when_its_stamp_moves_and_not_otherwise() {
@@ -955,7 +959,7 @@ async fn live_load_fills_the_pools() {
 
 #[test]
 fn the_boot_seed_reports_the_watermark_or_the_replay_it_cost() {
-    // `backend_leafok_loader.c:1068-1077`: a read that lands names the cursor, and a read that fails is a line
+    // `backend_leafok_loader.c:1178-1187`: a read that lands names the cursor, and a read that fails is a line
     // about the replay it costs — the boot is not refused, and the cursor stays where it is.
     let mut board = Board::default();
     board.set_last_op_mid(7);
@@ -985,4 +989,109 @@ fn the_boot_seed_reports_the_watermark_or_the_replay_it_cost() {
         ),
         "{error}"
     );
+}
+
+/// `backend_leafok_loader.c` (v1.15.2): the joined class fields build the pool's class table,
+/// and the section class/order keys drive the loader-maintained display order.
+#[test]
+fn a_config_load_syncs_the_class_table_and_display_order() {
+    let mut board = Board::default();
+    let row = |sid: i16,
+               sname: &str,
+               title: &str,
+               cid: i16,
+               section_sort: i32,
+               class_name: &str,
+               class_title: &str,
+               class_sort: i32| SectionRow {
+        sid,
+        sname: Some(sname.to_owned()),
+        title: Some(title.to_owned()),
+        cid,
+        read_user_level: 0,
+        write_user_level: 0,
+        enable: true,
+        ex_menu_tm: None,
+        section_sort_order: Some(section_sort),
+        class_name: Some(class_name.to_owned()),
+        class_title: Some(class_title.to_owned()),
+        class_sort_order: Some(class_sort),
+    };
+    let rows = vec![
+        row(1, "s1", "Title One", 2, 20, "catB", "Cat B", 10),
+        row(2, "s2", "Title Two", 1, 30, "catA", "Cat A", 5),
+        row(3, "s3", "Title Three", 1, 10, "catA", "Cat A", 5),
+    ];
+    let masters = vec!["alice ".to_owned(), "bob ".to_owned(), String::new()];
+
+    load_section_config_into(&mut board, &rows, &masters).unwrap();
+
+    assert_eq!(board.classes.len(), 2);
+    let class_a = board.class_find_by_id(1).expect("class 1");
+    assert_eq!(
+        (
+            class_a.sort_order,
+            class_a.name.as_str(),
+            class_a.title.as_str()
+        ),
+        (5, "catA", "Cat A")
+    );
+    assert_eq!(board.class_find_by_id(2).unwrap().title, "Cat B");
+    assert_eq!(
+        board.section(1).unwrap().section_sort_order,
+        20,
+        "the section sort key is stored on the section"
+    );
+    // Class 1 (sort 5) holds s3 (sort 10) then s2 (sort 30); class 2 (sort 10) holds s1.
+    assert_eq!(
+        board
+            .order_indexes
+            .iter()
+            .map(|&i| board.sections[i].sid)
+            .collect::<Vec<_>>(),
+        vec![3, 2, 1]
+    );
+
+    // A metadata-only reload keeps the order but refreshes the class and section strings.
+    let renamed = vec![
+        row(1, "s1x", "Title One", 2, 20, "catB", "Cat B", 10),
+        row(2, "s2x", "Title Two", 1, 30, "catA2", "Cat A2", 5),
+        row(3, "s3x", "Title Three", 1, 10, "catA2", "Cat A2", 5),
+    ];
+    load_section_config_into(&mut board, &renamed, &masters).unwrap();
+    assert_eq!(board.section(1).unwrap().sname, "s1x");
+    assert_eq!(board.class_find_by_id(1).unwrap().name, "catA2");
+    assert_eq!(
+        board
+            .order_indexes
+            .iter()
+            .map(|&i| board.sections[i].sid)
+            .collect::<Vec<_>>(),
+        vec![3, 2, 1]
+    );
+
+    // Changing a section's sort key within its class rebuilds the order.
+    let mut reordered = renamed.clone();
+    reordered[1].section_sort_order = Some(5);
+    load_section_config_into(&mut board, &reordered, &masters).unwrap();
+    assert_eq!(
+        board
+            .order_indexes
+            .iter()
+            .map(|&i| board.sections[i].sid)
+            .collect::<Vec<_>>(),
+        vec![2, 3, 1]
+    );
+    // A class sort change moves the whole class ahead of the other one.
+    reordered[0].class_sort_order = Some(1);
+    load_section_config_into(&mut board, &reordered, &masters).unwrap();
+    assert_eq!(
+        board
+            .order_indexes
+            .iter()
+            .map(|&i| board.sections[i].sid)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert_eq!(board.class_find_by_id(2).unwrap().sort_order, 1);
 }

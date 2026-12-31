@@ -339,6 +339,13 @@ pub async fn bbs_center(term: &mut Terminal, session: &mut Session) {
                 redraw(term, session, &mut nav, board.as_mut()).await;
             }
             MenuFlow::NoRedraw => {}
+            // `menu.c:1281-1290`: the board-list screens open the section search and ask for a
+            // full redraw afterwards, exactly like a handler that answered `REDRAW`.
+            MenuFlow::SectionSearch => {
+                browse::section_list_search(term, session).await;
+                last_action = session::now();
+                redraw(term, session, &mut nav, board.as_mut()).await;
+            }
             MenuFlow::Run(action, param) => {
                 match bbs_do_choice(term, session, action, &param, false).await {
                     MenuReturn::ExitBbs | MenuReturn::ExitMenu => break,
@@ -379,7 +386,7 @@ async fn redraw(
     let _ = term.flush().await;
 }
 
-/// The `bbs_cmd_list` dispatch (`bbs_cmd.c:19-44`, looked up by `get_cmd_handler` at `:bbs_cmd.c:81-96`)
+/// The `bbs_cmd_list` dispatch (`bbs_cmd.c:19-47`, looked up by `get_cmd_handler` at `:bbs_cmd.c:81-96`)
 /// over the handlers the port has.
 ///
 /// C handed the handler's `menu_return_t` straight back out of `menu_control`, so the center
@@ -403,14 +410,14 @@ pub fn bbs_do_choice<'a>(
     Box::pin(async move {
         match action {
             Action::ExitBbs => MenuReturn::ExitBbs,
-            // `menu_proc.c:52-62`: the phpbb digest menu binds the leafok-only entries
+            // `menu_proc.c:76-86`: the phpbb digest menu binds the leafok-only entries
             // (0Announce / Mail / Info / HotTopic) straight to `UNAVAILABLE`, so selecting one
             // shows the notice and redraws the menu it came from.
             Action::Unavailable => {
                 screen::feature_unavailable(term).await;
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:157-169`: EULA and License are read with `eof_exit` 0, so the pager
+            // `menu_proc.c:181-193`: EULA and License are read with `eof_exit` 0, so the pager
             // waits for `q` or Esc at the end instead of taking any key. The two below it are 1.
             Action::Eula => {
                 session.display_file(term, DATA_EULA(), 0).await;
@@ -436,7 +443,7 @@ pub fn bbs_do_choice<'a>(
                 MenuReturn::Redraw
             }
             Action::ReloadConf => {
-                // `menu_proc.c:185-203`: the ask is announced on screen and paid for with a key
+                // `menu_proc.c:209-227`: the ask is announced on screen and paid for with a key
                 // press, because the reload lands under the menu the user is looking at.
                 screen::clearscr(term);
                 // C's `发送指令失败` branch is `kill(getppid(), SIGHUP) < 0`. Here the ask is a
@@ -450,18 +457,31 @@ pub fn bbs_do_choice<'a>(
                 browse::list_section(term, session, param).await;
                 MenuReturn::Redraw
             }
+            // `menu_proc.c:52-74`: the native section views ignore the menu item's parameter.
+            Action::ListSectionGroup => {
+                browse::list_section_group(term, session).await;
+                MenuReturn::Redraw
+            }
+            Action::ListSectionAll => {
+                browse::list_section_all(term, session).await;
+                MenuReturn::Redraw
+            }
+            Action::ListSectionFavor => {
+                browse::list_section_favor(term, session).await;
+                MenuReturn::Redraw
+            }
             Action::LocateArticle => {
-                // A parameter that is not `sname|aid` is `menu_proc.c:447-455`'s `NOREDRAW`: the top-ten
+                // A parameter that is not `sname|aid` is `menu_proc.c:471-479`'s `NOREDRAW`: the top-ten
                 // entry leaves the screen exactly as the list before it left it.
                 if !browse::locate_article_menu(term, session, param).await {
                     return MenuReturn::NoRedraw;
                 }
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:364-381`: the parameter is a board name. Only a board the pool does not
+            // `menu_proc.c:388-405`: the parameter is a board name. Only a board the pool does not
             // have answers `NOREDRAW`; a digest menu that failed to open still redraws.
             Action::ListExSection => {
-                // `menu_proc.c:328-333`: a digest board is a leafok-only feature.
+                // `menu_proc.c:352-357`: a digest board is a leafok-only feature.
                 if !session.state.feature_available(BackendFeature::Excerption) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -471,10 +491,10 @@ pub fn bbs_do_choice<'a>(
                 }
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:272-302`: an unknown `AID` or a missing cache is `NOREDRAW`, so the digest
+            // `menu_proc.c:296-326`: an unknown `AID` or a missing cache is `NOREDRAW`, so the digest
             // menu stays on screen exactly as the item left it.
             Action::ViewExArticle => {
-                // `menu_proc.c:250-256`: the digest article viewer is gated on the same feature.
+                // `menu_proc.c:274-280`: the digest article viewer is gated on the same feature.
                 if !session.state.feature_available(BackendFeature::Excerption) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -485,7 +505,7 @@ pub fn bbs_do_choice<'a>(
                 MenuReturn::Redraw
             }
             Action::Shutdown => {
-                // `shutdown_bbs` (`menu_proc.c:192-210`): a cleared screen, one character asked for
+                // `shutdown_bbs` (`menu_proc.c:216-234`): a cleared screen, one character asked for
                 // with a default of `N`, and the order to exit only when what stands in that
                 // character after Enter is a `Y`. Enter alone leaves the `N` there, Esc empties the
                 // answer, and a timeout keeps it — and C ignores `get_data`'s return code, so all
@@ -521,11 +541,11 @@ pub fn bbs_do_choice<'a>(
                 }
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:476-504`: the two rosters are the same call with the other flag, and
+            // `menu_proc.c:500-528`: the two rosters are the same call with the other flag, and
             // neither looks at the menu parameter. C turns a negative return into a `log_error`
             // and still redraws, which [`userlist::user_list_display`] does in place.
             Action::ListUser => {
-                // `menu_proc.c:476-487`.
+                // `menu_proc.c:500-511`.
                 if !session.state.feature_available(BackendFeature::UserList) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -534,7 +554,7 @@ pub fn bbs_do_choice<'a>(
                 MenuReturn::Redraw
             }
             Action::ListOnlineUser => {
-                // `menu_proc.c:491-504`.
+                // `menu_proc.c:515-528`.
                 if !session.state.feature_available(BackendFeature::UserOnline) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -542,10 +562,10 @@ pub fn bbs_do_choice<'a>(
                 userlist::user_list_display(term, session, true).await;
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:506-538`: the friend list and the search screen ignore the menu
+            // `menu_proc.c:530-562`: the friend list and the search screen ignore the menu
             // parameter and redraw whichever way they answer.
             Action::ListFriend => {
-                // `menu_proc.c:508-521`.
+                // `menu_proc.c:532-545`.
                 if !session.state.feature_available(BackendFeature::Friend) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -554,7 +574,7 @@ pub fn bbs_do_choice<'a>(
                 MenuReturn::Redraw
             }
             Action::SearchUser => {
-                // `menu_proc.c:525-538`.
+                // `menu_proc.c:549-562`.
                 if !session.state.feature_available(BackendFeature::UserSearch) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -562,18 +582,18 @@ pub fn bbs_do_choice<'a>(
                 userinfo::user_list_search(term, session).await;
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:70-138`: the parameter carries the entry name after `@mod:`, so the item
+            // `menu_proc.c:94-162`: the parameter carries the entry name after `@mod:`, so the item
             // picks its own screen and every answer — including a shuttle that never connected —
             // redraws the menu it came from.
             Action::RunMbem => {
                 bbsnet::exec_mbem(term, session, param).await;
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:461-474`: the menu parameter is ignored, and C's `log_error` of a negative
+            // `menu_proc.c:485-498`: the menu parameter is ignored, and C's `log_error` of a negative
             // return is where [`favorlist::article_favor_display`] already reports each failed query
             // before it gives the list up. Either way the menu comes back.
             Action::FavorTopic => {
-                // `menu_proc.c:461-474`: favourites are gated on the FAVOR feature.
+                // `menu_proc.c:485-498`: favourites are gated on the FAVOR feature.
                 if !session.state.feature_available(BackendFeature::Favor) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -581,18 +601,18 @@ pub fn bbs_do_choice<'a>(
                 favorlist::article_favor_display(term, session).await;
                 MenuReturn::Redraw
             }
-            // `bbs_cmd.c:28` calls `data_file_mgr.c:58-235`, which ignores its menu parameter and
+            // `bbs_cmd.c:31` calls `data_file_mgr.c:58-235`, which ignores its menu parameter and
             // answers `REDRAW` whichever way it leaves: the number that was not a row, the file that
             // could not be opened, the key that timed out, the cancel, the shutdown, or the save.
             Action::DataMgr => {
                 data_file_mgr::data_file_mgr(term, session).await;
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:540-568`: the two profile editors ignore the menu parameter, answer a
+            // `menu_proc.c:564-592`: the two profile editors ignore the menu parameter, answer a
             // negative return with a `log_error` of their own and redraw the menu either way — the
             // cancel, the timeout and the failed query all look the same from here.
             Action::EditIntro => {
-                // `menu_proc.c:540-553`: the profile editors are leafok-only.
+                // `menu_proc.c:564-577`: the profile editors are leafok-only.
                 if !session.state.feature_available(BackendFeature::ProfileEdit) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -603,7 +623,7 @@ pub fn bbs_do_choice<'a>(
                 MenuReturn::Redraw
             }
             Action::EditSign => {
-                // `menu_proc.c:555-568`.
+                // `menu_proc.c:579-592`.
                 if !session.state.feature_available(BackendFeature::ProfileEdit) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -613,10 +633,10 @@ pub fn bbs_do_choice<'a>(
                 }
                 MenuReturn::Redraw
             }
-            // `menu_proc.c:570-628`: each mail screen answers REDRAW whatever its own result,
+            // `menu_proc.c:594-652`: each mail screen answers REDRAW whatever its own result,
             // and the negative ones are logged under the view's name.
             Action::MailInbox => {
-                // `menu_proc.c:570-628`: every mail screen is gated on the MAIL feature.
+                // `menu_proc.c:594-652`: every mail screen is gated on the MAIL feature.
                 if !session.state.feature_available(BackendFeature::Mail) {
                     screen::feature_unavailable(term).await;
                     return MenuReturn::Redraw;
@@ -667,13 +687,13 @@ pub fn bbs_do_choice<'a>(
     })
 }
 
-/// `show_top10_menu` (`menu_proc.c:351-437`): a nested loop over the second tree, which the
+/// `show_top10_menu` (`menu_proc.c:375-461`): a nested loop over the second tree, which the
 /// daemon loaded with `allow_exit` precisely so this loop has a way out.
 ///
 /// Visible to [`crate::browse`] because `H` inside a board list opens it, as C's
 /// `SHOW_TOP10` arm does, and the board screen is redrawn when it returns.
 pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) {
-    // `menu_proc.c:355-360`: the top-ten board is a leafok-only feature, checked before the
+    // `menu_proc.c:379-384`: the top-ten board is a leafok-only feature, checked before the
     // screen is touched. Reached here from the menu and from `H` inside a board list, so one
     // gate covers both `SHOW_TOP10` entries.
     if !session.state.feature_available(BackendFeature::Top10) {
@@ -693,7 +713,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
         session.mail_notify_flags,
     );
     screen::show_bottom(term, "", &session.username, session.login_tm);
-    // `menu_proc.c:372`: `if (display_menu(&top10_menu) == 0)`. A menu with no selectable item
+    // `menu_proc.c:396`: `if (display_menu(&top10_menu) == 0)`. A menu with no selectable item
     // answers -1 after printing 没有可选项 and taking one key press, and C then returns without
     // opening the read loop — so that one press is the whole visit.
     if nav.draw(term, session).await != Draw::Show {
@@ -703,7 +723,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
     while !session.state.is_exiting() {
         let key = term.read_key(MENU_KEY_TIMEOUT).await;
 
-        // `menu_proc.c:412-415`: the nested loop keeps the same idle clock `bbs_center` does, so
+        // `menu_proc.c:436-439`: the nested loop keeps the same idle clock `bbs_center` does, so
         // a key typed here counts as activity for the whole session.
         if key != KEY_NULL && key != KEY_TIMEOUT {
             session.last_access_tm = session::now();
@@ -728,7 +748,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
             _ => {}
         }
 
-        // `menu_proc.c:403-413`: a resize repaints the top-ten page at the new grid; the center's
+        // `menu_proc.c:427-437`: a resize repaints the top-ten page at the new grid; the center's
         // active board is not part of it.
         if key == KEY_RESIZE {
             if screen::screen_wait_min_size(term).await < 0 {
@@ -750,7 +770,7 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
 
         match nav.control(term, session, key).await {
             MenuFlow::ExitBbs | MenuFlow::ExitMenu => break,
-            // `menu_proc.c:412-417`: the nested loop repaints itself — header excluded, which
+            // `menu_proc.c:436-441`: the nested loop repaints itself — header excluded, which
             // is what `show_top10_menu`'s `clearscr()`/`show_bottom("")`/`display_menu()` did —
             // and stays open, because a handler's `REDRAW` reaches this switch and not the one
             // in `bbs_center`.
@@ -760,6 +780,12 @@ pub(crate) async fn show_top10_menu(term: &mut Terminal, session: &mut Session) 
                 nav.draw(term, session).await;
             }
             MenuFlow::NoRedraw => {}
+            MenuFlow::SectionSearch => {
+                browse::section_list_search(term, session).await;
+                screen::clearscr(term);
+                screen::show_bottom(term, "", &session.username, session.login_tm);
+                nav.draw(term, session).await;
+            }
             MenuFlow::Run(action, param) => {
                 match bbs_do_choice(term, session, action, &param, true).await {
                     MenuReturn::ExitBbs | MenuReturn::ExitMenu => break,

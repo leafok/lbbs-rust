@@ -784,3 +784,31 @@ async fn the_relay_applies_the_legacy_gbk_mapping_toward_a_gbk_station() {
     echo.await.unwrap();
     assert_eq!(*station_read.lock().unwrap(), &[b'A', 0xa1, 0xa4, b'B']);
 }
+
+/// `test_bbs_net.c` #15: the outbound SSH keepalive fires once per 30-second interval, never
+/// on a backward clock, and advances its mark only when it fires.
+#[test]
+fn the_ssh_keepalive_fires_at_the_interval_and_not_before() {
+    let mut last_ms = 5000;
+    assert_eq!(SSH_KEEPALIVE_INTERVAL_MS, 30_000);
+    assert!(!ssh_keepalive_due(5000, &mut last_ms));
+    assert!(!ssh_keepalive_due(
+        5000 + SSH_KEEPALIVE_INTERVAL_MS - 1,
+        &mut last_ms
+    ));
+    assert_eq!(last_ms, 5000, "a not-due check keeps the mark");
+    assert!(ssh_keepalive_due(
+        5000 + SSH_KEEPALIVE_INTERVAL_MS,
+        &mut last_ms
+    ));
+    assert_eq!(last_ms, 5000 + SSH_KEEPALIVE_INTERVAL_MS);
+    assert!(!ssh_keepalive_due(
+        5000 + SSH_KEEPALIVE_INTERVAL_MS + 1,
+        &mut last_ms
+    ));
+    assert!(
+        !ssh_keepalive_due(4000, &mut last_ms),
+        "a backward clock never triggers a keepalive"
+    );
+    assert_eq!(last_ms, 5000 + SSH_KEEPALIVE_INTERVAL_MS);
+}

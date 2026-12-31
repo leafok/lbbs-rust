@@ -149,7 +149,7 @@ impl Db {
 // Bulk load: `section_list_loader.c`
 // ---------------------------------------------------------------------------
 
-/// `load_section_config_from_db` (`backend_leafok_loader.c:186-211`).
+/// `load_section_config_from_db` (`backend_leafok_loader.c:237-267`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SectionRow {
     #[sqlx(rename = "SID")]
@@ -165,12 +165,24 @@ pub struct SectionRow {
     #[sqlx(rename = "write_user_level")]
     pub write_user_level: i16,
     /// `section_config.enable * section_class.enable`, which MySQL widens to `int unsigned`.
-    /// The original feeds it through `atoi` and only tests it for truth (`backend_leafok_loader.c:312`), and the
+    /// The original feeds it through `atoi` and only tests it for truth (`backend_leafok_loader.c:403`), and the
     /// product of two `tinyint unsigned` flags is 0 or 1, so it is read as a flag.
     #[sqlx(rename = "enable")]
     pub enable: bool,
     #[sqlx(rename = "ex_menu_tm")]
     pub ex_menu_tm: Option<i64>,
+    /// `section_config.sort_order` (`backend_leafok_loader.c:265`).
+    #[sqlx(rename = "section_sort_order")]
+    pub section_sort_order: Option<i32>,
+    /// `section_class.cname` (`backend_leafok_loader.c:265`).
+    #[sqlx(rename = "class_name")]
+    pub class_name: Option<String>,
+    /// `section_class.title` (`backend_leafok_loader.c:265`).
+    #[sqlx(rename = "class_title")]
+    pub class_title: Option<String>,
+    /// `section_class.sort_order` (`backend_leafok_loader.c:265`).
+    #[sqlx(rename = "class_sort_order")]
+    pub class_sort_order: Option<i32>,
 }
 
 /// One row of the article bulk load (`:219-225`), content included.
@@ -244,7 +256,7 @@ struct SectionMasterRow {
     username: Option<String>,
 }
 
-/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`backend_leafok_loader.c:193`): one
+/// `char master_list[(BBS_username_max_len + 1) * 3 + 1]` (`backend_leafok_loader.c:244`): one
 /// run of up to three masters, the NUL excluded.
 const MASTER_LIST_BYTES: usize = crate::paths::MASTER_LIST_BYTES;
 
@@ -261,7 +273,7 @@ fn append_bounded(dst: &mut String, src: &str, cap: usize) {
     dst.push_str(&src[..end]);
 }
 
-/// `backend_leafok_loader.c:256-266`: the board's masters become one `"name "`-separated string,
+/// `backend_leafok_loader.c:342-352`: the board's masters become one `"name "`-separated string,
 /// each append bounded by the room left in the buffer, so a third long name is cut short and
 /// loses its trailing space. `user_list.username` is `varchar(20)`, wider than the 12 the buffer
 /// budgets, which is what makes the truncation reachable; a `NULL` name is skipped, as C's
@@ -295,7 +307,11 @@ impl Db {
             "SELECT section_config.SID, sname, section_config.title, section_config.CID,
                     read_user_level, write_user_level,
                     section_config.enable * section_class.enable AS enable,
-                    UNIX_TIMESTAMP(ex_menu_tm) AS ex_menu_tm
+                    UNIX_TIMESTAMP(ex_menu_tm) AS ex_menu_tm,
+                    section_config.sort_order AS section_sort_order,
+                    section_class.cname AS class_name,
+                    section_class.title AS class_title,
+                    section_class.sort_order AS class_sort_order
              FROM section_config INNER JOIN section_class ON section_config.CID = section_class.CID
              ORDER BY section_config.SID",
         )
@@ -303,7 +319,7 @@ impl Db {
         .await
     }
 
-    /// Every board's masters in one query (`backend_leafok_loader.c:228-235`): the window numbers each
+    /// Every board's masters in one query (`backend_leafok_loader.c:284-291`): the window numbers each
     /// board's rows in C's old per-board order — `major DESC, begin_dt ASC` — and `rn <= 3` is that
     /// query's `LIMIT 3`, so one round trip replaces one per section_config row. The result comes
     /// back ordered by `(SID, rn)`, which is what lets [`master_lists`] merge it into the ascending
@@ -1866,7 +1882,7 @@ impl Db {
         .await
     }
 
-    /// `load_article_attachments_from_db` (`backend_leafok_loader.c:39-52`): the files one post
+    /// `load_article_attachments_from_db` (`backend_leafok_loader.c:90-103`): the files one post
     /// carries, in `AID` order, capped at the metadata table's own limit.
     pub async fn article_attachments(
         &self,
@@ -1883,9 +1899,9 @@ impl Db {
         .await
     }
 
-    /// `sync_article_meta_attachments_batch` (`backend_leafok_loader.c:84`): every attachment of a
+    /// `sync_article_meta_attachments_batch` (`backend_leafok_loader.c:135`): every attachment of a
     /// batch of newly loaded articles in one query, ordered so the caller can walk the rows beside
-    /// its own aid list. An empty batch is C's early `return 0` (`:99-102`).
+    /// its own aid list. An empty batch is C's early `return 0` (`150-153`).
     pub async fn articles_attachments(
         &self,
         article_aids: &[i32],
@@ -1963,7 +1979,7 @@ pub struct MailWatermarkRow {
     pub deleted: bool,
 }
 
-/// One `upload_file` row of `load_article_attachments_from_db` (`backend_leafok_loader.c:39-52`).
+/// One `upload_file` row of `load_article_attachments_from_db` (`backend_leafok_loader.c:90-103`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AttachmentRow {
     #[sqlx(rename = "AID")]
@@ -1975,7 +1991,7 @@ pub struct AttachmentRow {
 }
 
 /// The same columns plus the article they hang off, from the batch query
-/// (`backend_leafok_loader.c:112-115`).
+/// (`backend_leafok_loader.c:163-166`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AttachmentBatchRow {
     #[sqlx(rename = "ref_AID")]

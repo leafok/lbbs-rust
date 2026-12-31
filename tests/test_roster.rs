@@ -180,7 +180,7 @@ fn a_page_is_as_tall_as_the_window_it_is_drawn_in() {
 }
 
 #[test]
-fn the_online_list_counts_guests_and_drops_sessions_it_cannot_label() {
+fn the_online_list_counts_guests_and_keeps_sessions_with_unknown_actions() {
     let roster = roster();
     let rows = vec![
         online_row("Telnet_Process_1", 0, "MENU"),
@@ -193,29 +193,36 @@ fn the_online_list_counts_guests_and_drops_sessions_it_cannot_label() {
         let online = OnlineList::load(&rows, &roster);
 
         let (users, guests) = online.counts();
-        assert_eq!((users, guests), (2, 1));
+        assert_eq!((users, guests), (3, 1));
         assert_eq!(
             online
                 .users
                 .iter()
                 .map(|u| u.session_id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["Telnet_Process_2", "Telnet_Process_4"]
+            vec!["Telnet_Process_2", "Telnet_Process_3", "Telnet_Process_4"]
         );
         assert_eq!(online.users[0].user.username, "Ann");
         assert_eq!(online.users[0].current_action_title, Some("阅读文章"));
+        // `a0b6199`: an action missing from the dictionary (a section name) keeps its row with
+        // a NULL title, and the screens print the raw action instead.
+        assert_eq!(online.users[1].current_action, "NOT_AN_ACTION");
+        assert_eq!(online.users[1].current_action_title, None);
         // A session that has not chosen an action yet is listed with an empty label, which is
         // what `current_action_title = ""` means in the pool.
-        assert_eq!(online.users[1].current_action_title, Some(""));
-        assert_eq!(online.users[1].last_tm, 2000);
+        assert_eq!(online.users[2].current_action_title, Some(""));
+        assert_eq!(online.users[2].last_tm, 2000);
+        assert_eq!(
+            online.users[1].id, 1,
+            "ids are renumbered after a missing user"
+        );
     });
 
-    // `user_list.c:618-624` widened the drop test from `< 0` to `<= 0` and names the row;
-    // `backend_leafok_user_list.c:194-197` is the missing-roster-row log.
+    // `backend_leafok_user_list.c:194-197` is the missing-roster-row log; an unknown action no
+    // longer logs or drops anything.
     assert!(
-        error
-            .contains("trie_dict_get(p_trie_action_dict, NOT_AN_ACTION) error on session_id=Telnet_Process_3\n"),
-        "{error}"
+        !error.contains("NOT_AN_ACTION"),
+        "unknown actions are silent: {error}"
     );
     assert!(
         error.contains("query_user_info_by_uid(777) error\n"),

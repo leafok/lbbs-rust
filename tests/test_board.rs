@@ -144,7 +144,7 @@ fn a_topic_walk_returns_to_its_head() {
     );
 }
 
-/// `section_list.c:1190` and `1225`: a sticky list that has lost step with the article
+/// `section_list.c:1273` and `1225`: a sticky list that has lost step with the article
 /// flags is reported rather than quietly corrected.
 #[test]
 fn a_sticky_list_out_of_step_with_the_flags_is_logged() {
@@ -470,4 +470,171 @@ fn pool_labels_are_cut_to_the_c_buffer_sizes() {
     let mut article = Article::default();
     article.set_labels(Some("一二三四五"), None, None);
     assert_eq!(article.username, "一二三四");
+}
+
+/// `section_list.c` #1b: enabled sections whose name starts with the prefix, case-insensitively,
+/// sorted by the folded name and capped at the caller's count.
+#[test]
+fn a_section_prefix_query_folds_case_sorts_and_filters_disabled_rows() {
+    let mut board = Board::default();
+    assert!(board.create_section(7, "_1234_", "Under", "").is_some());
+    assert!(board.create_section(4, "ABCDEFG", "Upper", "").is_some());
+    assert!(board.create_section(1, "Test", "Mixed", "").is_some());
+    // A disabled row has to stay out even when its name matches the prefix.
+    assert!(board.create_section(9, "Abc", "Disabled", "").is_some());
+    board.section_mut(9).expect("disabled row").enable = false;
+
+    assert_eq!(
+        board.query_section_info_by_name_prefix("a", 4),
+        vec![(4, "ABCDEFG".to_string())]
+    );
+    assert_eq!(
+        board.query_section_info_by_name_prefix("te", 4),
+        vec![(1, "Test".to_string())]
+    );
+    assert_eq!(
+        board.query_section_info_by_name_prefix("_1", 4),
+        vec![(7, "_1234_".to_string())]
+    );
+    // An empty prefix lists every enabled section in folded name order.
+    assert_eq!(
+        board.query_section_info_by_name_prefix("", 4),
+        vec![
+            (7, "_1234_".to_string()),
+            (4, "ABCDEFG".to_string()),
+            (1, "Test".to_string()),
+        ]
+    );
+    assert_eq!(
+        board.query_section_info_by_name_prefix("", 2),
+        vec![(7, "_1234_".to_string()), (4, "ABCDEFG".to_string())]
+    );
+    assert!(board.query_section_info_by_name_prefix("zzz", 4).is_empty());
+    assert!(board.query_section_info_by_name_prefix("a", 0).is_empty());
+}
+
+/// `section_list.c` #10: the loader-maintained class table and display order index.
+#[test]
+fn syncing_classes_and_rebuilding_the_order_follow_class_then_section_sort() {
+    let mut board = Board::default();
+    for sid in 1..=5 {
+        assert!(
+            board
+                .create_section(sid, &format!("s{sid}"), &format!("S{sid}"), "")
+                .is_some()
+        );
+    }
+    let mut classes = vec![
+        SectionClass {
+            cid: 9,
+            sort_order: -2,
+            name: "c9".to_string(),
+            title: "C9".to_string(),
+        },
+        SectionClass {
+            cid: 1,
+            sort_order: -1,
+            name: "c1".to_string(),
+            title: "C1".to_string(),
+        },
+        SectionClass {
+            cid: 2,
+            sort_order: -1,
+            name: "c2".to_string(),
+            title: "C2".to_string(),
+        },
+    ];
+
+    // Index 2 goes to class 9, index 1 to class 1 (sort 20), index 0 to class 2 (sort 10);
+    // the two remaining sections keep the default class 0 and creation order.
+    board.section_mut(3).expect("s3").class_id = 9;
+    board.section_mut(3).expect("s3").section_sort_order = 5;
+    board.section_mut(2).expect("s2").class_id = 1;
+    board.section_mut(2).expect("s2").section_sort_order = 20;
+    board.section_mut(1).expect("s1").class_id = 2;
+    board.section_mut(1).expect("s1").section_sort_order = 10;
+
+    board.sync_classes(&classes, true).unwrap();
+    assert_eq!(board.classes.len(), 3);
+    assert_eq!(
+        board.class_find_by_id(9),
+        Some(&SectionClass {
+            cid: 9,
+            sort_order: -2,
+            name: "c9".to_string(),
+            title: "C9".to_string(),
+        })
+    );
+    assert_eq!(
+        board.order_indexes,
+        vec![2, 1, 0, 3, 4],
+        "class sort, class id, section sort, then creation order"
+    );
+
+    // An unchanged sync does not disturb the order.
+    board.sync_classes(&classes, false).unwrap();
+    assert_eq!(board.order_indexes, vec![2, 1, 0, 3, 4]);
+
+    // A class sort change rebuilds the order.
+    classes[1].sort_order = -3;
+    board.sync_classes(&classes, false).unwrap();
+    assert_eq!(board.order_indexes[0], 1);
+
+    // An info-only class change is applied without a reorder.
+    classes[2].name = "c2new".to_string();
+    board.sync_classes(&classes, false).unwrap();
+    assert_eq!(board.order_indexes[0], 1);
+    assert_eq!(board.class_find_by_id(2).unwrap().name, "c2new");
+
+    // Section sort changes within a class follow the section's own sort order.
+    board.section_mut(4).expect("s4").class_id = 9;
+    board.section_mut(4).expect("s4").section_sort_order = 1;
+    board.section_mut(5).expect("s5").class_id = 9;
+    board.section_mut(5).expect("s5").section_sort_order = 3;
+    board.rebuild_order();
+    assert_eq!(board.order_indexes, vec![1, 3, 4, 2, 0]);
+}
+
+#[test]
+fn a_class_update_reports_what_changed_and_rejects_a_full_table() {
+    let mut board = Board::default();
+    assert_eq!(
+        board.class_set(5, "cat", "Category", 7).unwrap(),
+        CLASS_UPDATE_INFO
+    );
+    assert_eq!(board.class_set(5, "cat", "Category", 7).unwrap(), 0);
+    assert_eq!(
+        board.class_set(5, "cat2", "Category 2", 7).unwrap(),
+        CLASS_UPDATE_INFO
+    );
+    assert_eq!(
+        board.class_set(5, "cat2", "Category 2", 8).unwrap(),
+        CLASS_UPDATE_ORDER
+    );
+    assert_eq!(
+        board.class_set(5, "cat3", "Category 3", 9).unwrap(),
+        CLASS_UPDATE_INFO | CLASS_UPDATE_ORDER
+    );
+    // The buffers cut to the C field sizes, and the table stops at `MAX_CLASS`.
+    assert_eq!(
+        board
+            .class_set(6, &"n".repeat(30), &"t".repeat(50), 0)
+            .unwrap(),
+        CLASS_UPDATE_INFO
+    );
+    let class = board.class_find_by_id(6).unwrap();
+    assert_eq!(class.name.len(), SECTION_CLASS_NAME_MAX_LEN);
+    assert_eq!(class.title.len(), SECTION_CLASS_TITLE_MAX_LEN);
+
+    for cid in 7..=(MAX_CLASS as i32 + 5) {
+        if board.classes.len() >= MAX_CLASS {
+            assert_eq!(
+                board.class_set(cid, "x", "x", 0),
+                Err(BoardError::ClassTableFull)
+            );
+            break;
+        }
+        board.class_set(cid, "x", "x", 0).unwrap();
+    }
+    assert_eq!(board.classes.len(), MAX_CLASS);
 }

@@ -10,7 +10,7 @@
 //! every key either moves that cursor, replaces the rows, or opens the article — which is the
 //! only place browsing marks a post read and the only place a thread gets starred. The page
 //! size is the window's height, so a `KEY_RESIZE` rebuilds the page grid around the selected
-//! article (`section_list_query_view` `src/section_list_display.c:83`, `section_list_locate` `:131`).
+//! article (`section_list_query_view` `src/section_list_display.c:84`, `section_list_locate` `132`).
 //!
 //! # Deviations from C
 //!
@@ -36,15 +36,17 @@
 //!   calls have no counterparts here; every list query takes the guard and drops it before the
 //!   next `.await`.
 //! * `article_cache_load` failing means the child cannot show the post, and C leaves the
-//!   reader for it (`break` out of the do/while at `src/section_list_display.c:1089`). Nothing generates a missing cache
+//!   reader for it (`break` out of the do/while at `src/section_list_display.c:1094`). Nothing generates a missing cache
 //!   file on the browse path — that is the loader's job — so the port does the same.
 //! * `Ctrl-P`, `E`, `d`, `Ctrl-Q` and the reader's `r` reach the write and article-info
 //!   screens, which are not ported yet. The privilege tests each of them runs first are here,
 //!   so the keys that are allowed to do something are already the right ones. `Ctrl-A` and `u`
 //!   are ported: the author's profile and the name search that ends in it.
 
+use std::future::Future;
 use std::io::{self, Read};
 use std::path::Path;
+use std::pin::Pin;
 use std::time::Duration;
 
 use chrono::TimeZone;
@@ -55,11 +57,11 @@ use crate::board::{Article, Artp, Board, Section};
 use crate::cache::{self, Cached};
 use crate::config::Backend;
 use crate::favorlog::{FavorLog, Marked as FavorMarked};
-use crate::menu::{Menu, MenuId, MenuItem, MenuSet};
+use crate::menu::{Action, Menu, MenuId, MenuItem, MenuSet, MenuView};
 use crate::paths::{
     ARTICLE_LIMIT_PER_PAGE, ARTICLE_LIMIT_PER_SECTION, ARTICLE_TITLE_MAX_LEN, DATA_ARTICLE_HELP,
-    DATA_READER_HELP, MAX_USER_IDLE_TIME, NICKNAME_MAX_LEN, SCREEN_COLS, USERNAME_MAX_LEN,
-    VAR_ARTICLE_CACHE_DIR,
+    DATA_READER_HELP, MAX_SECTION, MAX_USER_IDLE_TIME, NICKNAME_MAX_LEN, SCREEN_COLS,
+    SECTION_NAME_MAX_LEN, USERNAME_MAX_LEN, VAR_ARTICLE_CACHE_DIR,
 };
 use crate::post;
 use crate::privilege::{S_LIST, S_MAN_S, S_POST};
@@ -69,12 +71,12 @@ use crate::term::KEY_RESIZE;
 use crate::term::Terminal;
 use crate::term::key::{
     CR, KEY_DOWN, KEY_END, KEY_ESC, KEY_HOME, KEY_LEFT, KEY_NULL, KEY_PGDN, KEY_PGUP, KEY_RIGHT,
-    KEY_TIMEOUT, KEY_UP,
+    KEY_SPACE, KEY_TIMEOUT, KEY_UP,
 };
 use crate::text;
 use crate::viewlog::ViewLog;
 
-/// `TITLE_SEARCH_MAX_LEN` (`section_list_display.c:43`).
+/// `TITLE_SEARCH_MAX_LEN` (`section_list_display.c:44`).
 pub const TITLE_SEARCH_MAX_LEN: usize = 60;
 
 /// `BBS_article_limit_per_page` (`section_list.h:27`): the width of the loader's page groups
@@ -99,7 +101,7 @@ pub const MSG_TOPIC: &str = "| 返回[\x1b[32m←\x1b[33m,\x1b[32mESC\x1b[33m] \
     切换[\x1b[32mp\x1b[33m] 回复[\x1b[32mr\x1b[33m] 帮助[\x1b[32mh\x1b[33m] |";
 
 /// …and for a post read out of a digest menu, whose pager offers neither the thread switch nor
-/// the reply: `display_ex_article_key_handler` (`menu_proc.c:225-240`).
+/// the reply: `display_ex_article_key_handler` (`menu_proc.c:249-264`).
 pub const MSG_EX: &str = "| 返回[\x1b[32m←\x1b[33m,\x1b[32mESC\x1b[33m] | \
     移动[\x1b[32m↑\x1b[33m/\x1b[32m↓\x1b[33m/\x1b[32mPgUp\x1b[33m/\x1b[32mPgDn\x1b[33m] | \
     帮助[\x1b[32mh\x1b[33m] |";
@@ -111,7 +113,7 @@ pub enum SelectCmd {
     ExitSection,
     ViewArticle,
     ChangePage,
-    /// `REDRAW_SCREEN` (`section_list_display.c:58`, returned for `KEY_RESIZE` at `:552-553`).
+    /// `REDRAW_SCREEN` (`section_list_display.c:59`, returned for `KEY_RESIZE` at `557-558`).
     RedrawScreen,
     ShowHelp,
     ChangeNameDisplay,
@@ -146,7 +148,7 @@ pub enum BrowseError {
     Forbidden { sid: i16, uid: i32 },
     /// `log_debug("Invalid page_id=%d, not in range [0, %d)")` (`section_list_loader.c:228`).
     OutOfRange { sid: i16, page_id: i32 },
-    /// `log_error("article_cache_load(aid=%d, cid=%d, cols=%d) error", …)` (`src/section_list_display.c:691-695`).
+    /// `log_error("article_cache_load(aid=%d, cid=%d, cols=%d) error", …)` (`src/section_list_display.c:696-700`).
     CacheLoad { aid: i32, cid: i32 },
 }
 
@@ -169,8 +171,12 @@ const KEY_CTRL_P: u32 = ctrl(b'P');
 const KEY_CTRL_A: u32 = ctrl(b'A');
 const KEY_CTRL_Q: u32 = ctrl(b'Q');
 const KEY_CTRL_X: u32 = ctrl(b'X');
+const KEY_CTRL_B: u32 = ctrl(b'B');
+const KEY_CTRL_F: u32 = ctrl(b'F');
 
 const KEY_N: u32 = b'n' as u32;
+const KEY_LOWER_E: u32 = b'e' as u32;
+const KEY_LOWER_S: u32 = b's' as u32;
 const KEY_LOWER_P: u32 = b'p' as u32;
 const KEY_R: u32 = b'r' as u32;
 const KEY_E: u32 = b'E' as u32;
@@ -301,7 +307,7 @@ pub fn query_section(
     Ok(page)
 }
 
-/// `section_list_locate` (`section_list_display.c:131`): a 20-per-page location read back as
+/// `section_list_locate` (`section_list_display.c:132`): a 20-per-page location read back as
 /// the window-sized page grid — `page20 * 20 + offset20` is the article's absolute position in
 /// the visible list, and the grid is `page_size` rows per page.
 pub fn view_position(page20: i32, offset20: i32, page_size: i32) -> (i32, i32) {
@@ -466,7 +472,7 @@ pub fn scan_unread(board: &Board, cur: Artp, uid: i32, view_log: &ViewLog) -> Op
     None
 }
 
-/// `scan_article_in_section_by_uid` (`backend_leafok_loader.c:456-514`). `direction >= 0` walks the newer posts,
+/// `scan_article_in_section_by_uid` (`backend_leafok_loader.c:566-624`). `direction >= 0` walks the newer posts,
 /// `< 0` the older.
 pub fn scan_by_uid(board: &Board, cur: Artp, direction: i32, uid: i32) -> Option<Artp> {
     scan(board, cur, direction, |article| article.uid == uid)
@@ -482,7 +488,7 @@ pub fn scan_by_username(board: &Board, cur: Artp, direction: i32, username: &str
     })
 }
 
-/// `scan_article_in_section_by_title` (`backend_leafok_loader.c:576-634`): C's `strcasestr`, a case-insensitive
+/// `scan_article_in_section_by_title` (`backend_leafok_loader.c:686-744`): C's `strcasestr`, a case-insensitive
 /// substring of the title.
 pub fn scan_by_title(board: &Board, cur: Artp, direction: i32, title: &str) -> Option<Artp> {
     let needle = title.to_lowercase();
@@ -612,7 +618,7 @@ pub fn favor_column(article: &Article, favor: &FavorLog) -> char {
     }
 }
 
-/// The second flag column, `section_list_draw_items` (`section_list_display.c:198-201`) and its
+/// The second flag column, `section_list_draw_items` (`section_list_display.c:199-202`) and its
 /// favorite-list twin (`article_favor_display.c:104`), both of which read the flag through
 /// `article_excerption_of` (`article_op.c:70-101`) — the process-local view of a toggle the loader
 /// has not replayed yet. A reader's own posts count as read, which is what hides the `N` from
@@ -706,7 +712,7 @@ pub fn row_line(article: &Article, sticky: bool, env: &RowEnv) -> String {
 // The saved reading positions
 // ---------------------------------------------------------------------------
 
-/// `section_aid_locations_save` (`section_list_display.c:2478-2485`): one native `int32_t` pair per board of the pool, in
+/// `section_aid_locations_save` (`section_list_display.c:3322-3329`): one native `int32_t` pair per board of the pool, in
 /// pool order. The port keeps an `i16` sid in memory and widens it here, so the file stays the
 /// shape the C daemon reads back.
 pub fn aid_locations_write(path: &Path, pairs: &[(i16, i32)]) -> io::Result<usize> {
@@ -719,7 +725,7 @@ pub fn aid_locations_write(path: &Path, pairs: &[(i16, i32)]) -> io::Result<usiz
     Ok(pairs.len())
 }
 
-/// `section_aid_locations_load` (`section_list_display.c:2524-2541`). A missing file is C's `return 0` — nothing saved,
+/// `section_aid_locations_load` (`section_list_display.c:3368-3385`). A missing file is C's `return 0` — nothing saved,
 /// no error — and a pair cut short by the end of the file is dropped the way C's `feof` loop
 /// drops it.
 pub fn aid_locations_read(path: &Path) -> io::Result<Vec<(i32, i32)>> {
@@ -849,7 +855,7 @@ impl Listing {
         let mut stale_location = false;
         if aid_location > 0 {
             match board.article_index(aid_location) {
-                // `section_list_display.c:871-878`: a saved position whose post has left the pool
+                // `section_list_display.c:876-883`: a saved position whose post has left the pool
                 // is forgotten on the spot and the board opens at its default page. It used to be
                 // C's `-3`, which closed the list the user had just asked to see.
                 None => stale_location = true,
@@ -898,7 +904,7 @@ impl Listing {
         Ok(())
     }
 
-    /// `section_list_resync_grid` (`section_list_display.c:106-126`): re-derive the page grid around the selected
+    /// `section_list_resync_grid` (`section_list_display.c:107-127`): re-derive the page grid around the selected
     /// article when a sub-screen absorbed a window resize while it owned the display.
     ///
     /// The answer is C's three-way code. `0` means the window is the one the page was built for,
@@ -929,7 +935,7 @@ impl Listing {
         self.rows.get(self.selected as usize).copied()
     }
 
-    /// `section_list_draw_screen` (`section_list_display.c:292`).
+    /// `section_list_draw_screen` (`section_list_display.c:293`).
     fn draw_screen(&self, term: &mut Terminal, session: &Session) {
         let master = if self.master_list.is_empty() {
             "诚征版主中".to_string()
@@ -948,13 +954,14 @@ impl Listing {
 
         term.moveto(2, 0);
         term.print(
-            "返回[\x1b[1;32m←\x1b[0;37m,\x1b[1;32mESC\x1b[0;37m] 选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
-             阅读[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mENTER\x1b[0;37m] 发表[\x1b[1;32mCtrl-P\x1b[0;37m] ",
+            "离开[\x1b[1;32m←\x1b[0;37m,\x1b[1;32me\x1b[0;37m] 选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
+             阅读[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mr\x1b[0;37m] 发表文章[\x1b[1;32mCtrl-P\x1b[0;37m] \
+             砍信[\x1b[1;32md\x1b[0;37m] 求助[\x1b[1;32mh\x1b[0;37m] ",
         );
         term.print(if session.display_nickname {
-            "用户名[\x1b[1;32mn\x1b[0;37m] 精华区[\x1b[1;32mx\x1b[0;37m] 帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m"
+            "用户名[\x1b[1;32mn\x1b[0;37m]\x1b[m"
         } else {
-            "昵称[\x1b[1;32mn\x1b[0;37m] 精华区[\x1b[1;32mx\x1b[0;37m] 帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m"
+            "昵称[\x1b[1;32mn\x1b[0;37m]\x1b[m"
         });
 
         term.moveto(3, 0);
@@ -965,7 +972,7 @@ impl Listing {
         });
     }
 
-    /// `section_list_draw_items` (`section_list_display.c:151`). The rows are composed under the board lock and
+    /// `section_list_draw_items` (`section_list_display.c:152`). The rows are composed under the board lock and
     /// written after it is released, because nothing here may hold a lock across a key.
     fn draw_items(&self, term: &mut Terminal, session: &Session) {
         let env = RowEnv {
@@ -1015,7 +1022,7 @@ impl Listing {
         screen::show_bottom(term, &info, &session.username, session.login_tm);
     }
 
-    /// `section_list_select` (`section_list_display.c:323`): the cursor, the key, and the movement rules with their
+    /// `section_list_select` (`section_list_display.c:324`): the cursor, the key, and the movement rules with their
     /// documented fall-throughs — `HOME` sets the page and then behaves like `PgUp`, which
     /// behaves like `k`.
     async fn select(&mut self, term: &mut Terminal, session: &mut Session) -> SelectCmd {
@@ -1052,7 +1059,7 @@ impl Listing {
                     }
                     continue;
                 }
-                KEY_ESC | KEY_LEFT => return SelectCmd::ExitSection,
+                KEY_ESC | KEY_LEFT | KEY_LOWER_E => return SelectCmd::ExitSection,
                 KEY_N => return SelectCmd::ChangeNameDisplay,
                 CR | KEY_R | KEY_RIGHT => {
                     if self.count > 0 {
@@ -1095,17 +1102,17 @@ impl Listing {
                         return SelectCmd::SetExcerptionArticle;
                     }
                 }
-                KEY_HOME | KEY_UPPER_P | KEY_PGUP | KEY_LOWER_K | KEY_UP => {
+                KEY_HOME | KEY_UPPER_P | KEY_CTRL_B | KEY_PGUP | KEY_LOWER_K | KEY_UP => {
                     if ch == KEY_HOME {
                         self.page_id = 0;
                     }
-                    if matches!(ch, KEY_HOME | KEY_UPPER_P | KEY_PGUP) {
+                    if matches!(ch, KEY_HOME | KEY_UPPER_P | KEY_CTRL_B | KEY_PGUP) {
                         self.selected = 0;
                     }
                     if self.selected <= 0 {
                         if self.page_id > 0 {
                             self.page_id -= 1;
-                            // `section_list_display.c:433`: the last row of the page above, one screen tall.
+                            // `section_list_display.c:435`: the last row of the page above, one screen tall.
                             self.selected = term.list_rows() as i32 - 1;
                         } else if matches!(ch, KEY_UP | KEY_LOWER_K) {
                             // Rotate to the tail of the section list.
@@ -1120,7 +1127,8 @@ impl Listing {
                         self.selected -= 1;
                     }
                 }
-                KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_PGDN | KEY_LOWER_J | KEY_DOWN => {
+                KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_CTRL_F | KEY_SPACE | KEY_PGDN
+                | KEY_LOWER_J | KEY_DOWN => {
                     if matches!(ch, KEY_DOLLAR | KEY_END)
                         && self.page_id + 1 == self.page_count
                         && self.selected + 1 == self.count
@@ -1131,7 +1139,10 @@ impl Listing {
                     if matches!(ch, KEY_DOLLAR | KEY_END) && self.page_count > 0 {
                         self.page_id = self.page_count - 1;
                     }
-                    if matches!(ch, KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_PGDN) && self.count > 0
+                    if matches!(
+                        ch,
+                        KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_CTRL_F | KEY_SPACE | KEY_PGDN
+                    ) && self.count > 0
                     {
                         self.selected = self.count - 1;
                     }
@@ -1209,7 +1220,7 @@ impl Listing {
                 old_selected = self.selected;
             }
 
-            // `section_list_display.c:580`: the interval is the `section_list_load_interval`
+            // `section_list_display.c:585`: the interval is the `section_list_load_interval`
             // config value, so a shortened loader tick shortens this refresh gate with it.
             if session.last_access_tm - last_refresh_tm
                 >= session.state.config().section_list_load_interval
@@ -1219,7 +1230,7 @@ impl Listing {
         }
     }
 
-    /// `section_list_display` (`section_list_display.c:804`) from its first screen on. `Ok(())` is C's `return 0`,
+    /// `section_list_display` (`section_list_display.c:809`) from its first screen on. `Ok(())` is C's `return 0`,
     /// reached both by the exit key and by the daemon shutting down; `Err` is one of the
     /// negative returns, whose message is already in the log.
     pub async fn run(
@@ -1303,7 +1314,7 @@ impl Listing {
                 Ok(Flow::Stay)
             }
             SelectCmd::RedrawScreen => {
-                // `section_list_display.c:1019-1052`: wait for a usable window, draw the frame,
+                // `section_list_display.c:1024-1057`: wait for a usable window, draw the frame,
                 // then re-derive the grid — and only re-read the rows when it moved.
                 if screen::screen_wait_min_size(term).await < 0 {
                     return Ok(Flow::Out);
@@ -1414,7 +1425,7 @@ impl Listing {
                 self.jump_scanned(term, session, located).await
             }
             SelectCmd::ViewExDir => {
-                // `section_list_display.c:1793-1801`: the digest directory is a leafok feature.
+                // `section_list_display.c:1798-1806`: the digest directory is a leafok feature.
                 if !session.state.feature_available(BackendFeature::Excerption) {
                     screen::feature_unavailable(term).await;
                     return Ok(Flow::Redraw);
@@ -1434,7 +1445,7 @@ impl Listing {
                 if let Err(e) = session.online_update(Some("POST_ARTICLE")).await {
                     tracing::error!("user_online_update(POST_ARTICLE) error: {e}");
                 }
-                // `section_list_display.c:1267-1305`: only a post that landed (`ret > 0`) re-reads
+                // `section_list_display.c:1272-1310`: only a post that landed (`ret > 0`) re-reads
                 // the page, and it re-derives the grid first, because the editor may have
                 // absorbed a window resize. A cancelled post leaves both alone.
                 match post::article_post(term, session, self.sid, &self.sname, &self.stitle).await {
@@ -1472,7 +1483,7 @@ impl Listing {
                     tracing::error!("user_online_update() error: {e}");
                 }
 
-                // `section_list_display.c:1322-1344`: the arm tests the `ret` the key handler
+                // `section_list_display.c:1327-1349`: the arm tests the `ret` the key handler
                 // left behind, which is `EDIT_ARTICLE` (7), not the modify result — so any modify
                 // that did not fail re-derives the grid and re-reads the page, cancelled or not.
                 match post::article_modify(term, session, aid, excerption).await {
@@ -1513,20 +1524,20 @@ impl Listing {
                 // redraw: the arena still holds the article until the loader drops it. Its
                 // re-query loop logs a failed read twice over now — the inner
                 // `Invalid page_id=…` above and `query_section_articles(sid=%d, page_id=%d)
-                // error` at `section_list_display.c:1366-1369` — a stage this list never runs.
+                // error` at `section_list_display.c:1371-1374` — a stage this list never runs.
                 if let Err(e) = post::article_del(term, session, target).await {
                     tracing::error!("article_del(aid={}) error: {e}", target.aid);
                 }
                 Ok(Flow::Redraw)
             }
             SelectCmd::SetExcerptionArticle => {
-                // `section_list_display.c:1497-1503`: the excerpting feature is refused before
+                // `section_list_display.c:1502-1508`: the excerpting feature is refused before
                 // the privilege test, with the notice and a redraw of the list.
                 if !session.state.feature_available(BackendFeature::Excerption) {
                     screen::feature_unavailable(term).await;
                     return Ok(Flow::Redraw);
                 }
-                // `section_list_display.c:1463-1474`: the gate is `S_POST | S_MAN_S`, and a user
+                // `section_list_display.c:1468-1479`: the gate is `S_POST | S_MAN_S`, and a user
                 // who fails it is refused in silence — no message, no beep, the list as it was.
                 if !session.privs.checkpriv(self.sid, S_POST | S_MAN_S) {
                     return Ok(Flow::Stay);
@@ -1534,7 +1545,7 @@ impl Listing {
 
                 // The key is its own toggle and asks for no confirmation: C hands the inverse of
                 // what `article_excerption_of` answers straight to the write
-                // (`section_list_display.c:1466-1467`).
+                // (`section_list_display.c:1471-1472`).
                 let (aid, set) = {
                     let board = session.state.board();
                     let Some(article) = self.current().and_then(|art| board.article(art)) else {
@@ -1573,7 +1584,7 @@ impl Listing {
                 Ok(Flow::Redraw)
             }
             SelectCmd::QueryUser => {
-                // `section_list_display.c:1418-1421`: reading a user card needs the USER_LIST
+                // `section_list_display.c:1423-1426`: reading a user card needs the USER_LIST
                 // feature; without it the notice shows and the list is drawn again.
                 if !session.state.feature_available(BackendFeature::UserList) {
                     screen::feature_unavailable(term).await;
@@ -1604,7 +1615,7 @@ impl Listing {
                 Ok(Flow::Redraw)
             }
             SelectCmd::SearchUser => {
-                // `section_list_display.c:1769-1777`: search runs when the feature is present,
+                // `section_list_display.c:1774-1782`: search runs when the feature is present,
                 // otherwise the notice; either way the list redraws.
                 if session.state.feature_available(BackendFeature::UserSearch) {
                     crate::userinfo::user_list_search(term, session).await;
@@ -1735,7 +1746,7 @@ impl Listing {
         Ok(last_article(&board, section))
     }
 
-    /// The `EXIT_SECTION` arm (`section_list_display.c:976-1002`): the row the cursor leaves on becomes the board's saved
+    /// The `EXIT_SECTION` arm (`section_list_display.c:981-1007`): the row the cursor leaves on becomes the board's saved
     /// position, and a cursor on the sticky tail saves the newest readable post instead.
     fn save_aid_location(&mut self, session: &mut Session) -> Result<(), BrowseError> {
         if self.selected < 0 || self.selected >= self.count {
@@ -1763,7 +1774,7 @@ impl Listing {
         Ok(())
     }
 
-    /// The author scan (`section_list_display.c:1578-1683`): the prompt, whose default is the current post's author, the
+    /// The author scan (`section_list_display.c:1583-1688`): the prompt, whose default is the current post's author, the
     /// username format check, and the uid-or-name lookup that decides which of the two scans
     /// runs.
     async fn scan_author(
@@ -1837,7 +1848,7 @@ impl Listing {
         })
     }
 
-    /// The title scan (`section_list_display.c:1684-1744`), whose prompt pre-fills with the last title searched in this
+    /// The title scan (`section_list_display.c:1689-1749`), whose prompt pre-fills with the last title searched in this
     /// board because `title` is a frame local that `get_data` writes into.
     async fn scan_title(
         &mut self,
@@ -1889,7 +1900,7 @@ impl Listing {
         })
     }
 
-    /// The `VIEW_EX_DIR` arm (`section_list_display.c:1762-1779`): the board's digest menu, and
+    /// The `VIEW_EX_DIR` arm (`section_list_display.c:1767-1784`): the board's digest menu, and
     /// C's `log_error` of a negative return — the list redraws either way, which the caller's
     /// [`Flow::Redraw`] is.
     async fn view_ex_dir(&self, term: &mut Terminal, session: &mut Session) {
@@ -1907,7 +1918,7 @@ impl Listing {
         session: &mut Session,
     ) -> Result<Flow, BrowseError> {
         // C's `line_top` / `line_top_total`, kept across a resize so the reader reopens the
-        // wider bucket at the same relative position (`section_list_display.c:1054-1055`).
+        // wider bucket at the same relative position (`section_list_display.c:1059-1060`).
         let mut line_top: i64 = 0;
         let mut line_top_total: i64 = 1;
 
@@ -2042,7 +2053,7 @@ impl Listing {
 
                     match quoted {
                         Some(target) => {
-                            // `section_list_display.c:1196-1218`: like the modify arm this tests
+                            // `section_list_display.c:1201-1223`: like the modify arm this tests
                             // the stale key `'r'`, so a reply that merely ended re-reads the page.
                             match post::article_reply(
                                 term,
@@ -2103,7 +2114,7 @@ impl Listing {
         Ok(Flow::Redraw)
     }
 
-    /// `section_list_display_deleted_article` (`section_list_display.c:725`): a post that is no
+    /// `section_list_display_deleted_article` (`section_list_display.c:730`): a post that is no
     /// longer visible in the board is still readable when the caller names its `aid` (a link, a
     /// digest entry), and the reader gets the same keys as a live one. `0` is C's return.
     async fn display_deleted_article(
@@ -2230,7 +2241,7 @@ impl Listing {
     }
 }
 
-/// The username format `section_list_display.c:1604-1615` accepts: a letter first, then
+/// The username format `section_list_display.c:1609-1620` accepts: a letter first, then
 /// letters, digits and underscores, at most `BBS_username_max_len` of them.
 pub fn valid_username(username: &str) -> bool {
     let bytes = username.as_bytes();
@@ -2272,7 +2283,7 @@ impl PagerHooks for ReaderHooks<'_> {
     }
 }
 
-/// `display_article_nav_key` (`section_list_display.c:575`): the page-to-article movement the
+/// `display_article_nav_key` (`section_list_display.c:580`): the page-to-article movement the
 /// article reader and the digest article reader share. `topic_view` makes each key a thread-only
 /// step; without it the same key steps one article.
 pub fn display_article_nav_key(ch: &mut u32, ctx: &DisplayCtx, topic_view: bool) -> i32 {
@@ -2302,7 +2313,7 @@ pub fn display_article_nav_key(ch: &mut u32, ctx: &DisplayCtx, topic_view: bool)
     0
 }
 
-/// `display_article_key_handler` (`section_list_display.c:608`). The `p` and `Ctrl-X` cases fall through to the one
+/// `display_article_key_handler` (`section_list_display.c:613`). The `p` and `Ctrl-X` cases fall through to the one
 /// that only writes the status bar, which is why switching modes does not leave the pager.
 pub fn article_key_handler(ch: &mut u32, ctx: &mut DisplayCtx, topic_mode: &mut bool) -> i32 {
     /// The `case 0:` of the C switch: write the status bar for the current mode and swallow
@@ -2332,7 +2343,7 @@ pub fn article_key_handler(ch: &mut u32, ctx: &mut DisplayCtx, topic_mode: &mut 
     }
 }
 
-/// `display_ex_dir_article_key_handler` (`section_list_display.c:646`): the status bar of an
+/// `display_ex_dir_article_key_handler` (`section_list_display.c:651`): the status bar of an
 /// article read from the digest directory, which always navigates one article at a time.
 pub fn display_ex_dir_article_key_handler(ch: &mut u32, ctx: &mut DisplayCtx) -> i32 {
     if *ch == 0 {
@@ -2352,11 +2363,11 @@ pub async fn list_section(term: &mut Terminal, session: &mut Session, sname: &st
     }
 }
 
-/// `ex_article_action` (`section_list_display.c:46`).
+/// `ex_article_action` (`section_list_display.c:47`).
 const EX_ARTICLE_ACTION: &str = "VIEW_EX_ARTICLE";
 
 /// One visit's `menu_id_path` and `menu_item_pos` over a board's digest tree
-/// (`section_list_display.c:2128-2397`): the port keeps the copy C makes of the shared
+/// (`section_list_display.c:2968-3241`): the port keeps the copy C makes of the shared
 /// `MENU_SET` in this small stack instead of mutating a shared pool.
 struct ExNav {
     path: Vec<MenuId>,
@@ -2400,12 +2411,12 @@ impl ExNav {
     }
 }
 
-/// `section_list_ex_menu_item` (`section_list_display.c:1811`).
+/// `section_list_ex_menu_item` (`section_list_display.c:1816`).
 fn ex_menu_item<'a>(set: &'a MenuSet, menu: &Menu, pos: usize) -> Option<&'a MenuItem> {
     set.item(menu, pos)
 }
 
-/// `section_list_ex_dir_leave_menu` (`section_list_display.c:2115`).
+/// `section_list_ex_dir_leave_menu` (`section_list_display.c:2955`).
 fn ex_dir_leave_menu(set: &MenuSet, nav: &mut ExNav) -> usize {
     if nav.depth() > 0 {
         nav.pop();
@@ -2420,7 +2431,7 @@ fn ex_dir_leave_menu(set: &MenuSet, nav: &mut ExNav) -> usize {
     pos
 }
 
-/// `section_list_ex_dir_draw_cursor` (`section_list_display.c:1942`).
+/// `section_list_ex_dir_draw_cursor` (`section_list_display.c:2782`).
 fn ex_dir_draw_cursor(term: &mut Terminal, row: usize, show: bool) {
     term.moveto(row, 1);
     term.print(if show { ">" } else { " " });
@@ -2436,7 +2447,7 @@ fn ex_date_field(text: &str) -> String {
     out
 }
 
-/// `section_list_ex_dir_draw_page` (`section_list_display.c:1948`): the rows of the digest
+/// `section_list_ex_dir_draw_page` (`section_list_display.c:2788`): the rows of the digest
 /// directory the cursor is on. Rows are fixed at the classic 80 columns, and the title width
 /// is measured in the terminal's current width mode.
 fn ex_dir_draw_page(
@@ -2519,7 +2530,7 @@ fn ex_dir_draw_page(
     0
 }
 
-/// `section_list_ex_dir_show_bottom` (`section_list_display.c:2042`).
+/// `section_list_ex_dir_show_bottom` (`section_list_display.c:2882`).
 fn ex_dir_show_bottom(
     term: &mut Terminal,
     session: &Session,
@@ -2546,7 +2557,7 @@ fn ex_dir_show_bottom(
     screen::show_bottom(term, &info, &session.username, session.login_tm);
 }
 
-/// `section_list_ex_dir_draw_screen` (`section_list_display.c:2064`): the digest directory's
+/// `section_list_ex_dir_draw_screen` (`section_list_display.c:2904`): the digest directory's
 /// own frame — top row, key line, the 80-column heading, rows and page footer.
 fn ex_dir_draw_screen(
     term: &mut Terminal,
@@ -2573,10 +2584,10 @@ fn ex_dir_draw_screen(
     );
     term.moveto(2, 0);
     term.print(
-        "返回[\x1b[1;32m←\x1b[0;37m,\x1b[1;32mESC\x1b[0;37m] \
+        "离开[\x1b[1;32m←\x1b[0;37m,\x1b[1;32me\x1b[0;37m] \
          选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
-         阅读[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mENTER\x1b[0;37m] \
-         帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m",
+         阅读[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mr\x1b[0;37m] \
+         求助[\x1b[1;32mh\x1b[0;37m]\x1b[m",
     );
 
     term.moveto(3, 0);
@@ -2590,7 +2601,7 @@ fn ex_dir_draw_screen(
     ret
 }
 
-/// `section_list_ex_dir_change_pos` (`section_list_display.c:2095`): move the cursor inside a
+/// `section_list_ex_dir_change_pos` (`section_list_display.c:2935`): move the cursor inside a
 /// page, or redraw the page and the footer when it changes page.
 async fn ex_dir_change_pos(
     term: &mut Terminal,
@@ -2640,7 +2651,7 @@ impl PagerHooks for ExDirArticleHooks<'_> {
     }
 }
 
-/// `section_article_display_once` (`section_list_display.c:667`) for the digest article reader:
+/// `section_article_display_once` (`section_list_display.c:672`) for the digest article reader:
 /// load one cache file, page it, record it as viewed, and report the key that stopped the
 /// pager (`-1` when the cache file could not be read).
 async fn ex_article_display_once(
@@ -2711,7 +2722,7 @@ async fn ex_article_display_once(
     ret as i32
 }
 
-/// `section_list_ex_article_display` (`section_list_display.c:1846`): walk the articles of the
+/// `section_list_ex_article_display` (`section_list_display.c:2686`): walk the articles of the
 /// digest menu the cursor is on with up/down, returning to the menu with the last article shown
 /// selected. `-1` is C's refusal of a menu with no valid article under the cursor.
 async fn ex_list_article_display(
@@ -2806,7 +2817,7 @@ async fn ex_list_article_display(
     0
 }
 
-/// `section_list_ex_dir_display` (`section_list_display.c:2128-2397`): the digest tree of one
+/// `section_list_ex_dir_display` (`section_list_display.c:2968-3241`): the digest tree of one
 /// board, rendered natively (since v1.14.1) rather than through `display_menu`, walked by this
 /// session until it leaves it. `false` is one of the C negative returns — the board gone from
 /// the pool, or a menu the loader could not read — which every caller logs before going on as
@@ -2908,7 +2919,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
                 session.display_file(term, DATA_ARTICLE_HELP(), 1).await;
                 ex_dir_draw_screen(term, session, set, &nav, item_pos);
             }
-            KEY_ESC | KEY_LEFT => {
+            KEY_ESC | KEY_LEFT | KEY_LOWER_E => {
                 if nav.depth() > 0 {
                     item_pos = ex_dir_leave_menu(set, &mut nav);
                     ex_dir_draw_screen(term, session, set, &nav, item_pos);
@@ -2930,7 +2941,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
                     item_pos = new_pos;
                 }
             }
-            KEY_UPPER_P | KEY_PGUP => {
+            KEY_UPPER_P | KEY_CTRL_B | KEY_PGUP => {
                 let new_pos = if page_id > 0 {
                     (page_id * page_size - 1).min(count - 1)
                 } else {
@@ -2941,7 +2952,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
                     item_pos = new_pos;
                 }
             }
-            KEY_UPPER_N | KEY_PGDN => {
+            KEY_UPPER_N | KEY_CTRL_F | KEY_SPACE | KEY_PGDN => {
                 let new_pos = if page_id + 1 < page_count {
                     ((page_id + 1) * page_size).min(count - 1)
                 } else {
@@ -3031,7 +3042,7 @@ pub async fn list_ex_dir(term: &mut Terminal, session: &mut Session, sid: i16) -
     true
 }
 
-/// `list_ex_section` (`menu_proc.c:327-349`): a `LIST_EX_SECTION` item names a board, and the
+/// `list_ex_section` (`menu_proc.c:351-373`): a `LIST_EX_SECTION` item names a board, and the
 /// board's digest tree opens instead of its article list. `false` is C's `-1` — a board the pool
 /// does not have, which `menu_control` passes straight back and its caller treats as `NOREDRAW`;
 /// every other answer, including a menu that failed to open, asks for a redraw.
@@ -3053,7 +3064,7 @@ pub async fn list_ex_section(term: &mut Terminal, session: &mut Session, sname: 
     true
 }
 
-/// `view_ex_article` (`menu_proc.c:242-325`): a `VIEW_EX_ARTICLE` item carries the `AID` as its
+/// `view_ex_article` (`menu_proc.c:266-349`): a `VIEW_EX_ARTICLE` item carries the `AID` as its
 /// name, so the digest reader starts from an id rather than from a row of a list. `false` is C's
 /// `NOREDRAW`, which leaves the digest menu on the screen exactly as the reader left it.
 pub async fn view_ex_article(term: &mut Terminal, session: &mut Session, param: &str) -> bool {
@@ -3076,7 +3087,7 @@ pub async fn view_ex_article(term: &mut Terminal, session: &mut Session, param: 
     }
 
     let dir = session.root.join(VAR_ARTICLE_CACHE_DIR());
-    // `line_top` / `line_top_total` of `menu_proc.c:292-296`, kept across a resize.
+    // `line_top` / `line_top_total` of `menu_proc.c:316-320`, kept across a resize.
     let mut line_top: i64 = 0;
     let mut line_top_total: i64 = 1;
 
@@ -3177,7 +3188,7 @@ impl PagerHooks for ExArticleHooks<'_> {
     }
 }
 
-/// `display_ex_article_key_handler` (`menu_proc.c:225-240`): the `case 0` of the C switch, which
+/// `display_ex_article_key_handler` (`menu_proc.c:249-264`): the `case 0` of the C switch, which
 /// writes the status bar, and `Ctrl-A` for the link page. Every other key answers 0 and no key
 /// is rewritten, so the digest reader has no thread switch, no reply and no end-of-file exit; it
 /// leaves with the Esc and Left that [`screen::display_data`] handles itself, or with `h` into
@@ -3192,7 +3203,7 @@ pub fn ex_article_key_handler(ch: &mut u32, ctx: &mut DisplayCtx) -> i32 {
     0
 }
 
-/// `locate_article` (`menu_proc.c:439-459`): a `LOCATE_ARTICLE` item's `sname|aid` parameter,
+/// `locate_article` (`menu_proc.c:463-483`): a `LOCATE_ARTICLE` item's `sname|aid` parameter,
 /// which is how the top-ten menu opens a board on one post. `false` is C's `NOREDRAW` for a
 /// parameter that does not split.
 pub async fn locate_article_menu(term: &mut Terminal, session: &mut Session, param: &str) -> bool {
@@ -3206,6 +3217,667 @@ pub async fn locate_article_menu(term: &mut Terminal, session: &mut Session, par
         tracing::error!("section_list_display({sname}, {aid}) error: {e:?}");
     }
     true
+}
+
+// ---------------------------------------------------------------------------
+// Section prefix search and the native section views (`section_list_display.c:1830-2663`)
+// ---------------------------------------------------------------------------
+
+/// `section_list_search_select`'s grid: 3 columns of 20 rows, 60 candidates shown and the
+/// count compared against the same product so "还有更多..." appears past it.
+const SEARCH_SECTIONS_PER_LINE: usize = 3;
+const SEARCH_MAX_LINES: usize = 20;
+const SEARCH_MAX_DISPLAY: usize = SEARCH_SECTIONS_PER_LINE * SEARCH_MAX_LINES;
+
+/// `SECTION_BOARD_HINT` (`section_list_display.c:2012-2016`): the KBS-style hint line of the
+/// native board views, whose `[S]` token marks the screen as a board list for Cterm.
+pub const SECTION_BOARD_HINT: &str = "  主选单[\x1b[1;32m←\x1b[0;37m,\x1b[1;32me\x1b[0;37m] \
+     阅读[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mr\x1b[0;37m] \
+     选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
+     查找[\x1b[1;32mS\x1b[0;37m]";
+
+/// `SECTION_GROUP_HEADER` (`section_list_display.c:2018-2019`).
+pub const SECTION_GROUP_HEADER: &str = "\x1b[44;37m    \x1b[1;37m版块数量  栏目名称                        中  文  叙  述                    \x1b[m";
+
+/// `SECTION_BOARD_HEADER` (`section_list_display.c:2021-2022`).
+pub const SECTION_BOARD_HEADER: &str = "\x1b[44;37m    \x1b[1;37m文章数量  版块名称              栏  目    中  文  叙  述        版  主      \x1b[m";
+
+/// `enum _section_board_filter_t` (`section_list_display.c:1982-1988`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SectionBoardFilter {
+    Group,
+    All,
+    Class,
+    Favor,
+}
+
+/// `SECTION_BOARD_ENTRY` (`section_list_display.c:1990-2002`): one snapshot of a section row and the class it
+/// belongs to, so the screen is drawn from one reload generation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SectionBoardEntry {
+    pub sid: i32,
+    pub class_id: i32,
+    pub section_sort_order: i32,
+    pub visible_article_count: i32,
+    pub read_user_level: i32,
+    pub class_name: String,
+    pub class_title: String,
+    pub sname: String,
+    pub stitle: String,
+    pub master_list: String,
+}
+
+/// `SECTION_GROUP_ENTRY` (`section_list_display.c:2004-2010`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SectionGroupEntry {
+    pub class_id: i32,
+    pub section_count: i32,
+    pub class_name: String,
+    pub class_title: String,
+}
+
+/// `section_board_group_visible` (`section_list_display.c:2024-2027`).
+fn section_board_group_visible(session: &Session) -> bool {
+    session.privs.check_global(S_LIST) && session.privs.checklevel2(0)
+}
+
+/// `section_board_entry_visible` (`section_list_display.c:2029-2033`).
+fn section_board_entry_visible(session: &Session, entry: &SectionBoardEntry) -> bool {
+    session.privs.check_global(S_LIST) && session.privs.checklevel2(entry.read_user_level)
+}
+
+/// `section_board_entry_favor_visible` (`section_list_display.c:2035-2043`): the same `favor_section_filter`
+/// handler a `use_filter` menu runs, with the section's id in `priv` and its read level.
+fn section_board_entry_favor_visible(session: &Session, entry: &SectionBoardEntry) -> bool {
+    let item = MenuItem {
+        row: 0,
+        col: 0,
+        action: String::new(),
+        action_menu_id: None,
+        action_cmd: None,
+        submenu: false,
+        priv_mask: entry.sid,
+        level: entry.read_user_level,
+        name: String::new(),
+        text: String::new(),
+    };
+    MenuView::filter_allows(session, Action::FavorSectionFilter, &item)
+}
+
+/// `section_board_snapshot` (`section_list_display.c:2045-2182`). C's global read lock and per-section read locks
+/// have no counterpart under the port's single board lock: the whole walk runs under one
+/// board guard, which is the same consistency guarantee as the reload lock there.
+fn section_board_snapshot(
+    session: &Session,
+    filter: SectionBoardFilter,
+    class_id: i32,
+) -> Vec<SectionBoardEntry> {
+    let board = session.state.board();
+    let section_cnt = board.sections.len().min(MAX_SECTION);
+    let order_cnt = board.order_indexes.len().min(section_cnt);
+    let mut entries = Vec::new();
+
+    for &index in board.order_indexes.iter().take(order_cnt) {
+        if index >= section_cnt {
+            tracing::error!("Invalid section order index {index}");
+            continue;
+        }
+        let section = &board.sections[index];
+        if !section.enable {
+            continue;
+        }
+        if filter == SectionBoardFilter::Class && section.class_id != class_id {
+            continue;
+        }
+        let (class_name, class_title) = match board.class_find_by_id(section.class_id) {
+            Some(class) => (class.name.clone(), class.title.clone()),
+            None => (String::new(), String::new()),
+        };
+        let entry = SectionBoardEntry {
+            sid: section.sid as i32,
+            class_id: section.class_id,
+            section_sort_order: section.section_sort_order,
+            visible_article_count: section.visible_article_count,
+            read_user_level: section.read_user_level,
+            class_name,
+            class_title,
+            sname: section.sname.clone(),
+            stitle: section.stitle.clone(),
+            master_list: section.master_list.clone(),
+        };
+
+        let include = match filter {
+            SectionBoardFilter::Group => true,
+            SectionBoardFilter::All | SectionBoardFilter::Class => {
+                section_board_entry_visible(session, &entry)
+            }
+            SectionBoardFilter::Favor => section_board_entry_favor_visible(session, &entry),
+        };
+        if include {
+            entries.push(entry);
+        }
+    }
+
+    entries
+}
+
+/// `section_board_group_snapshot` (`section_list_display.c:2184-2232`): classes in the order their first section
+/// appears, each counting the enabled sections of its class.
+fn section_board_group_snapshot(session: &Session) -> Vec<SectionGroupEntry> {
+    let entries = section_board_snapshot(session, SectionBoardFilter::Group, 0);
+    let mut groups: Vec<SectionGroupEntry> = Vec::new();
+    for entry in entries {
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|group| group.class_id == entry.class_id)
+        {
+            group.section_count += 1;
+        } else {
+            groups.push(SectionGroupEntry {
+                class_id: entry.class_id,
+                section_count: 1,
+                class_name: entry.class_name,
+                class_title: entry.class_title,
+            });
+        }
+    }
+    groups
+}
+
+/// `ispace`? No: the C master trim uses `isspace` (`section_list_display.c:2257-2262`), so
+/// vertical tab counts too where [`char::is_ascii_whitespace`] leaves it out.
+fn is_c_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// `section_board_format_group` (`section_list_display.c:2234-2243`): `%6d ＋  %s%*s[%s]`, the name padded to 32
+/// **bytes** exactly as C's `strlen` does.
+pub fn section_board_format_group(group: &SectionGroupEntry) -> String {
+    let pad = 32usize.saturating_sub(group.class_name.len());
+    format!(
+        "{:>6} ＋  {}{}[{}]",
+        group.section_count,
+        group.class_name,
+        " ".repeat(pad),
+        group.class_title
+    )
+}
+
+/// `section_board_format_entry` (`section_list_display.c:2245-2288`): only the highest-ranked master is shown,
+/// the name padded to 20 bytes and the two Chinese columns measured in the widest width mode.
+pub fn section_board_format_entry(entry: &SectionBoardEntry) -> String {
+    let bytes = entry.master_list.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() && is_c_space(bytes[start]) {
+        start += 1;
+    }
+    let mut end = start;
+    while end < bytes.len() && !is_c_space(bytes[end]) {
+        end += 1;
+    }
+    let master = &entry.master_list[start..end];
+
+    let sname_pad = 20usize.saturating_sub(entry.sname.len());
+    let class_width =
+        text::display_width(entry.class_title.as_bytes(), true, text::WIDTH_MODE_WIDEST);
+    let stitle_width = text::display_width(entry.stitle.as_bytes(), true, text::WIDTH_MODE_WIDEST);
+    let tail = if master.is_empty() {
+        "诚征版主中"
+    } else {
+        master
+    };
+    format!(
+        "{:>6} ＋  {}{}[{}]{}{}{}{}",
+        entry.visible_article_count,
+        entry.sname,
+        " ".repeat(sname_pad),
+        entry.class_title,
+        " ".repeat(10usize.saturating_sub(class_width)),
+        entry.stitle,
+        " ".repeat(22usize.saturating_sub(stitle_width)),
+        tail
+    )
+}
+
+/// `section_board_draw_row` (`section_list_display.c:2290-2306`): `split_line` cuts the row to the columns left
+/// after column 2, the cursor goes in column 2 and the text starts in column 4.
+fn section_board_draw_row(term: &mut Terminal, row: usize, selected: bool, text: &str) {
+    let max_len = term.cols().saturating_sub(3).max(1);
+    let split = text::split_line(text.as_bytes(), max_len, false, term.width_mode());
+    let cut = split.bytes.min(text.len());
+    let line = String::from_utf8_lossy(&text.as_bytes()[..cut]).into_owned();
+
+    term.moveto(row, 2);
+    term.print(if selected { ">" } else { " " });
+    term.moveto(row, 4);
+    term.print(&line);
+}
+
+/// `section_board_draw_groups` (`section_list_display.c:2308-2322`).
+fn section_board_draw_groups(term: &mut Terminal, groups: &[SectionGroupEntry], item_pos: usize) {
+    let page_size = term.list_rows().max(1);
+    let page_start = (item_pos / page_size) * page_size;
+    let page_end = groups.len().min(page_start + page_size);
+
+    screen::clrline(term, 4, 3 + page_size);
+    for (i, group) in groups.iter().enumerate().take(page_end).skip(page_start) {
+        let text = section_board_format_group(group);
+        section_board_draw_row(term, 4 + (i - page_start), i == item_pos, &text);
+    }
+}
+
+/// `section_board_draw_entries` (`section_list_display.c:2324-2338`).
+fn section_board_draw_entries(term: &mut Terminal, entries: &[SectionBoardEntry], item_pos: usize) {
+    let page_size = term.list_rows().max(1);
+    let page_start = (item_pos / page_size) * page_size;
+    let page_end = entries.len().min(page_start + page_size);
+
+    screen::clrline(term, 4, 3 + page_size);
+    for (i, entry) in entries.iter().enumerate().take(page_end).skip(page_start) {
+        let text = section_board_format_entry(entry);
+        section_board_draw_row(term, 4 + (i - page_start), i == item_pos, &text);
+    }
+}
+
+/// `section_board_draw_screen` (`section_list_display.c:2340-2349`).
+fn section_board_draw_screen(
+    term: &mut Terminal,
+    session: &Session,
+    title: &str,
+    group_view: bool,
+) {
+    screen::clearscr(term);
+    screen::show_top(
+        term,
+        title,
+        &session.config.bbs_name,
+        "",
+        session.mail_notify_flags,
+    );
+    term.moveto(2, 0);
+    term.print(SECTION_BOARD_HINT);
+    term.moveto(3, 0);
+    term.print(if group_view {
+        SECTION_GROUP_HEADER
+    } else {
+        SECTION_BOARD_HEADER
+    });
+    screen::show_bottom(term, "", &session.username, session.login_tm);
+}
+
+/// `section_board_notice_empty` (`section_list_display.c:2351-2357`).
+async fn section_board_notice_empty(term: &mut Terminal) {
+    term.moveto(2, 0);
+    term.clrtoeol();
+    term.print("没有可选项");
+    screen::press_any_key(term).await;
+}
+
+/// `section_board_move_pos` (`section_list_display.c:2359-2402`): the cursor rules of the native section views,
+/// with the window's list rows passed in where C reads `screen_list_rows()`.
+pub fn section_board_move_pos(item_pos: i32, item_count: i32, ch: u32, page_size: i32) -> i32 {
+    let page_size = page_size.max(1);
+    if item_count <= 0 {
+        return 0;
+    }
+    let mut item_pos = item_pos;
+    if item_pos >= item_count {
+        item_pos = item_count - 1;
+    }
+    if item_pos < 0 {
+        item_pos = 0;
+    }
+
+    match ch {
+        KEY_HOME => 0,
+        KEY_DOLLAR | KEY_END => item_count - 1,
+        KEY_UP => {
+            if item_pos > 0 {
+                item_pos - 1
+            } else {
+                item_count - 1
+            }
+        }
+        KEY_DOWN => {
+            if item_pos + 1 < item_count {
+                item_pos + 1
+            } else {
+                0
+            }
+        }
+        KEY_CTRL_B | KEY_PGUP => {
+            let page_id = item_pos / page_size;
+            if page_id > 0 {
+                page_id * page_size - 1
+            } else {
+                item_count - 1
+            }
+        }
+        KEY_CTRL_F | KEY_SPACE | KEY_PGDN => {
+            let page_id = item_pos / page_size;
+            let page_count = (item_count + page_size - 1) / page_size;
+            if page_id + 1 < page_count {
+                (page_id + 1) * page_size
+            } else {
+                0
+            }
+        }
+        _ => item_pos,
+    }
+}
+
+/// `section_list_board_display` (`section_list_display.c:2404-2521`): the shared loop of the all-boards, class
+/// and favourites views. C's `void` answer is `()`; a snapshot error has no analogue because
+/// the snapshot runs under one board guard.
+async fn section_list_board_display(
+    term: &mut Terminal,
+    session: &mut Session,
+    filter: SectionBoardFilter,
+    class_id: i32,
+    title: &str,
+) {
+    let mut item_pos: i32 = 0;
+    let mut full_redraw = true;
+    let mut need_redraw = true;
+    let mut entries: Vec<SectionBoardEntry> = Vec::new();
+    let mut entry_count: i32 = 0;
+
+    while !session.state.is_exiting() {
+        if full_redraw || need_redraw {
+            entries = section_board_snapshot(session, filter, class_id);
+            entry_count = entries.len() as i32;
+            if entry_count == 0 {
+                section_board_notice_empty(term).await;
+                return;
+            }
+            if item_pos >= entry_count {
+                item_pos = entry_count - 1;
+            }
+            if item_pos < 0 {
+                item_pos = 0;
+            }
+            let pos = item_pos as usize;
+
+            if full_redraw {
+                section_board_draw_screen(term, session, title, false);
+                full_redraw = false;
+            }
+            section_board_draw_entries(term, &entries, pos);
+            let _ = term.flush().await;
+            need_redraw = false;
+        }
+
+        let ch = term.read_key(SELECT_KEY_TIMEOUT).await;
+        if ch != KEY_NULL && ch != KEY_TIMEOUT {
+            session.record_activity().await;
+        }
+
+        match ch {
+            KEY_NULL => return,
+            KEY_TIMEOUT => {
+                if session::now() - session.last_access_tm >= MAX_USER_IDLE_TIME as i64 {
+                    return;
+                }
+                continue;
+            }
+            KEY_ESC | KEY_LEFT | KEY_LOWER_E => return,
+            CR | KEY_RIGHT | KEY_R => {
+                let sname = entries[item_pos as usize].sname.clone();
+                list_section(term, session, &sname).await;
+                full_redraw = true;
+            }
+            KEY_LOWER_S | KEY_UPPER_S | KEY_SLASH => {
+                section_list_search(term, session).await;
+                full_redraw = true;
+            }
+            KEY_UP | KEY_DOWN | KEY_PGUP | KEY_PGDN | KEY_HOME | KEY_END | KEY_CTRL_B
+            | KEY_CTRL_F | KEY_SPACE | KEY_DOLLAR => {
+                let new_pos =
+                    section_board_move_pos(item_pos, entry_count, ch, term.list_rows() as i32);
+                if new_pos != item_pos {
+                    item_pos = new_pos;
+                    need_redraw = true;
+                }
+            }
+            KEY_RESIZE => {
+                if screen::screen_wait_min_size(term).await < 0 {
+                    return;
+                }
+                full_redraw = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `section_list_class_display` (`section_list_display.c:2523-2529`).
+async fn section_list_class_display(
+    term: &mut Terminal,
+    session: &mut Session,
+    class_id: i32,
+    class_title: &str,
+) {
+    let title = format!("[{class_title}]");
+    section_list_board_display(term, session, SectionBoardFilter::Class, class_id, &title).await;
+}
+
+/// `section_list_all_display` (`section_list_display.c:2531-2535`).
+pub async fn list_section_all(term: &mut Terminal, session: &mut Session) -> i32 {
+    section_list_board_display(term, session, SectionBoardFilter::All, 0, "[版块列表]").await;
+    0
+}
+
+/// `section_list_favor_display` (`section_list_display.c:2537-2541`).
+pub async fn list_section_favor(term: &mut Terminal, session: &mut Session) -> i32 {
+    section_list_board_display(term, session, SectionBoardFilter::Favor, 0, "[版块收藏]").await;
+    0
+}
+
+/// `section_list_group_display` (`section_list_display.c:2543-2663`): the category list that `@LIST_SECTION_GROUP`
+/// opens; a class opens the native all-boards view filtered to its class. `-1` is C's error
+/// return for a failed snapshot, which the port has no way to reach.
+pub async fn list_section_group(term: &mut Terminal, session: &mut Session) -> i32 {
+    let mut item_pos: i32 = 0;
+    let mut full_redraw = true;
+    let mut need_redraw = true;
+    let mut groups: Vec<SectionGroupEntry> = Vec::new();
+    let mut group_count: i32 = 0;
+
+    while !session.state.is_exiting() {
+        if full_redraw || need_redraw {
+            groups = section_board_group_snapshot(session);
+            group_count = if section_board_group_visible(session) {
+                groups.len() as i32
+            } else {
+                0
+            };
+            if group_count == 0 {
+                section_board_notice_empty(term).await;
+                return 0;
+            }
+            if item_pos >= group_count {
+                item_pos = group_count - 1;
+            }
+            if item_pos < 0 {
+                item_pos = 0;
+            }
+            let pos = item_pos as usize;
+
+            if full_redraw {
+                section_board_draw_screen(term, session, "[栏目列表]", true);
+                full_redraw = false;
+            }
+            section_board_draw_groups(term, &groups, pos);
+            let _ = term.flush().await;
+            need_redraw = false;
+        }
+
+        let ch = term.read_key(SELECT_KEY_TIMEOUT).await;
+        if ch != KEY_NULL && ch != KEY_TIMEOUT {
+            session.record_activity().await;
+        }
+
+        match ch {
+            KEY_NULL => return 0,
+            KEY_TIMEOUT => {
+                if session::now() - session.last_access_tm >= MAX_USER_IDLE_TIME as i64 {
+                    return 0;
+                }
+                continue;
+            }
+            KEY_ESC | KEY_LEFT | KEY_LOWER_E => return 0,
+            CR | KEY_RIGHT | KEY_R => {
+                let (class_id, class_title) = {
+                    let group = &groups[item_pos as usize];
+                    (group.class_id, group.class_title.clone())
+                };
+                section_list_class_display(term, session, class_id, &class_title).await;
+                full_redraw = true;
+            }
+            KEY_LOWER_S | KEY_UPPER_S | KEY_SLASH => {
+                section_list_search(term, session).await;
+                full_redraw = true;
+            }
+            KEY_UP | KEY_DOWN | KEY_PGUP | KEY_PGDN | KEY_HOME | KEY_END | KEY_CTRL_B
+            | KEY_CTRL_F | KEY_SPACE | KEY_DOLLAR => {
+                let new_pos =
+                    section_board_move_pos(item_pos, group_count, ch, term.list_rows() as i32);
+                if new_pos != item_pos {
+                    item_pos = new_pos;
+                    need_redraw = true;
+                }
+            }
+            KEY_RESIZE => {
+                if screen::screen_wait_min_size(term).await < 0 {
+                    return 0;
+                }
+                full_redraw = true;
+            }
+            _ => {}
+        }
+    }
+
+    0
+}
+
+/// `section_list_search_select` (`section_list_display.c:1830-1966`): type a section name prefix, get the grid of
+/// matches this user may read, and either keep typing, press Enter for the exact first match,
+/// or leave. `Ok(Some(name))` is C's `1`, `Ok(None)` its `0` (empty input, `ESC`, no match,
+/// the server leaving), `Err(())` its `-1` (the multiple-match prompt losing the client or
+/// timing out).
+pub async fn section_list_search_select(
+    term: &mut Terminal,
+    session: &mut Session,
+) -> Result<Option<String>, ()> {
+    let mut prefix: Vec<u8> = Vec::new();
+
+    screen::clearscr(term);
+
+    while !session.state.is_exiting() {
+        screen::clrline(term, 3, term.rows());
+        // C ignores `get_data`'s return value: a timeout or lost client leaves the previously
+        // typed prefix in place and the loop decides from it (empty -> cancel).
+        if let Some(typed) = screen::get_data(
+            term,
+            2,
+            1,
+            "查找版块: ",
+            &prefix,
+            SECTION_NAME_MAX_LEN + 1,
+            SECTION_NAME_MAX_LEN,
+            MAX_USER_IDLE_TIME,
+        )
+        .await
+        {
+            prefix = typed;
+        }
+        if prefix.is_empty() {
+            return Ok(None);
+        }
+
+        let prefix_str = String::from_utf8_lossy(&prefix).into_owned();
+        let valid = prefix.len() <= SECTION_NAME_MAX_LEN
+            && prefix
+                .iter()
+                .all(|&b| b.is_ascii_alphanumeric() || b == b'_');
+        if !valid {
+            term.moveto(3, 1);
+            term.clrtoeol();
+            term.print("版块名称格式非法");
+            screen::press_any_key(term).await;
+            continue;
+        }
+
+        screen::clrline(term, 3, term.rows());
+
+        let mut matches = {
+            let board = session.state.board();
+            board.query_section_info_by_name_prefix(&prefix_str, MAX_SECTION)
+        };
+        // Keep only the sections this user may read (`checkpriv(&BBS_priv, sid, S_LIST)`).
+        matches.retain(|(sid, _)| session.privs.checkpriv(*sid as i16, S_LIST));
+
+        let found = if matches.len() > 1 {
+            for (i, (_, name)) in matches.iter().take(SEARCH_MAX_DISPLAY).enumerate() {
+                term.moveto(
+                    4 + i / SEARCH_SECTIONS_PER_LINE,
+                    3 + i % SEARCH_SECTIONS_PER_LINE * (SECTION_NAME_MAX_LEN + 3),
+                );
+                term.print(name);
+            }
+            term.moveto(term.rows(), 1);
+            if matches.len() > SEARCH_MAX_DISPLAY {
+                term.print("还有更多...");
+            }
+            term.moveto(3, 1);
+            term.print("存在多个匹配的版块，按\x1b[1;33mEnter\x1b[m精确查找");
+            let _ = term.flush().await;
+
+            match term.read_key_wait(MAX_USER_IDLE_TIME).await {
+                KEY_NULL | KEY_TIMEOUT => return Err(()),
+                KEY_ESC => return Ok(None),
+                CR => matches[0].1.eq_ignore_ascii_case(&prefix_str),
+                ch => {
+                    if prefix.len() < SECTION_NAME_MAX_LEN
+                        && ch < 0x80
+                        && ((ch as u8).is_ascii_alphanumeric() || ch == b'_' as u32)
+                    {
+                        prefix.push(ch as u8);
+                    }
+                    continue;
+                }
+            }
+        } else {
+            !matches.is_empty()
+        };
+
+        screen::clrline(term, 3, term.rows());
+        if !found {
+            term.moveto(3, 1);
+            term.print("没有找到符合条件的版块");
+            screen::press_any_key(term).await;
+            return Ok(None);
+        }
+        return Ok(Some(matches[0].1.clone()));
+    }
+
+    Ok(None)
+}
+
+/// `section_list_search` (`section_list_display.c:1968-1980`): the prefix prompt, then the chosen board's article
+/// list. C returns the list's code; the only caller (`menu_control`) logs a negative one and
+/// redraws, and [`list_section`] already logs its own failure.
+pub fn section_list_search<'a>(
+    term: &'a mut Terminal,
+    session: &'a mut Session,
+) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+    Box::pin(async move {
+        match section_list_search_select(term, session).await {
+            Ok(Some(sname)) => list_section(term, session, &sname).await,
+            Ok(None) => {}
+            Err(()) => tracing::error!("section_list_search() error"),
+        }
+    })
 }
 
 #[cfg(test)]

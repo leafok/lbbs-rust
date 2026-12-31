@@ -881,9 +881,74 @@ fn the_action_names_are_the_bbs_cmd_table() {
         "the trie is case sensitive"
     );
     assert_eq!(Action::ListSection.name(), "LIST_SECTION");
+    assert_eq!(
+        Action::from_name("LIST_SECTION_GROUP"),
+        Some(Action::ListSectionGroup)
+    );
+    assert_eq!(
+        Action::from_name("LIST_SECTION_ALL"),
+        Some(Action::ListSectionAll)
+    );
+    assert_eq!(
+        Action::from_name("LIST_SECTION_FAVOR"),
+        Some(Action::ListSectionFavor)
+    );
     for (name, action) in Action::TABLE {
         assert_eq!(Action::from_name(name), Some(action));
         assert_eq!(action.name(), name);
+    }
+}
+
+/// `menu_allow_section_search` (`menu.c:1216-1226`): only the board-list screens whose hint
+/// line carries `[S]` turn `s`/`S` into the native section search.
+#[test]
+fn only_the_board_list_screens_answer_the_section_search_key() {
+    for screen in ["S_EGROUP", "S_BOARD", "S_EX_DIR"] {
+        assert!(menu_allows_section_search(screen), "{screen}");
+    }
+    for screen in ["S_MAIN", "S_LOGIN", "S_TOP10", "S_POST", ""] {
+        assert!(!menu_allows_section_search(screen), "{screen}");
+    }
+}
+
+/// `test_menu.c` #navigation: `s`/`S` answer `MenuFlow::SectionSearch` only on the three
+/// board-list screens, leave every other key path alone, and Ctrl-S is no longer an entry.
+#[tokio::test]
+async fn s_and_big_s_open_the_section_search_only_on_board_list_screens() {
+    for screen in ["S_MAIN", "S_BOARD", "S_EGROUP", "S_EX_DIR"] {
+        let data = format!(
+            "%{screen}\n%\n%menu TOP\nscreen 0, 0, {screen}\n\
+             @LIST_SECTION 4, 1, 0, 0, \"Intro\", \"(i)\"\n%\n"
+        );
+        let set = MenuSet::parse(data.as_bytes()).unwrap();
+        let (mut term, _client) = pair();
+        let mut nav = MenuNav::new(&set);
+        nav.draw(&mut term, &Levels::default()).await;
+        let allowed = menu_allows_section_search(screen);
+
+        for key in [b's' as u32, b'S' as u32] {
+            let flow = nav.control(&mut term, &Levels::default(), key).await;
+            if allowed {
+                assert_eq!(flow, MenuFlow::SectionSearch, "{screen} {key}");
+            } else {
+                assert_eq!(
+                    flow,
+                    MenuFlow::NoRedraw,
+                    "{screen} must not open the search on {key}"
+                );
+            }
+        }
+        assert_eq!(
+            nav.cursor(),
+            0,
+            "s/S never move the cursor, even where the search does not open ({screen})"
+        );
+        assert_eq!(
+            nav.control(&mut term, &Levels::default(), crate::term::key::ctrl(b'S'))
+                .await,
+            MenuFlow::NoRedraw,
+            "Ctrl-S no longer opens the section search ({screen})"
+        );
     }
 }
 
@@ -1066,7 +1131,7 @@ fn the_pools_stop_where_the_reference_caps_them() {
 
 #[test]
 fn a_deeper_nest_than_the_path_holds_refuses_the_jump() {
-    // C counts the level off `MAX_MENU_DEPTH` too (`menu.c:1277-1282`); the port refuses the
+    // C counts the level off `MAX_MENU_DEPTH` too (`menu.c:1301-1306`); the port refuses the
     // depth it cannot record the same way.
     let mut data = String::from("%S_ONE\n%\n");
     for depth in 0..=MAX_MENU_DEPTH {
@@ -1210,7 +1275,7 @@ fn parses_the_reference_menu_conf() {
 /// The second set the daemon loads, which `main.c:493-497` also refuses to start without:
 /// `LBBS_REF_TOP10=<C tree>/var/bbs_top_menu.conf`. The generated file as shipped is a
 /// title, a screen, and no items at all, which is why `show_top10_menu`
-/// (`menu_proc.c:372`) only enters its loop when `display_menu` answers 0.
+/// (`menu_proc.c:396`) only enters its loop when `display_menu` answers 0.
 #[tokio::test]
 #[ignore = "needs the C tree's generated top-ten menu config"]
 async fn parses_the_reference_top10_menu_conf() {

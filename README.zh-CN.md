@@ -65,7 +65,8 @@ for k in rsa ed25519 ecdsa; do ssh-keygen -t $k -f conf/ssh_host_${k}_key -N '' 
 
 使用默认 `leafok` 后端时，把三个生成工具放到 `bbsd` 旁边后先运行一次 `./bin/gen_top`、
 `./bin/gen_section_menu`、`./bin/gen_ex_list`，生成菜单与精华区树；每个都可带可选的 `[data-dir]` 参数
-（默认服务器根目录下的 `var/`）。使用 `backend phpbb` 时改为运行 `./bin/gen_section_menu_phpbb`；若设置了
+（默认服务器根目录下的 `var/`）。`gen_section_menu` 只生成精华区菜单及相关数据文件，版块列表直接读取
+内存池，无需预生成。使用 `backend phpbb` 时改为运行 `./bin/gen_section_menu_phpbb`；若设置了
 `phpbb_daemon`，还需启动 `./bin/phpbbd`，见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)。
 
 依赖数据库的测试需要手动开启，而且会改动真实数据库或文件：

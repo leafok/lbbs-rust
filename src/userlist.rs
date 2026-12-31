@@ -4,17 +4,17 @@
 //!
 //! Port of `src/user_list_display.c` and `src/user_list_view.c`, except for `user_list_search`
 //! (`user_list_display.c:359-380`), which lives in [`crate::userinfo`]: the screen
-//! `user_list_view_draw_screen` (`user_list_view.c:30-54`), the two row drawers
+//! `user_list_view_draw_screen` (`user_list_view.c:30-55`), the two row drawers
 //! `user_online_list_draw_items` (`user_list_display.c:36-127`) and `user_list_draw_items` (`:31-34`),
 //! the page query `user_list_view_query_page`
-//! (`user_list_view.c:345-362`), the key loop `user_list_view_select` (`user_list_view.c:159-334`)
+//! (`user_list_view.c:351-368`), the key loop `user_list_view_select` (`user_list_view.c:160-340`)
 //! and the driver `user_list_display` (`user_list_display.c:219-233`). The same function serves both menu items,
-//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:476-506`). A page is
+//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:500-530`). A page is
 //! `screen_list_rows()` rows, and a `KEY_RESIZE` rebuilds the grid around the selected user.
 //!
 //! The queries are already ported: [`crate::roster::Roster::page`] and
-//! [`crate::roster::OnlineList::page`] are `query_user_list` (`user_list.c:1123`) and
-//! `query_user_online_list` (`user_list.c:1179`), and their `page_count` accessors are `*p_page_count`.
+//! [`crate::roster::OnlineList::page`] are `query_user_list` (`user_list.c:1134`) and
+//! `query_user_online_list` (`user_list.c:1190`), and their `page_count` accessors are `*p_page_count`.
 //!
 //! # Deviations from C
 //!
@@ -23,7 +23,7 @@
 //!   its `-3` is a row drawer failing, which neither is: both `return 0` unconditionally.
 //!   [`crate::state::AppState::roster`] and [`crate::state::AppState::online`] are `Arc`s a
 //!   reader cannot fail to take and their rows come back owned, so the port has no failure of
-//!   either kind to report — and `menu_proc.c:476-506` drops the code into a `log_error` this
+//!   either kind to report — and `menu_proc.c:500-530` drops the code into a `log_error` this
 //!   module can never reach.
 //! * A `page_id` outside `[0, page_count)` is C's `-3` there, which abandons the screen in the
 //!   middle of its loop. The port reads it as no rows on the same page count
@@ -42,7 +42,7 @@
 //! * `user_online_update(NULL)` on each accepted key is [`Session::record_activity`], which is
 //!   what the rest of the port uses for the pair of `BBS_last_access_tm = time(NULL)` and the
 //!   refresh.
-//! * `REFRESH_LIST` and `CHANGE_PAGE` are one `case` body in C (`user_list_view.c:452-469`); the port keeps
+//! * `REFRESH_LIST` and `CHANGE_PAGE` are one `case` body in C (`user_list_view.c:458-475`); the port keeps
 //!   both names because the key that answers them is worth reading, and matches them together.
 //! * `%*s` of a negative width still pads, by the absolute value: an over-long nickname pushes
 //!   the columns right rather than pulling them left ([`crate::browse::padding`]).
@@ -80,6 +80,11 @@ const KEY_LOWER_S: u32 = b's' as u32;
 const KEY_LOWER_A: u32 = b'a' as u32;
 const KEY_LOWER_D: u32 = b'd' as u32;
 const KEY_LOWER_H: u32 = b'h' as u32;
+const KEY_LOWER_E: u32 = b'e' as u32;
+const KEY_LOWER_R: u32 = b'r' as u32;
+const KEY_LOWER_O: u32 = b'o' as u32;
+const KEY_LOWER_M: u32 = b'm' as u32;
+const KEY_SLASH: u32 = b'/' as u32;
 const KEY_CTRL_P: u32 = b'P' as u32 & 0x1f;
 
 /// `USER_LIST_VIEW_FLAG_*` (`include/user_list_view.h:141-146`).
@@ -137,12 +142,13 @@ impl ListMode {
 
 /// Row 2, the C pieces joined (`user_list_view.c:35-41`). The lookup key is added only for
 /// the two roster pages; the friend list keeps the same line without it.
-const KEY_HELP_PREFIX: &str = "返回[\x1b[1;32m←\x1b[0;37m,\x1b[1;32mESC\x1b[0;37m] 选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] \
-查看[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mENTER\x1b[0;37m] ";
-const KEY_HELP_SUFFIX: &str = "写信[\x1b[1;32mCtrl-P\x1b[0;37m] 加删好友[\x1b[1;32ma/d\x1b[0;37m] 帮助[\x1b[1;32mh\x1b[0;37m]\x1b[m";
-const KEY_HELP_SEARCH: &str = "查找[\x1b[1;32ms\x1b[0;37m] ";
+const KEY_HELP_PREFIX: &str = "离开[\x1b[1;32m←\x1b[0;37m,\x1b[1;32me\x1b[0;37m] 寄信[\x1b[1;32mm\x1b[0;37m] \
+加,减朋友[\x1b[1;32mo\x1b[0;37m,\x1b[1;32md\x1b[0;37m] 看说明档[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mr\x1b[0;37m] \
+选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] ";
+const KEY_HELP_SUFFIX: &str = "求救[\x1b[1;32mh\x1b[0;37m]\x1b[m";
+const KEY_HELP_SEARCH: &str = "查找[\x1b[1;32m/\x1b[0;37m] ";
 
-/// Row 3, the column titles (`user_list_view.c:44-51`). The friend page uses the registered layout.
+/// Row 3, the column titles (`user_list_view.c:45-52`). The friend page uses the registered layout.
 const ONLINE_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 在线时长 空闲   最后活动            \x1b[m";
 const REGISTERED_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 上次登陆距今    最后活动            \x1b[m";
 
@@ -152,7 +158,7 @@ enum ListCmd {
     Exit,
     ViewUser,
     ChangePage,
-    /// `REDRAW_SCREEN` (`user_list_view.c:304-305`), the `KEY_RESIZE` answer.
+    /// `REDRAW_SCREEN` (`user_list_view.c:310-311`), the `KEY_RESIZE` answer.
     RedrawScreen,
     RefreshList,
     ShowHelp,
@@ -184,7 +190,7 @@ enum Rows {
     Friends(Vec<UserInfo>),
 }
 
-/// `user_list_view_query_page` (`user_list_view.c:345-362`): one window-sized page, retried
+/// `user_list_view_query_page` (`user_list_view.c:351-368`): one window-sized page, retried
 /// on the last page when removed entries shortened the list.
 impl View {
     fn query(&mut self, session: &mut Session) {
@@ -242,7 +248,7 @@ impl View {
     }
 }
 
-/// `user_list_view_draw_screen` (`user_list_view.c:30-54`): clear, title, key line, columns.
+/// `user_list_view_draw_screen` (`user_list_view.c:30-55`): clear, title, key line, columns.
 fn draw_screen(term: &mut Terminal, session: &Session, mode: ListMode) {
     screen::clearscr(term);
     screen::show_top(
@@ -371,7 +377,7 @@ impl View {
                     tracing::debug!("KEY_NULL");
                     return ListCmd::Exit;
                 }
-                KEY_ESC | KEY_LEFT => return ListCmd::Exit,
+                KEY_ESC | KEY_LEFT | KEY_LOWER_E => return ListCmd::Exit,
                 KEY_TIMEOUT => {
                     if session::now() - session.last_access_tm >= MAX_USER_IDLE_TIME as i64 {
                         tracing::debug!("User input timeout");
@@ -379,7 +385,7 @@ impl View {
                     }
                     continue;
                 }
-                CR | KEY_RIGHT => {
+                CR | KEY_RIGHT | KEY_LOWER_R => {
                     if item_count > 0 {
                         return ListCmd::ViewUser;
                     }
@@ -394,7 +400,7 @@ impl View {
                     if self.selected <= 0 {
                         if self.page_id > 0 {
                             self.page_id -= 1;
-                            // `user_list_view.c:218-221`: the last row of the page above, one screen tall.
+                            // `user_list_view.c:221-224`: the last row of the page above, one screen tall.
                             self.selected = term.list_rows() as i32 - 1;
                         } else if matches!(ch, KEY_UP | KEY_LOWER_K) {
                             // Rotate to the tail of the list.
@@ -430,7 +436,7 @@ impl View {
                         self.selected += 1;
                     }
                 }
-                KEY_LOWER_A => {
+                KEY_LOWER_A | KEY_LOWER_O => {
                     if item_count > 0 || self.mode.flags().add_by_search {
                         return ListCmd::AddFriend;
                     }
@@ -440,12 +446,12 @@ impl View {
                         return ListCmd::DelFriend;
                     }
                 }
-                KEY_LOWER_S => {
+                KEY_LOWER_S | KEY_SLASH => {
                     if self.mode.flags().search {
                         return ListCmd::SearchUser;
                     }
                 }
-                KEY_CTRL_P => {
+                KEY_CTRL_P | KEY_LOWER_M => {
                     if item_count > 0 {
                         return ListCmd::ComposeMail;
                     }
@@ -484,7 +490,7 @@ impl View {
 }
 
 /// `user_list_display` (`user_list_display.c:219-233`), reached as `list_online_user` and
-/// `list_user` (`menu_proc.c:476-506`), which is the same call with the other layout.
+/// `list_user` (`menu_proc.c:500-530`), which is the same call with the other layout.
 pub async fn user_list_display(term: &mut Terminal, session: &mut Session, online_user: bool) {
     display_mode(
         term,
@@ -577,7 +583,7 @@ async fn display_mode(term: &mut Terminal, session: &mut Session, mode: ListMode
     }
 }
 
-/// `user_list_view.c:523-631`: add or remove the selected friend, or ask the username first
+/// `user_list_view.c:529-637`: add or remove the selected friend, or ask the username first
 /// on an empty friend page. The confirmation and notices are the view engine's.
 async fn change_friend(term: &mut Terminal, session: &mut Session, view: &mut View, add: bool) {
     if add && session.friend.slots_used() >= MAX_FRIEND_UID_BASE_CNT {
@@ -748,7 +754,7 @@ fn since_activity(duration: i64) -> String {
     }
 }
 
-/// The last activity of a registered user (`user_list_view.c:119-137`): the first online
+/// The last activity of a registered user (`user_list_view.c:120-138`): the first online
 /// session's action title, clipped to twenty cells.
 fn last_activity(state: &AppState, uid: i32, mode: impl Into<text::WidthMode>) -> String {
     let mode = mode.into();
@@ -766,7 +772,7 @@ fn last_activity(state: &AppState, uid: i32, mode: impl Into<text::WidthMode>) -
 }
 
 /// One registered user: the number, friend mark, two names, age of the last visit and the
-/// last activity (`user_list_view.c:141-153`).
+/// last activity (`user_list_view.c:142-154`).
 fn registered_line(
     number: i32,
     user: &UserInfo,
@@ -795,9 +801,9 @@ fn online_line(
     now: i64,
 ) -> String {
     let mode = mode.into();
-    // `p_action_title` (`:177-179`): the label of a known action, the raw code of one the
-    // dictionary does not know. [`crate::roster::OnlineList::load`] keeps no such row, so in
-    // the port the second arm is only the empty action, whose title `load` stores as `""`.
+    // `p_action_title` (`user_list_display.c:94-96`): the label of a known action, the raw code of one the
+    // dictionary does not know (kept with a NULL title since `a0b6199`), or the empty title a
+    // session that has not set an action yet carries.
     let title = match user.current_action_title {
         Some(title) => title,
         None => user.current_action.as_str(),
