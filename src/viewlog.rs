@@ -150,7 +150,7 @@ impl ViewLog {
 
     /// [`save_inc`](Self::save_inc) under whichever backend the daemon runs: the leafok
     /// table, or the phpBB worker's `view_log_save` — C attaches the worker by swapping
-    /// this log's `save_inc` pointer at session load (`backend_phpbb_login.c:410`).
+    /// this log's `save_inc` pointer at session load (`backend_phpbb_login.c:414`).
     pub async fn save_via(&self, via: LogBackend<'_>) -> Result<(), String> {
         match via {
             LogBackend::Db(db) => self

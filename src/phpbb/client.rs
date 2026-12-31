@@ -682,7 +682,7 @@ impl PhpbbClient {
                 Err(_) => return Err(set_err("worker_timeout", "daemon timed out")),
             }
 
-            // Fresh deadline for the read phase (`backend_phpbb_client.c:1209`).
+            // Fresh deadline for the read phase (`backend_phpbb_client.c:1211`).
             let read_deadline = Instant::now() + WORKER_TIMEOUT;
             let mut reader = LineReader::new();
             loop {

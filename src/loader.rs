@@ -990,7 +990,7 @@ impl Loader {
         self.initial_sync().await
     }
 
-    /// `backend_phpbb_loader_initial_sync` (`backend_phpbb_loader.c:943-970`): only the snapshot
+    /// `backend_phpbb_loader_initial_sync` (`backend_phpbb_loader.c:942-966`): only the snapshot
     /// refuses the start. Both user tables are refreshed after their clock has been set, the clock
     /// stays set whether the refresh worked, and a failure is one log line each.
     async fn phpbb_initial_sync(&mut self) -> Result<(), LoaderError> {
@@ -1221,7 +1221,7 @@ impl Loader {
         }
     }
 
-    /// `backend_phpbb_loader_poll` (`backend_phpbb_loader.c:972-998`), which is all the phpbb
+    /// `backend_phpbb_loader_poll` (`backend_phpbb_loader.c:968-998`), which is all the phpbb
     /// loader pass contains: the change drain and the two clock-gated user tables. The drain
     /// never asks for a section reload, so the pass has no config stage, and it has none of the
     /// leafok stages — no mail map, no article or op replay, no counters. The clocks advance
@@ -1263,7 +1263,7 @@ impl Loader {
         }
     }
 
-    /// `phpbb_loader_poll_changes`, gated by `backend_phpbb_loader.c:978`. The drain logs its own
+    /// `phpbb_loader_poll_changes`, gated by `backend_phpbb_loader.c:977`. The drain logs its own
     /// per-batch failures; what comes back here feeds only the caller's one line.
     async fn phpbb_poll_changes(&mut self) -> Result<(), LoaderError> {
         let phpbb = self
@@ -1376,7 +1376,7 @@ impl Loader {
     /// place, which the next pass tries again.
     pub async fn load_section_config(&self) -> Result<(), LoaderError> {
         if self.state.is_phpbb() {
-            // `backend_phpbb_loader_load_sections` (`backend_phpbb_loader.c:933-941`): the
+            // `backend_phpbb_loader_load_sections` (`backend_phpbb_loader.c:932-940`): the
             // `(void)update_gen_ex` flag means a phpbb pass never touches the digest menus.
             let client = self.phpbb_client()?;
             return crate::phpbb::loader::load_sections(client, &self.state)
