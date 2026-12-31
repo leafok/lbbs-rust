@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! Mirrors the seed section of `test_common.c:275` (`test_paths_seed`), the C tester added with
 //! the `--config-dir/--data-dir/--log-dir` round. Where C checks its global buffers after each
 //! `paths_init()`, the port checks the [`PathSet`] that `prepare` builds: the process global

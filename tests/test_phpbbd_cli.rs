@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! CLI and relocated-layout tests for the `phpbbd` and `gen_section_menu_phpbb` binaries.
 #![cfg(unix)]
 

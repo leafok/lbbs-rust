@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2003-2008, 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2003-2008, 2026-2027 Ling YE <leaflet@leafok.com> */
 //! phpBB snapshot/change projection into the article pool.
 //!
 //! Mirrors `utils/phpbb/backend_phpbb_loader.c`. Three port-wide deviations:

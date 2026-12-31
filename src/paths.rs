@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! Filesystem layout, mirroring the relocation tables of `src/common.c`
 //! (`config_file_paths` `:48`, `log_file_paths` `:59`, `data_dir_paths` `:69`,
 //! `data_screen_paths` `88`) and `paths_init()` (`364-443`).

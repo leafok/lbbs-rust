@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2004-2005, 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2004-2005, 2026-2027 Ling YE <leaflet@leafok.com> */
 //! The backend dispatch layer: which account/content store a running daemon uses and
 //! what each one offers.
 //!

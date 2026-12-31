@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2004-2005, 2025-2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2004-2005, 2025-2027 Ling YE <leaflet@leafok.com> */
 //! `phpbbd` — the standalone shared phpBB worker daemon (`utils/phpbb/phpbbd.c`).
 
 // A Unix-domain-socket daemon; on Windows the binary only reports that it is unavailable.

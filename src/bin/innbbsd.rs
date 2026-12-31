@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! `innbbsd` — the standalone NNTP bridge (`utils/innbbsd/innbbsd_main.c`).
 
 use std::process::ExitCode;
@@ -84,7 +84,7 @@ fn parse_args(args: &[String]) -> Result<Result<Opts, ExitCode>, ()> {
             }
             "-v" | "--version" => {
                 eprintln!("{}", app_info());
-                eprintln!("Copyright (C) 2003-2008, 2026  Ling YE <leaflet@leafok.com>");
+                eprintln!("Copyright (C) 2003-2008, 2026-2027  Ling YE <leaflet@leafok.com>");
                 return Ok(Err(ExitCode::SUCCESS));
             }
             "--check" => {

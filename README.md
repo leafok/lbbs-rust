@@ -162,7 +162,7 @@ When something looks different from C, read the module's header comment first.
 
 ## Copyright
 
-Copyright (C) 2026 Ling YE <leaflet@leafok.com>
+Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com>
 
 ## License
 

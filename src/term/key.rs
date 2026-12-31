@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! Terminal key codes, values identical to `enum io_key_t` in `include/io.h`.
 //!
 //! Kept as integer constants rather than a Rust enum so ported call sites read like the

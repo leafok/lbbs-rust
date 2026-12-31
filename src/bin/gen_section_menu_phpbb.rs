@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! `gen_section_menu_phpbb` — `php utils/bin/gen_section_menu_phpbb.php` as a binary:
 //! `conf/menu.conf` plus the phpBB categories and forums reported by the connector
 //! worker, written as `var/menu_merged.conf` and the empty TOP10 placeholders.

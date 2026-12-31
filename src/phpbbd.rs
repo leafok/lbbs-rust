@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2004-2005, 2025-2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2004-2005, 2025-2027 Ling YE <leaflet@leafok.com> */
 //! `phpbbd` — the shared multi-process phpBB worker daemon (`utils/phpbb/phpbbd.c`).
 //!
 //! The daemon owns a pool of persistent `lbbs-worker.php` processes and serves one

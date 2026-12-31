@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2003-2008, 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2003-2008, 2026-2027 Ling YE <leaflet@leafok.com> */
 //! The phpBB connector client: newline-delimited JSON against `lbbs-worker.php`.
 //!
 //! Mirrors `utils/phpbb/backend_phpbb_client.c`. Every exchange is one request

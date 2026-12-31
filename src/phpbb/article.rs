@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2004-2005, 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2004-2005, 2026-2027 Ling YE <leaflet@leafok.com> */
 //! phpBB article operations.
 //!
 //! Mirrors `utils/phpbb/backend_phpbb_article.c`. C reads `BBS_priv.uid` and

@@ -150,7 +150,7 @@ NNTP 桥模块，`src/bin/` 放可执行文件入口，测试在 `tests/` 下按
 
 ## 版权信息
 
-Copyright (C) 2026 Ling YE <leaflet@leafok.com>
+Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com>
 
 ## 许可证
 

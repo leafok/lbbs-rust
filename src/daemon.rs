@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! Command line, daemonization and server-root derivation, mirroring `src/main.c` and
 //! `init_daemon()` from `src/init.c`.
 //!
@@ -252,7 +252,7 @@ pub fn app_info() -> String {
 
 /// `COPYRIGHT_INFO` (`common.c:35-39`), reproduced with the original author line kept.
 pub const COPYRIGHT_INFO: &str = concat!(
-    "Copyright (C) 2004-2005, 2025-2026  Ling YE <leaflet@leafok.com>\n",
+    "Copyright (C) 2004-2005, 2025-2027  Ling YE <leaflet@leafok.com>\n",
     "This program comes with ABSOLUTELY NO WARRANTY.\n",
     "This is free software, and you are welcome to redistribute it \n",
     "under certain conditions; see the GNU General Public License \n",

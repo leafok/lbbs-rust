@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2004-2005, 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2004-2005, 2026-2027 Ling YE <leaflet@leafok.com> */
 //! phpBB account login, per-session online state and the log plumbing around them.
 //!
 //! Mirrors `utils/phpbb/backend_phpbb_login.c`. C keeps its online row state in

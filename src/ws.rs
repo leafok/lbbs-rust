@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! WebSocket transport (RFC 6455), server side only — port of `src/ws.c`.
 //!
 //! The BBS still writes and reads one byte stream; this module turns it into binary frames and

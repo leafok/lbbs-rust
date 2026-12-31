@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! The full-screen text editor, ported from `src/editor.c`.
 //!
 //! C keeps two views of the same text: the *data lines* it edits in place and the *display

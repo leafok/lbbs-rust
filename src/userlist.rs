@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2026-2027 Ling YE <leaflet@leafok.com> */
 //! The two roster pages: who is on now, and who ever registered.
 //!
 //! Port of `src/user_list_display.c` and `src/user_list_view.c`, except for `user_list_search`

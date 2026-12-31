@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2003-2008, 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2003-2008, 2026-2027 Ling YE <leaflet@leafok.com> */
 //! The phpBB bridge: everything under the C `utils/phpbb/` directory.
 //!
 //! * [`client`] — the worker line protocol (`utils/phpbb/backend_phpbb_client.c`).

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2004-2005, 2026 Ling YE <leaflet@leafok.com> */
+/* Copyright (C) 2004-2005, 2026-2027 Ling YE <leaflet@leafok.com> */
 //! phpBB stored `post_text` → BBCode → LML.
 //!
 //! Mirrors `utils/phpbb/backend_phpbb_text.c`.
