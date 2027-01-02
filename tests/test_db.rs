@@ -25,7 +25,8 @@ fn the_session_reproduces_the_c_client_settings() {
     assert_eq!(options.get_charset(), WIRE_CHARSET);
     assert_eq!(options.get_collation(), None);
     // `db_use_tls` defaults off, so the C client requests SSL_MODE_DISABLED regardless of
-    // whether a CA certificate file exists.
+    // whether a CA certificate file exists (and on MariaDB Connector/C clears the default
+    // certificate verification for the same case, `database.c` since v1.16.1).
     assert!(matches!(options.get_ssl_mode(), MySqlSslMode::Disabled));
 
     let mut tls = db_config();

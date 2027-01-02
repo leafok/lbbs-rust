@@ -76,8 +76,13 @@ pub struct Db {
 }
 
 impl Db {
-    /// `connect_db()`: the C client asks for the server's default port and, since
-    /// `conf/ca_cert.pem` exists on the live host, for `SSL_MODE_VERIFY_CA`.
+    /// `connect_db()` (`database.c`): the C client asks for the server's default port.
+    /// `db_use_tls` off (the default) selects `SSL_MODE_DISABLED`; on selects
+    /// `SSL_MODE_VERIFY_CA` when `conf/ca_cert.pem` exists and `SSL_MODE_PREFERRED`
+    /// otherwise. MariaDB Connector/C >= 3.4 verifies the server certificate even when
+    /// TLS is off, so the C client also clears `MYSQL_OPT_SSL_VERIFY_SERVER_CERT` for
+    /// `db_use_tls 0` (`database.c`, since v1.16.1); `MySqlSslMode::Disabled` sends no
+    /// TLS request at all, the same outcome.
     ///
     /// sqlx appends `PIPES_AS_CONCAT,NO_ENGINE_SUBSTITUTION` to `@@sql_mode` by default. The
     /// C client never touched `sql_mode`, so both are switched off to leave the session on
