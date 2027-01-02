@@ -52,7 +52,7 @@ fn the_deadline_is_the_accounts_own_lifetime_in_days() {
     assert!(!is_dead(365, day, 10_000 * day), "365 is an immortal life");
 }
 
-/// `backend_leafok_login.c:869`, since `d373719`: a `NULL last_login_dt` arrives as `0`, and `0` is the
+/// `backend_leafok_login.c:870`, since `d373719`: a `NULL last_login_dt` arrives as `0`, and `0` is the
 /// account that has never signed in rather than one that signed in at the epoch. It is asked
 /// to accept the agreement instead of being buried.
 #[test]
@@ -81,7 +81,7 @@ fn a_missing_agreement_file_acts_like_an_old_epoch() {
 
 #[tokio::test]
 async fn a_malformed_pair_is_refused_before_any_query() {
-    // The format test (`backend_leafok_login.c:197-220`) comes first, so this path never reaches the
+    // The format test (`backend_leafok_login.c:198-221`) comes first, so this path never reaches the
     // database — the unreachable handle in `offline_session` stays untouched.
     let (mut client, server) = crate::term::Pipe::new();
     let mut term = Terminal::new(crate::term::ByteIo::Pipe(server));

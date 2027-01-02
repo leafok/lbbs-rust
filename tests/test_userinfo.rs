@@ -362,7 +362,7 @@ async fn typing_a_prefix_narrows_the_grid_and_enter_opens_the_profile() {
 
     assert!(screen.contains("查找谁: "), "{screen}");
     assert!(
-        screen.contains("存在多个匹配的用户，请继续输入或按\x1b[1;33mEnter\x1b[m选择"),
+        screen.contains("存在多个匹配的用户，请继续输入或按\x1b[1;33mEnter\x1b[m选择第一个"),
         "{screen}"
     );
     // Five names a line: column 3, then 3 + 12 + 3, from row 4 down.
@@ -378,16 +378,20 @@ async fn typing_a_prefix_narrows_the_grid_and_enter_opens_the_profile() {
 }
 
 #[tokio::test]
-async fn enter_on_multiple_matches_keeps_editing() {
+async fn enter_on_multiple_matches_selects_the_first() {
     let (mut term, client) = pair();
     let mut session = session_with(roster(), OnlineList::default());
 
-    let typed = feed(client, &[b"bo", b"\r", b"\x1b"]);
+    // "bo" matches Bob, bobby and bobsled; Enter opens the first one directly.
+    let typed = feed(client, &[b"bo", b"\r", b"q"]);
     user_list_search(&mut term, &mut session).await;
     let screen = screen_text(typed.await.unwrap());
 
-    assert!(screen.contains("存在多个匹配的用户"), "{screen}");
-    assert!(!screen.contains("上站 ["), "no profile follows: {screen}");
+    assert!(
+        screen.contains("存在多个匹配的用户，请继续输入或按\x1b[1;33mEnter\x1b[m选择第一个"),
+        "{screen}"
+    );
+    assert!(screen.contains("Bob (昵称) 上站 [7]"), "{screen}");
 }
 
 #[tokio::test]

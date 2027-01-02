@@ -92,8 +92,7 @@ async fn the_favourites_filter_reads_the_board_number_out_of_the_priv_field() {
     session.privs = UserPriv::new(7);
     assert!(!session.filter_allows(Action::FavorSectionFilter, &favorite));
 
-    let (s_priv, _) = session.privs.getpriv(27);
-    session.privs.setpriv(27, s_priv, true).unwrap();
+    session.section_favor = crate::section_favor::SectionFavor::from_base(7, vec![27]);
     assert!(session.filter_allows(Action::FavorSectionFilter, &favorite));
 
     // The filter still honours the level column.

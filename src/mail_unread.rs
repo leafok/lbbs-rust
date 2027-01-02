@@ -6,14 +6,14 @@
 //! (`mail_unread.c:353`) and replays it incrementally on every pass
 //! (`mail_unread.c:451`), keyed by the recipient's uid with one maximum `MID` per
 //! `type` value (`private`, `reply`, `sysop`). A session compares the three maxima against the
-//! watermarks it took at login (`backend_leafok_login.c:373`) and, when one is higher, the top row blinks
+//! watermarks it took at login (`backend_leafok_login.c:374`) and, when one is higher, the top row blinks
 //! `[有新的信件]` or `[有新的文章回复]`.
 //!
 //! # Deviations from C
 //!
 //! * The POSIX-shm pool (`mail_unread.c:44-53`), its `generation`/`index_seq` seqlock
 //!   (`mail_unread.c:116-127`, `mail_unread.c:515-586`) and the slot-index cache with its
-//!   three retry rounds (`backend_leafok_login.c:696-806`) all exist because the C sessions are separate
+//!   three retry rounds (`backend_leafok_login.c:697-807`) all exist because the C sessions are separate
 //!   processes reading a segment the loader process rewrites in place. Here both sides share one
 //!   address space, so the map is a [`MailUnreadMap`] behind the `Arc` swap
 //!   [`crate::state::AppState`] already uses for the roster: one clone is the stable read the

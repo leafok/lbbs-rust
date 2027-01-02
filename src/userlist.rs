@@ -3,13 +3,13 @@
 //! The two roster pages: who is on now, and who ever registered.
 //!
 //! Port of `src/user_list_display.c` and `src/user_list_view.c`, except for `user_list_search`
-//! (`user_list_display.c:396-417`), which lives in [`crate::userinfo`]: the screen
+//! (`user_list_display.c:393-414`), which lives in [`crate::userinfo`]: the screen
 //! `user_list_view_draw_screen` (`user_list_view.c:30-55`), the two row drawers
 //! `user_online_list_draw_items` (`user_list_display.c:36-127`) and `user_list_draw_items` (`:31-34`),
 //! the page query `user_list_view_query_page`
 //! (`user_list_view.c:354-371`), the key loop `user_list_view_select` (`user_list_view.c:160-343`)
 //! and the driver `user_list_display` (`user_list_display.c:228-242`). The same function serves both menu items,
-//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:514-544`). A page is
+//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:515-545`). A page is
 //! `screen_list_rows()` rows, and a `KEY_RESIZE` rebuilds the grid around the selected user.
 //!
 //! The queries are already ported: [`crate::roster::Roster::page`] and
@@ -23,7 +23,7 @@
 //!   its `-3` is a row drawer failing, which neither is: both `return 0` unconditionally.
 //!   [`crate::state::AppState::roster`] and [`crate::state::AppState::online`] are `Arc`s a
 //!   reader cannot fail to take and their rows come back owned, so the port has no failure of
-//!   either kind to report — and `menu_proc.c:514-544` drops the code into a `log_error` this
+//!   either kind to report — and `menu_proc.c:515-545` drops the code into a `log_error` this
 //!   module can never reach.
 //! * A `page_id` outside `[0, page_count)` is C's `-3` there, which abandons the screen in the
 //!   middle of its loop. The port reads it as no rows on the same page count
@@ -638,7 +638,7 @@ fn valid_username_search(buffer: &[u8]) -> bool {
 }
 
 /// `user_list_display` (`user_list_display.c:228-242`), reached as `list_online_user` and
-/// `list_user` (`menu_proc.c:514-544`), which is the same call with the other layout.
+/// `list_user` (`menu_proc.c:515-545`), which is the same call with the other layout.
 pub async fn user_list_display(term: &mut Terminal, session: &mut Session, online_user: bool) {
     display_mode(
         term,

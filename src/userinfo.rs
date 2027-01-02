@@ -3,15 +3,15 @@
 //! One user's profile screen, and the search that reaches it.
 //!
 //! Port of `src/user_info_display.c` (192 lines) and of `user_list_search`
-//! (`src/user_list_display.c:396-422`), plus the attribute tables of `src/bbs.c` that the
+//! (`src/user_list_display.c:393-419`), plus the attribute tables of `src/bbs.c` that the
 //! profile is the only reader of: `astro_dates` `90-92` and `astro_names` `93-95`,
 //! `BBS_user_level_points` `96-113` and `BBS_user_level_names` `115-132`, with the lookups
 //! `get_astro_name` `136-148`, `get_user_level` `150-183` and `get_user_level_name`
 //! `185-188`.
 //!
 //! Both screens are reached from the board list: `Ctrl-A` shows the author of the row under
-//! the cursor (`section_list_display.c:1412-1438`) and `u` opens the search
-//! (`section_list_display.c:1753-1760`), which ends in the same profile screen. Both are
+//! the cursor (`section_list_display.c:1413-1439`) and `u` opens the search
+//! (`section_list_display.c:1754-1761`), which ends in the same profile screen. Both are
 //! reached from the two roster pages too, where the keys are `Enter` and `/` (or `s`)
 //! ([`crate::userlist`]).
 //!
@@ -22,17 +22,17 @@
 //!
 //! * C hands its callers a return code per failure (`-1` for a `NULL` row, `-2` for a lost
 //!   user, `-3` for a failed profile screen) and both callers drop it: `user_list_search`'s
-//!   value is discarded at `section_list_display.c:1781` and `user_info_display`'s at
+//!   value is discarded at `section_list_display.c:1782` and `user_info_display`'s at
 //!   `1439-1441`, where only the `log_error` survives. The port returns nothing and logs in
 //!   place. The `NULL` row is a `&UserInfo` here, so that branch has no input.
 //! * `query_user_info_by_uid` copies the introduction into the caller's
 //!   `char user_intro[BBS_user_intro_max_len + 1]` and points `USER_INFO::intro` at it, so
 //!   `user_list_search` runs a second query after the prefix search to get one
-//!   (`user_list_display.c:410-414`). [`crate::roster::UserInfo`] carries `intro` with the row,
+//!   (`user_list_display.c:407-411`). [`crate::roster::UserInfo`] carries `intro` with the row,
 //!   so the second query — and the `-2` for a user who vanished between the two — has no
 //!   counterpart. Likewise `query_user_online_info_by_uid`'s `-2`/`-1`, which are the shared
 //!   memory lock: [`crate::state::AppState::online`] is an `Arc` a reader cannot fail to take.
-//! * `search_select` is the v1.16 live prefix picker (`user_list_display.c:254-422`): each
+//! * `search_select` is the v1.16 live prefix picker (`user_list_display.c:254-390`): each
 //!   key updates the match grid through `str_input_ex`'s callback and the search ends when the
 //!   callback answers 0. A timeout or lost client is C's `-1` without a stale re-query, because
 //!   the port's callback API returns `None` straight out of the input loop.
@@ -382,7 +382,7 @@ impl PagerHooks for ProfileHooks<'_> {
     }
 }
 
-/// `user_list_search_select` (`user_list_display.c:357-422`, v1.16): type a prefix, watch the
+/// `user_list_search_select` (`user_list_display.c:354-390`, v1.16): type a prefix, watch the
 /// grid of matching names update on every key, and press Enter to open the first match.
 ///
 /// `Ok(Some(uid))` is C's `1`, `Ok(None)` its `0` (an empty buffer, `ESC`, or a single match
@@ -451,15 +451,17 @@ pub async fn search_select(term: &mut Terminal, session: &mut Session) -> Result
                         term.print("还有更多...");
                     }
                     term.moveto(3, 1);
-                    if matches.len() > 1 {
-                        term.print("存在多个匹配的用户，请继续输入或按\x1b[1;33mEnter\x1b[m选择");
-                    } else if key == CR {
+                    if key == CR {
                         selected_uid = Some(matches[0].uid);
                         let col = 1
                             + term.width(USER_SEARCH_PROMPT.as_bytes(), true)
                             + term.width(buffer, true);
                         term.moveto(2, col);
                         return false;
+                    } else if matches.len() > 1 {
+                        term.print(
+                            "存在多个匹配的用户，请继续输入或按\x1b[1;33mEnter\x1b[m选择第一个",
+                        );
                     } else {
                         term.print(&format!(
                             "匹配到用户: {}，按\x1b[1;33mEnter\x1b[m选择",
@@ -489,10 +491,10 @@ pub async fn search_select(term: &mut Terminal, session: &mut Session) -> Result
     }
 }
 
-/// `user_list_search` (`user_list_display.c:396`): the selection, then the profile of whoever
+/// `user_list_search` (`user_list_display.c:393`): the selection, then the profile of whoever
 /// was picked. C's `ret != 1` early return, its `-2` for a user the second query lost and its
 /// `-3` for a failed profile screen are all invisible here — the only caller
-/// (`section_list_display.c:1754`) discards the value and the port has no third failure mode.
+/// (`section_list_display.c:1755`) discards the value and the port has no third failure mode.
 pub async fn user_list_search(term: &mut Terminal, session: &mut Session) {
     let Ok(Some(uid)) = search_select(term, session).await else {
         return;

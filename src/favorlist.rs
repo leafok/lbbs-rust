@@ -5,7 +5,7 @@
 //! Port of `src/article_favor_display.c` — the screen `article_favor_draw_screen` (`39`),
 //! the rows `article_favor_draw_items` (`:83`), the key loop `article_favor_select`
 //! (`:169`) and the driver `article_favor_display` (`329`) — reached from the top
-//! menu's `FAVOR_TOPIC` item (`menu_proc.c:499-512`), which is the name the C table gives it
+//! menu's `FAVOR_TOPIC` item (`menu_proc.c:500-513`), which is the name the C table gives it
 //! while the file it lives in says "favor articles".
 //!
 //! The star table is [`crate::favorlog`]; this module only reads it, plus the one write the
@@ -546,7 +546,7 @@ fn row_line(
     )
 }
 
-/// `article_favor_display` (`:323`), reached as `favor_topic` (`menu_proc.c:499-512`), which
+/// `article_favor_display` (`:323`), reached as `favor_topic` (`menu_proc.c:500-513`), which
 /// drops the return code into a `log_error` and asks for a redraw either way. The `param` the
 /// menu hands the item is discarded by C and so by the port.
 pub async fn article_favor_display(term: &mut Terminal, session: &mut Session) {

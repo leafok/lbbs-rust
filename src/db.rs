@@ -460,8 +460,8 @@ pub struct OnlineRow {
     pub last_tm: Option<i64>,
 }
 
-/// `load_user_info` (`backend_leafok_login.c:821-841`). All five columns answer `NULL` in the schema, which is what
-/// the five `row[i] == NULL` tests of `backend_leafok_login.c:518-527` are for.
+/// `load_user_info` (`backend_leafok_login.c:822-842`). All five columns answer `NULL` in the schema, which is what
+/// the five `row[i] == NULL` tests of `backend_leafok_login.c:519-528` are for.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PubInfoRow {
     #[sqlx(rename = "life")]
@@ -474,7 +474,7 @@ pub struct PubInfoRow {
     pub exp: Option<i32>,
     #[sqlx(rename = "nickname")]
     pub nickname: Option<String>,
-    /// `user_pubinfo.visit_count` (`backend_leafok_login.c:828`, v1.16).
+    /// `user_pubinfo.visit_count` (`backend_leafok_login.c:829`, v1.16).
     #[sqlx(rename = "visit_count")]
     pub visit_count: Option<i32>,
 }
@@ -534,7 +534,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// `user_online_login`: insert, and the caller deletes on logout (`backend_leafok_login.c:621`).
+    /// `user_online_login`: insert, and the caller deletes on logout (`backend_leafok_login.c:622`).
     pub async fn online_login(&self, sid: &str, uid: i32, ip: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO user_online(SID, UID, ip, current_action, login_tm, last_tm)
@@ -560,7 +560,7 @@ impl Db {
     ///
     /// Most callers pass a section name, which is text a user picked when the section was
     /// created, so C concatenates it into the statement after `db_escape_string`
-    /// (`backend_leafok_login.c:629-637`); a bound parameter is the same guarantee with no buffer to size.
+    /// (`backend_leafok_login.c:630-638`); a bound parameter is the same guarantee with no buffer to size.
     pub async fn online_action(&self, sid: &str, action: &str) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_online SET current_action = ?, last_tm = NOW() WHERE SID = ?")
             .bind(action)
@@ -570,7 +570,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// The logout bookkeeping (`backend_leafok_login.c:981`): one exp per 300 seconds online, capped at
+    /// The logout bookkeeping (`backend_leafok_login.c:982`): one exp per 300 seconds online, capped at
     /// 288, computed by the server from the two timestamps.
     pub async fn online_logout(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query(
@@ -586,7 +586,7 @@ impl Db {
 }
 
 // ---------------------------------------------------------------------------
-// Login: `backend_leafok_login.c:197-453`
+// Login: `backend_leafok_login.c:198-454`
 // ---------------------------------------------------------------------------
 
 /// The row `check_user` looks for (`:381`). The password is hashed by the server, so the
@@ -667,7 +667,7 @@ pub async fn find_account(
     .await
 }
 
-/// `backend_leafok_login.c:640-655` (v1.16): the address of this account's latest earlier
+/// `backend_leafok_login.c:641-656` (v1.16): the address of this account's latest earlier
 /// login, read before the new row is inserted.
 pub async fn previous_login_ip(
     tx: &mut Transaction<'_, MySql>,
@@ -718,7 +718,7 @@ pub async fn record_login_error(
 }
 
 impl Db {
-    /// `backend_leafok_login.c:772`, run after the login transaction has committed.
+    /// `backend_leafok_login.c:773`, run after the login transaction has committed.
     pub async fn mark_login(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_pubinfo SET visit_count = visit_count + 1, last_login_dt = NOW() WHERE UID = ?")
             .bind(uid)
@@ -729,10 +729,10 @@ impl Db {
 }
 
 // ---------------------------------------------------------------------------
-// Privileges: `user_priv.c:141-335`
+// Privileges: `user_priv.c:131-298`
 // ---------------------------------------------------------------------------
 
-/// The `verified` gate on posting and mailing (`:161`). No row means the account is not
+/// The `verified` gate on posting and mailing (`user_priv.c:153`). No row means the account is not
 /// verified, which is what clears the bits.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct UserFlagsRow {
@@ -815,18 +815,6 @@ impl Db {
         .fetch_all(&self.pool)
         .await
         .map(|rows| rows.into_iter().filter_map(|r| r.try_get("SID").ok()).collect())
-    }
-
-    pub async fn favorite_sids(&self, uid: i32) -> Result<Vec<i16>, sqlx::Error> {
-        sqlx::query("SELECT SID FROM section_favorite WHERE UID = ?")
-            .bind(uid)
-            .fetch_all(&self.pool)
-            .await
-            .map(|rows| {
-                rows.into_iter()
-                    .filter_map(|r| r.try_get("SID").ok())
-                    .collect()
-            })
     }
 
     /// `article_view_log_load` (`article_view_log.c:60-63`): every thread this reader has
@@ -1854,7 +1842,7 @@ impl Db {
         .await
     }
 
-    /// `user_mail_watermark_load` (`backend_leafok_login.c:373-434`): the newest letter of each tracked type, which
+    /// `user_mail_watermark_load` (`backend_leafok_login.c:374-435`): the newest letter of each tracked type, which
     /// a session compares against [`crate::mail_unread`] to decide whether the top row blinks. Only
     /// a row that is not unread, or that is deleted, advances a maximum — an unread newest letter is
     /// exactly the one the reader has not seen, which the shared map reports instead.
@@ -1990,7 +1978,7 @@ pub struct MailMessageRow {
     pub to_nickname: Option<String>,
 }
 
-/// One row of `user_mail_watermark_load` (`backend_leafok_login.c:373-434`).
+/// One row of `user_mail_watermark_load` (`backend_leafok_login.c:374-435`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct MailWatermarkRow {
     #[sqlx(rename = "type")]

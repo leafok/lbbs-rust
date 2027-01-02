@@ -12,10 +12,10 @@
 //! # Deviations from C
 //!
 //! * `user_online.SID` is `Telnet_Process_<n>` with a per-connection number instead of
-//!   `getpid()` (`backend_leafok_login.c:954`), because one process serves every session. The prefix stays
+//!   `getpid()` (`backend_leafok_login.c:955`), because one process serves every session. The prefix stays
 //!   so the web application's online list keeps recognising the row.
 //! * `check_user` pushes the user's timezone into the process with `setenv("TZ", …)` plus
-//!   `tzset()` (`backend_leafok_login.c:797-804`). That is a process-wide mutation, so the port records
+//!   `tzset()` (`backend_leafok_login.c:798-805`). That is a process-wide mutation, so the port records
 //!   [`Session::user_tz`] and leaves the environment alone; timestamps keep coming out in
 //!   the server's zone.
 //! * `BBS_update_eula` was a global set in two places and read in one. It is a field here,
@@ -40,6 +40,7 @@ use crate::paths::{
 };
 use crate::privilege::{P_MAN_S, UserPriv};
 use crate::screen::{self, DisplayCtx, PagerHooks};
+use crate::section_favor::SectionFavor;
 use crate::state::AppState;
 use crate::term::Terminal;
 use crate::term::key::KEY_NULL;
@@ -109,7 +110,7 @@ pub struct Session {
     /// `BBS_register_pending` (`user_register.c:78`): the SSH username `new` asked for the
     /// registration form; the transport accepted any password.
     pub register_pending: bool,
-    /// `temp_passwd_pending` (`backend_leafok_login.c:46`): the account signed in with its temporary
+    /// `temp_passwd_pending` (`backend_leafok_login.c:47`): the account signed in with its temporary
     /// password and must choose a new one before the session starts.
     pub temp_password_pending: bool,
     pub temp_password_username: String,
@@ -135,10 +136,14 @@ pub struct Session {
     pub view_log: ViewLog,
     /// `BBS_article_favor` (`article_favor.c:21`): the same shape for the starred threads.
     pub favor: FavorLog,
+    /// `BBS_section_favor` (`section_favor.c:19`, v1.16.1): the saved favorite boards plus
+    /// this session's toggles, loaded between the article favorite and friend logs and
+    /// flushed in the same order at logout.
+    pub section_favor: SectionFavor,
     /// `BBS_user_friend` (`user_friend.c:21`): the saved friend uids plus this session's
-    /// toggles, loaded with the two logs above and flushed with them at logout.
+    /// toggles, loaded with the three logs above and flushed with them at logout.
     pub friend: FriendLog,
-    /// `section_aid_locations` (`section_list_display.c:50`): where this reader was last left
+    /// `section_aid_locations` (`section_list_display.c:51`): where this reader was last left
     /// in each board, keyed by `sid` instead of by the board's slot in the shared-memory pool.
     /// Loaded before the two tables above and written just after the goodbye file.
     pub aid_locations: HashMap<i16, i32>,
@@ -213,6 +218,7 @@ impl Session {
             phpbb_online: crate::phpbb::login::PhpbbOnline::default(),
             view_log: ViewLog::anonymous(),
             favor: FavorLog::anonymous(),
+            section_favor: SectionFavor::anonymous(),
             friend: FriendLog::anonymous(),
             aid_locations: HashMap::new(),
             display_nickname: false,
@@ -234,7 +240,7 @@ impl Session {
     }
 
     /// `BBS_priv.uid == 0` with no name attached, which is what the pre-login screens and
-    /// the anonymous count on the welcome page key off (`bbs_main.c:73-76`).
+    /// the anonymous count on the welcome page key off (`bbs_main.c:74-77`).
     pub fn is_anonymous(&self) -> bool {
         self.uid == 0 && self.username.is_empty()
     }
@@ -243,13 +249,13 @@ impl Session {
         self.username == "guest"
     }
 
-    /// The SSH-only staff rule (`backend_leafok_login.c:737-749`): at or above [`P_MAN_S`], telnet is refused.
+    /// The SSH-only staff rule (`backend_leafok_login.c:738-750`): at or above [`P_MAN_S`], telnet is refused.
     pub fn is_staff(&self) -> bool {
         self.privs.checklevel2(P_MAN_S)
     }
 
     /// The username, nickname, experience and timezone `check_user` copies out of the row
-    /// (`backend_leafok_login.c:847-861`), each clamped to its column width.
+    /// (`backend_leafok_login.c:848-862`), each clamped to its column width.
     pub fn set_identity(&mut self, username: &str, nickname: &str, exp: i32, user_tz: &str) {
         self.username = clamp_bytes(username, USERNAME_MAX_LEN);
         self.nickname = clamp_bytes(nickname, NICKNAME_MAX_LEN);
@@ -257,7 +263,7 @@ impl Session {
         self.user_tz = clamp_bytes(user_tz, USER_TZ_MAX_LEN);
     }
 
-    /// `user_online_add` (`backend_leafok_login.c:934-963`): the visit row, then this session's online row
+    /// `user_online_add` (`backend_leafok_login.c:935-964`): the visit row, then this session's online row
     /// replacing whatever an earlier connection of the same id left behind.
     pub async fn online_add(&mut self) -> Result<(), sqlx::Error> {
         self.state.db.visit_log(&self.hostaddr).await?;
@@ -268,17 +274,17 @@ impl Session {
             .await
     }
 
-    /// `user_online_del` (`backend_leafok_login.c:965-979`).
+    /// `user_online_del` (`backend_leafok_login.c:966-980`).
     pub async fn online_delete(&mut self) -> Result<(), sqlx::Error> {
         self.state.db.online_delete(&self.sid).await
     }
 
-    /// `user_online_exp` (`backend_leafok_login.c:981-1000`), the time-online allowance paid at logout.
+    /// `user_online_exp` (`backend_leafok_login.c:982-1001`), the time-online allowance paid at logout.
     pub async fn online_exp(&mut self) -> Result<(), sqlx::Error> {
         self.state.db.online_logout(self.privs.uid).await
     }
 
-    /// `user_online_update` (`backend_leafok_login.c:1002-1096`, `user_online_update_db`/`backend_leafok_user_online_update`) behind
+    /// `user_online_update` (`backend_leafok_login.c:1003-1097`, `user_online_update_db`/`backend_leafok_user_online_update`) behind
     /// `bbs_backend_user_online_update` (`backend_session.c`), which routes phpBB daemons to
     /// `backend_phpbb_user_online_update` (`backend_phpbb_login.c:589-665`). `None` is C's `NULL`: keep the current action and
     /// only refresh the heartbeat. The return is C's `1` for "the row changed".
@@ -372,7 +378,7 @@ impl Session {
         self.mail_notify_flags = flags;
     }
 
-    /// `user_mail_watermark_load` (`backend_leafok_login.c:373-434`): where this reader stood, taken from the
+    /// `user_mail_watermark_load` (`backend_leafok_login.c:374-435`): where this reader stood, taken from the
     /// table rather than from the shared map, so a letter that arrived while nobody was looking
     /// still blinks. C resets the six mail statics first, which is what a fresh session already
     /// holds; the slot-index cache has no counterpart.
@@ -454,7 +460,7 @@ impl Session {
     }
 
     /// `snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid)`
-    /// (`section_list_display.c:3762`, `1783`): one file per account, guests (uid 0) included.
+    /// (`section_list_display.c:3901`, `1783`): one file per account, guests (uid 0) included.
     fn aid_locations_path(&self) -> PathBuf {
         self.root
             .join(VAR_SECTION_AID_LOC_DIR())
@@ -509,13 +515,14 @@ impl Session {
         }
     }
 
-    /// `bbs_main.c:446-455`: the board reading positions come first because they are what the
-    /// first board list of the session opens at, then the three per-user tables the reading,
-    /// starring and friend screens key off. C's `article_view_log_load` / `article_favor_load`
-    /// failures only aborted the child at the `goto cleanup`, so here a database that is briefly
-    /// unreachable costs the reader's `n` marks and `@` stars for this session, not the session
-    /// itself — a deliberate leafok deviation. The phpBB branch keeps C's answer: a worker that
-    /// cannot load the logs ends the connection (`backend_phpbb_login.c:402-489`).
+    /// `bbs_main.c:447-456`: the board reading positions come first because they are what the
+    /// first board list of the session opens at, then the four per-user tables the reading,
+    /// starring, section favorite and friend screens key off. C's `article_view_log_load` /
+    /// `article_favor_load` / `section_favor_load_db` failures only aborted the child at the
+    /// `goto cleanup`, so here a database that is briefly unreachable costs the reader's `n`
+    /// marks, `@` stars and favorite boards for this session, not the session itself — a
+    /// deliberate leafok deviation. The phpBB branch keeps C's answer: a worker that cannot
+    /// load the logs ends the connection (`backend_phpbb_login.c:402-489`).
     pub async fn load_user_logs(&mut self) -> bool {
         self.load_aid_locations();
 
@@ -541,6 +548,14 @@ impl Session {
             }
         };
 
+        self.section_favor = match SectionFavor::load(db, self.uid).await {
+            Ok(section_favor) => section_favor,
+            Err(e) => {
+                tracing::error!("Query section_favorite error: {e}");
+                SectionFavor::anonymous()
+            }
+        };
+
         self.friend = match FriendLog::load(db, self.uid).await {
             Ok(friend) => friend,
             Err(e) => {
@@ -551,11 +566,12 @@ impl Session {
         true
     }
 
-    /// `bbs_main.c:471-481` and `bbs_backend_session_save`: the leafok save
-    /// (`backend_leafok_login.c:1260-1296`) pays the online allowance and flushes the three
-    /// logs, the phpBB save (`backend_phpbb_login.c:491-501`) only flushes the three through
-    /// the worker and logs each failure itself. Either way the board positions run before the
-    /// goodbye file, and from v1.15.0 on none of them can swallow it — the old `bbs_logout_db`
+    /// `bbs_main.c:472-482` and `bbs_backend_session_save`: the leafok save
+    /// (`backend_leafok_login.c:1268-1310`, v1.16.1) pays the online allowance and flushes
+    /// the view, article favorite, section favorite and friend logs; the phpBB save
+    /// (`backend_phpbb_login.c:491-501`) only flushes the original three through the worker
+    /// and logs each failure itself. Either way the board positions run before the goodbye
+    /// file, and from v1.15.0 on none of them can swallow it — the old `bbs_logout_db`
     /// skipped `GOODBYE` and the logout line when `user_online_exp` failed, and C dropped that
     /// function into the backend session save. Reached only from the session loop, as in C —
     /// a login that never got past the prompt skips the whole block.
@@ -567,8 +583,8 @@ impl Session {
                 tracing::error!("user_online_exp() error: {e}");
             }
 
-            // `backend_leafok_login.c:1272-1291`: the reads, stars and friends this session
-            // accumulated.
+            // `backend_leafok_login.c:1284-1306`: the reads, stars, favorite boards and
+            // friends this session accumulated.
             if let Err(e) = self.view_log.save_inc(&self.state.db).await {
                 tracing::error!("article_view_log_save_inc() error: {e}");
             }
@@ -577,15 +593,19 @@ impl Session {
                 tracing::error!("article_favor_save_inc() error: {e}");
             }
 
+            if let Err(e) = self.section_favor.save_inc(&self.state.db).await {
+                tracing::error!("section_favor_save_inc() error: {e}");
+            }
+
             if let Err(e) = self.friend.save_inc(&self.state.db).await {
                 tracing::error!("user_friend_save_inc() error: {e}");
             }
         }
 
-        // `bbs_main.c:475-478`: the board reading positions moved behind the three tables.
+        // `bbs_main.c:476-479`: the board reading positions moved behind the three tables.
         self.save_aid_locations();
 
-        // `bbs_main.c:480-482`: the goodbye file is the last thing the session prints, whatever
+        // `bbs_main.c:481-483`: the goodbye file is the last thing the session prints, whatever
         // the saves above did.
         self.display_file(term, DATA_GOODBYE(), 1).await;
 
@@ -598,7 +618,7 @@ impl Session {
     }
 
     /// `bbs_backend_session_cleanup` at the `cleanup:` label, which every session end runs:
-    /// `backend_leafok_login.c:1298-1323` drops the online row, `backend_phpbb_login.c:497-519`
+    /// `backend_leafok_login.c:1312-1337` drops the online row, `backend_phpbb_login.c:497-519`
     /// deletes the phpBB online row through the worker and zeroes the session's online state.
     /// C also releases its shared client there; the port keeps that in the process-wide state.
     pub async fn cleanup(&mut self) {
@@ -611,7 +631,7 @@ impl Session {
         }
     }
 
-    /// The line `bbs_main.c:438-439` writes for every accepted session.
+    /// The line `bbs_main.c:439-440` writes for every accepted session.
     pub fn log_login(&self) {
         tracing::info!(
             "User [{}] (uid={}) login from {}:{}",
@@ -632,13 +652,14 @@ impl MenuView for Session {
 
     fn filter_allows(&self, filter: Action, item: &MenuItem) -> bool {
         match filter {
-            // `favor_section_filter` (`menu_proc.c:251-261`), where the item's "priv"
-            // field carries the board number to look up. The backend feature test
-            // (`241`) hides the whole favourites menu when the store does not back it;
-            // phpbb keeps FAVOR, so only a hypothetical backend lacks it.
+            // `favor_section_filter` (`menu_proc.c:252-262`, v1.16.1), where the item's
+            // "priv" field carries the board number to look up in the section favorite
+            // list. The backend feature test (`:256`) hides the whole favourites menu when
+            // the store does not back it; phpbb keeps FAVOR, so only a hypothetical backend
+            // lacks it.
             Action::FavorSectionFilter => {
                 self.state.feature_available(BackendFeature::Favor)
-                    && self.privs.is_favor(item.priv_mask as i16)
+                    && self.section_favor.is_favor(item.priv_mask)
                     && self.privs.checklevel2(item.level)
             }
             // The parser rejects a `use_filter` menu whose name is not a known action, and

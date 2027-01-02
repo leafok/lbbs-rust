@@ -53,6 +53,7 @@ pub mod post;
 pub mod privilege;
 pub mod roster;
 pub mod screen;
+pub mod section_favor;
 pub mod session;
 pub mod ssh;
 pub mod state;

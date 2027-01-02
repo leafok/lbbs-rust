@@ -22,7 +22,7 @@
 //!   `load_priv` returns `1` when the connection is `NULL` and `-1` on a query error; the
 //!   port returns the [`sqlx::Error`] instead, since every caller only tested `!= 0`.
 //! * `load` builds a fresh record instead of resetting the fields of a reused global; C
-//!   zeroes `s_priv_list` at the top of `load_priv` (`user_priv.c:151`), so both start from the same
+//!   zeroes `s_priv_list` at the top of `load_priv` (`user_priv.c:146`), so both start from the same
 //!   place.
 
 use crate::db::Db;
@@ -59,7 +59,6 @@ pub const P_ADMIN_M: i32 = 0x40;
 pub struct SectionPriv {
     pub sid: i16,
     pub s_priv: i32,
-    pub is_favor: bool,
 }
 
 /// `BBS_user_priv`.
@@ -130,8 +129,8 @@ impl UserPriv {
         (left as usize, found)
     }
 
-    /// `setpriv` (`:65-103`). `sid == 0` is the global word, not a list entry.
-    pub fn setpriv(&mut self, sid: i16, s_priv: i32, is_favor: bool) -> Result<(), Full> {
+    /// `setpriv` (`user_priv.c:57-93`, v1.16.1). `sid == 0` is the global word, not a list entry.
+    pub fn setpriv(&mut self, sid: i16, s_priv: i32) -> Result<(), Full> {
         if sid == 0 {
             self.g_priv = s_priv;
             return Ok(());
@@ -140,7 +139,6 @@ impl UserPriv {
         let (offset, found) = self.search(sid);
         if let Some(entry) = self.sections.get_mut(offset).filter(|_| found) {
             entry.s_priv = s_priv;
-            entry.is_favor = is_favor;
             return Ok(());
         }
 
@@ -148,33 +146,27 @@ impl UserPriv {
             return Err(Full);
         }
 
-        self.sections.insert(
-            offset,
-            SectionPriv {
-                sid,
-                s_priv,
-                is_favor,
-            },
-        );
+        self.sections.insert(offset, SectionPriv { sid, s_priv });
 
         Ok(())
     }
 
-    /// `getpriv` (`:105-117`): the stored word, or the global one for an unknown board, or
-    /// `S_NONE` for a negative `sid`. `sid == 0` is never a list entry, so it always reads
-    /// the global word — which is how `checkpriv(&BBS_priv, 0, priv)` works in the menu.
-    pub fn getpriv(&self, sid: i16) -> (i32, bool) {
+    /// `getpriv` (`user_priv.c:95-105`, v1.16.1): the stored word, or the global one for an
+    /// unknown board, or `S_NONE` for a negative `sid`. `sid == 0` is never a list entry, so
+    /// it always reads the global word — which is how `checkpriv(&BBS_priv, 0, priv)` works
+    /// in the menu.
+    pub fn getpriv(&self, sid: i16) -> i32 {
         let (offset, found) = self.search(sid);
         if let Some(entry) = self.sections.get(offset).filter(|_| found) {
-            return (entry.s_priv, entry.is_favor);
+            return entry.s_priv;
         }
 
-        (if sid >= 0 { self.g_priv } else { S_NONE }, false)
+        if sid >= 0 { self.g_priv } else { S_NONE }
     }
 
-    /// `checkpriv` (`user_priv.h:81-85`): every bit asked for must be present.
+    /// `checkpriv` (`user_priv.h:80-83`): every bit asked for must be present.
     pub fn checkpriv(&self, sid: i16, priv_bits: i32) -> bool {
-        (self.getpriv(sid).0 & priv_bits) == priv_bits
+        (self.getpriv(sid) & priv_bits) == priv_bits
     }
 
     /// The global word, the form the menu layer uses (`checkpriv(&BBS_priv, 0, priv)`).
@@ -182,7 +174,7 @@ impl UserPriv {
         (self.g_priv & priv_bits) == priv_bits
     }
 
-    /// `checklevel` (`user_priv.h:61-69`): a mask test, with `P_GUEST` meaning "anyone".
+    /// `checklevel` (`user_priv.h:60-68`): a mask test, with `P_GUEST` meaning "anyone".
     pub fn checklevel(&self, level: i32) -> bool {
         if level == P_GUEST {
             return true;
@@ -190,16 +182,11 @@ impl UserPriv {
         self.level & level != 0
     }
 
-    /// `checklevel2` (`user_priv.h:72-75`): a numeric comparison, which is how the
+    /// `checklevel2` (`user_priv.h:71-74`): a numeric comparison, which is how the
     /// per-board `read_user_level` / `write_user_level` gates and the staff-only SSH rule
     /// are evaluated.
     pub fn checklevel2(&self, level: i32) -> bool {
         self.level >= level
-    }
-
-    /// `is_favor` (`user_priv.h:87-92`).
-    pub fn is_favor(&self, sid: i16) -> bool {
-        self.getpriv(sid).1
     }
 
     /// The board privileges a session may exercise, or `None` when the board is not in the
@@ -252,7 +239,7 @@ impl Dropped {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Full;
 
-/// `load_priv` (`user_priv.c:141-335`), one query per step in the original order — the
+/// `load_priv` (`user_priv.c:131-298`), one query per step in the original order — the
 /// order matters because each pass reads the words the previous one left behind.
 pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
     let mut privs = UserPriv::new(uid);
@@ -279,9 +266,9 @@ pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
         let sid = row.sid;
         let major = row.major;
         privs.level |= if major { P_MAN_M } else { P_MAN_S };
-        let (current, is_favor) = privs.getpriv(sid);
+        let current = privs.getpriv(sid);
         let s_priv = current | if major { S_MAN_M } else { S_MAN_S };
-        if privs.setpriv(sid, s_priv, is_favor).is_err() {
+        if privs.setpriv(sid, s_priv).is_err() {
             dropped.add(sid);
         }
     }
@@ -291,7 +278,7 @@ pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
     let mut dropped = Dropped::default();
     for row in db.section_levels().await? {
         let sid = row.sid;
-        let (mut s_priv, is_favor) = privs.getpriv(sid);
+        let mut s_priv = privs.getpriv(sid);
         if privs.level < row.read_user_level as i32 {
             s_priv &= !S_LIST;
         }
@@ -301,7 +288,7 @@ pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
         if !row.exp_get {
             s_priv &= !S_GETEXP;
         }
-        if privs.setpriv(sid, s_priv, is_favor).is_err() {
+        if privs.setpriv(sid, s_priv).is_err() {
             dropped.add(sid);
         }
     }
@@ -310,23 +297,12 @@ pub async fn load(db: &Db, uid: i32) -> Result<UserPriv, sqlx::Error> {
     // Section ban (`:286`).
     let mut dropped = Dropped::default();
     for sid in db.banned_sids(uid).await? {
-        let (s_priv, is_favor) = privs.getpriv(sid);
-        if privs.setpriv(sid, s_priv & !S_POST, is_favor).is_err() {
+        let s_priv = privs.getpriv(sid);
+        if privs.setpriv(sid, s_priv & !S_POST).is_err() {
             dropped.add(sid);
         }
     }
     dropped.report(uid, "section ban");
-
-    // Favourites (`:346`): the flag lives on the list entry, and reaching a board through
-    // the global word first is what materialises the entry.
-    let mut dropped = Dropped::default();
-    for sid in db.favorite_sids(uid).await? {
-        let (s_priv, is_favor) = privs.getpriv(sid);
-        if !is_favor && privs.setpriv(sid, s_priv, true).is_err() {
-            dropped.add(sid);
-        }
-    }
-    dropped.report(uid, "section favorite");
 
     Ok(privs)
 }

@@ -17,6 +17,7 @@ use crate::paths::{CURRENT_ACTION_MAX_LEN, MAX_USER_IDLE_TIME};
 use crate::phpbb::client::{BackendUser, PhpbbClient};
 use crate::privilege::{P_ADMIN_M, P_MAN_S, S_ALL, S_GETEXP, S_LIST, S_MAN_S, S_POST, UserPriv};
 use crate::screen::{self, Echo, clearscr, press_any_key, press_any_key_ex};
+use crate::section_favor::SectionFavor;
 use crate::session::{CURRENT_ACTION_REFRESH_INTERVAL, Session, clamp_bytes, now};
 use crate::term::Terminal;
 use crate::viewlog::ViewLog;
@@ -70,7 +71,7 @@ fn apply_board_priv(privs: &mut UserPriv, board: &crate::phpbb::client::BackendB
         priv_bits |= S_MAN_S | S_POST;
         privs.level |= P_MAN_S;
     }
-    let _ = privs.setpriv(board.board_id as i16, priv_bits, false);
+    let _ = privs.setpriv(board.board_id as i16, priv_bits);
 }
 
 /// `load_priv_phpbb` (`backend_phpbb_login.c:120-137`): the zeroed baseline plus the board walk.
@@ -297,6 +298,9 @@ pub async fn session_load(client: &PhpbbClient, session: &mut Session) -> bool {
     let uid = session.uid;
     session.view_log = ViewLog::from_base(uid, Vec::new());
     session.favor = FavorLog::from_base(uid, Vec::new());
+    // phpBB backs topic favorites, not leafok's section favorite table
+    // (`backend_phpbb_login.c:402-489` loads none); keep the list anonymous.
+    session.section_favor = SectionFavor::anonymous();
     session.friend = FriendLog::from_base(uid, Vec::new());
 
     if uid <= 0 {

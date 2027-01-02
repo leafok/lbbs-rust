@@ -85,7 +85,7 @@ pub fn clearscr(term: &mut Terminal) {
     term.moveto(1, 1);
 }
 
-/// `feature_unavailable` (`menu_proc.c:76-86`): the notice a gated handler shows when the
+/// `feature_unavailable` (`menu_proc.c:77-87`): the notice a gated handler shows when the
 /// configured backend does not offer the feature. C's callers all return `REDRAW` after it,
 /// so each one re-draws whatever screen it came from once this returns.
 pub async fn feature_unavailable(term: &mut Terminal) {

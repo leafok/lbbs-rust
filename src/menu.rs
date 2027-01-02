@@ -159,7 +159,7 @@ impl Action {
 }
 
 /// `menu_return_t` from `include/bbs_cmd.h`. Handlers return these to the session loop, whose
-/// switch is `bbs_center` (`bbs_main.c:152`).
+/// switch is `bbs_center` (`bbs_main.c:153`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuReturn {
     Ok,
@@ -392,7 +392,7 @@ impl MenuSet {
     }
 }
 
-/// `checkpriv(&BBS_priv, 0, priv) && checklevel2(&BBS_priv, level)` (`user_priv.h:72-85`):
+/// `checkpriv(&BBS_priv, 0, priv) && checklevel2(&BBS_priv, level)` (`user_priv.h:71-83`):
 /// every bit the item asks for must be set in the user's privilege word and the item's level
 /// must not exceed the user's. An item asking for neither is public.
 pub fn is_permitted(user_priv: i32, user_level: i32, item: &MenuItem) -> bool {

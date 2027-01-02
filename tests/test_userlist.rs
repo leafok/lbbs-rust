@@ -329,7 +329,7 @@ async fn down_at_the_last_row_of_the_page_turns_it() {
     );
 }
 
-/// `user_list_display.c:348` and `:484-503`: the first key read applies the transport's new
+/// `user_list_display.c:345` and `:484-503`: the first key read applies the transport's new
 /// size, answers `KEY_RESIZE`, and the redraw arm rebuilds the page around the selected row —
 /// a 30-row window lists 26 users a page instead of 20.
 #[tokio::test]

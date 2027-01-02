@@ -502,7 +502,7 @@ pub fn load(cache_dir: &str, cid: i32) -> io::Result<Option<Cached>> {
 /// `article_cache_load_width`. `Ok(None)` means the cache file is not there yet — C's `-2` out
 /// of `open(2)` (`article_cache.c:494-507`), and the caller's cue to generate it. A file that
 /// is there but is not a cache is an error: C's other `-2`s join its `-3`s in the one arm every
-/// caller takes (`menu_proc.c:312-317`, `section_list_display.c:691-695`).
+/// caller takes (`menu_proc.c:313-318`, `section_list_display.c:692-696`).
 ///
 /// A bucket that is missing falls back to the classic file, which is what a cache tree carried
 /// over from before the buckets existed has, and logs C's debug line once the fallback loaded.

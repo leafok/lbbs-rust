@@ -4,7 +4,7 @@
 //!
 //! One function, used for two jobs: privacy (show `1.2.x.x` to other users) and the
 //! login throttle, which asks for the /24 by masking the last octet with a literal `%`
-//! and putting the result straight into a `LIKE` clause (`backend_leafok_login.c:257`).
+//! and putting the result straight into a `LIKE` clause (`backend_leafok_login.c:258`).
 //!
 //! `level` counts the octets that get replaced, so `1` keeps three octets and `4` keeps
 //! none. Anything above `4` behaves like `4`, anything at or below `0` is a no-op, and a
@@ -49,7 +49,7 @@ pub fn anonymize(addr: &str, level: i32) -> String {
     mask(addr, level, b'*')
 }
 
-/// The `LIKE` pattern for the caller's /24: `backend_leafok_login.c:257` masks one octet with `%`.
+/// The `LIKE` pattern for the caller's /24: `backend_leafok_login.c:258` masks one octet with `%`.
 pub fn subnet_pattern(addr: &str) -> String {
     mask(addr, 1, b'%')
 }

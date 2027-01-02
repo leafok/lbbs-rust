@@ -375,7 +375,7 @@ async fn kbs_aliases_remove_exit_and_locate_like_the_original_keys() {
 
     // `r` locates a visible favorite in its board, then the header is drawn again on return.
     let mut session = starred(&[101], &[post(101, 1, "t")]);
-    session.privs.setpriv(0, S_LIST, false).unwrap();
+    session.privs.setpriv(0, S_LIST).unwrap();
     let screen = run(&mut session, b"r\x1b[D\x1b").await;
     assert!(
         screen.contains("讨论区 [test]"),

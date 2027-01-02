@@ -192,7 +192,6 @@ async fn live_database_decodes_as_the_reference_types() {
     db.admin_major(uid).await.unwrap();
     db.masterships(uid).await.unwrap();
     db.banned_sids(uid).await.unwrap();
-    db.favorite_sids(uid).await.unwrap();
     for slot in [SignSlot::One, SignSlot::Two, SignSlot::Three] {
         db.signature(uid, slot).await.unwrap();
         db.signature_row(uid, slot).await.unwrap();
