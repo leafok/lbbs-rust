@@ -1156,7 +1156,7 @@ dependencies = [
 
 [[package]]
 name = "lbbs"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "encoding_rs",
