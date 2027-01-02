@@ -116,8 +116,8 @@ fn assemble_emits_top_menu_native_board_entries_and_unavailable_markers() {
     assert!(top_menu.contains("%menu M_TOP10"));
 }
 
-// Spawns a real `php` process as the fake worker; the Windows CI leg runs the
-// cross-built test binary under wine, which has no `php` on PATH.
+// Runs the fake worker with `sh`: the macOS runners have no `php` on PATH, and the
+// Windows CI leg runs the cross-built test binary under wine, which has no `sh`.
 #[cfg(unix)]
 #[tokio::test]
 async fn worker_request_and_run_write_menu_and_top10_placeholders() {
@@ -125,30 +125,35 @@ async fn worker_request_and_run_write_menu_and_top10_placeholders() {
     let root = dir.join("root");
     fs::create_dir_all(root.join("conf")).unwrap();
     fs::create_dir_all(root.join("var")).unwrap();
-    let worker = dir.join("lbbs-worker.php");
+    let worker = dir.join("lbbs-worker.sh");
     let config_php = dir.join("config.php");
     write_file(&config_php, "<?php\n");
     write_file(
         &root.join("conf/menu.conf"),
         "%menu M_SERVICE\ntitle 0, 0, \"S\"\n%\n",
     );
-    let script = r#"<?php
-while (($line = fgets(STDIN)) !== false) {
-    $req = json_decode($line, true);
-    if (($req['action'] ?? '') === 'boards') {
-        echo json_encode(['type' => 'board', 'board_id' => 1, 'parent_id' => 0,
-            'forum_type' => 0, 'name' => '主分类', 'description' => 'Board'], JSON_UNESCAPED_UNICODE), "\n";
-        echo json_encode(['type' => 'board', 'board_id' => 2, 'parent_id' => 1,
-            'forum_type' => 1, 'name' => 'Tech', 'description' => '',
-            'article_count' => 3, 'can_read' => 1], JSON_UNESCAPED_UNICODE), "\n";
-        echo "{\"type\":\"end\",\"ok\":true}\n";
-    } else {
-        echo "{\"type\":\"end\",\"ok\":false,\"error\":\"unknown_action\"}\n";
-    }
-}
+    let script = r#"while IFS= read -r line; do
+  case "$line" in
+    *'"action":"boards"'*)
+      printf '%s\n' '{"type":"board","board_id":1,"parent_id":0,"forum_type":0,"name":"主分类","description":"Board"}'
+      printf '%s\n' '{"type":"board","board_id":2,"parent_id":1,"forum_type":1,"name":"Tech","description":"","article_count":3,"can_read":1}'
+      printf '%s\n' '{"type":"end","ok":true}'
+      ;;
+    *)
+      printf '%s\n' '{"type":"end","ok":false,"error":"unknown_action"}'
+      ;;
+  esac
+done
 "#;
     write_file(&worker, script);
 
+    // Temporarily set the env vars the worker and run() read. Tests in one binary run
+    // concurrently, so keep this test as the only one touching them.
+    unsafe {
+        std::env::set_var("LBBS_PHP_CLI", "sh");
+        std::env::set_var("LBBS_PHPBB_WORKER", &worker);
+        std::env::set_var("LBBS_PHPBB_ROOT", &dir);
+    }
     let records = worker_request(&worker, dir.to_str().unwrap(), r#"{"action":"boards"}"#)
         .await
         .unwrap();
@@ -161,14 +166,9 @@ while (($line = fgets(STDIN)) !== false) {
             .contains("unknown_action")
     );
 
-    // Temporarily set the env vars the PHP script read. Tests in one binary run
-    // concurrently, so keep this test as the only one touching them.
-    unsafe {
-        std::env::set_var("LBBS_PHPBB_WORKER", &worker);
-        std::env::set_var("LBBS_PHPBB_ROOT", &dir);
-    }
     let result = run(&[], &root).await;
     unsafe {
+        std::env::remove_var("LBBS_PHP_CLI");
         std::env::remove_var("LBBS_PHPBB_WORKER");
         std::env::remove_var("LBBS_PHPBB_ROOT");
     }
