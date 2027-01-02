@@ -300,7 +300,7 @@ impl server::Handler for SshHandler {
                 Ok(login::Auth::Success)
             } else if let Some(client) = session.state.phpbb.clone() {
                 // `bbs_backend_ssh_auth` (`backend_session.c:65-77`) → `backend_phpbb_ssh_auth`
-                // (`backend_phpbb_login.c:526-577`): the guest answer, the refusal and the fatal
+                // (`backend_phpbb_login.c:532-583`): the guest answer, the refusal and the fatal
                 // error all come from the worker.
                 match crate::phpbb::login::ssh_auth(&client, session, user, password).await {
                     0 => Ok(login::Auth::Success),

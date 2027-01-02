@@ -20,7 +20,7 @@ Binaries built by the Cargo package `lbbs`:
 | `bbsd` | the BBS daemon: telnet, SSH, WebSocket |
 | `innbbsd` | the standalone NNTP bridge (`utils/innbbsd/`) |
 | `phpbbd` | the shared phpBB worker daemon for `backend phpbb` (`utils/phpbb/phpbbd.c`) |
-| `gen_top`, `gen_section_menu`, `gen_ex_list` | batch generators replacing the PHP scripts under `utils/bin/` |
+| `gen_top`, `gen_ex_list` | batch generators replacing the PHP scripts under `utils/bin/` |
 | `gen_section_menu_phpbb` | phpBB menu generator replacing `utils/bin/gen_section_menu_phpbb.php` |
 
 ## Status
@@ -28,8 +28,8 @@ Binaries built by the Cargo package `lbbs`:
 The server is complete: startup and signals, login, menus, board and article lists, the reader,
 the editor, post/reply/modify/delete, favourites, digest trees, rosters and profiles, private mail,
 the attachment/article link page, the friend list, terminal registration (with temporary
-passwords), the chicken game, the loader and article cache, the three generators and the NNTP
-bridge. The v1.15.0 pluggable backend layer is complete too: the `leafok` MySQL backend plus the
+passwords), the chicken game, the loader and article cache, the two batch generators and the
+NNTP bridge. The v1.15.0 pluggable backend layer is complete too: the `leafok` MySQL backend plus the
 `phpbb` backend (`lbbs-connector-phpbb`), its shared `phpbbd` worker daemon and the phpBB menu
 generator — see [PHPBB.md](PHPBB.md) for setup, behaviour and limitations. Everything listed
 works and is covered by tests. Remaining work is Phase 2 polish: GBK corner cases and a final
@@ -56,7 +56,7 @@ cargo fmt                  # the tree is rustfmt-clean
 Run from a server root (`bbsd` looks two levels up from the executable):
 
 ```bash
-mkdir -p bin && cp target/release/{bbsd,innbbsd,phpbbd,gen_top,gen_section_menu,gen_ex_list,gen_section_menu_phpbb} bin/
+mkdir -p bin && cp target/release/{bbsd,innbbsd,phpbbd,gen_top,gen_ex_list,gen_section_menu_phpbb} bin/
 cp conf/bbsd.conf.default conf/bbsd.conf        # then fill in db_host/db_username/db_password/db_database
 for k in rsa ed25519 ecdsa; do ssh-keygen -t $k -f conf/ssh_host_${k}_key -N '' -q; done
 ./bin/bbsd --foreground
@@ -67,16 +67,17 @@ The template uses the standard ports (23/22/2345); set `bbs_port` / `bbs_ssh_por
 `--data-dir DIR` and `--log-dir DIR` (defaults `conf`, `var`, `log`); on startup the daemon
 creates `<data-dir>/data` and seeds the shipped screens into it. Two instances can share one
 install as long as their data directories differ (each gets its own pools, lock and runtime
-screens); give the second instance its own config directory too, point the menu generators at
+screens); give the second instance its own config directory too, point the data generators at
 its data directory with the optional `[data-dir]` argument, and install a per-instance systemd
 unit with the three directory options appended to `ExecStart`.
 
-With the default `leafok` backend, generate the menus and digest trees once with `./bin/gen_top`,
-`./bin/gen_section_menu` and `./bin/gen_ex_list` after copying them beside `bbsd`; each takes an
-optional `[data-dir]` argument (default `var/` under the server root). `gen_section_menu` only
-writes the excerption menus and related data files: board lists are read from the shared section
-pool and need no generated entries. With `backend phpbb`, run `./bin/gen_section_menu_phpbb`
-instead, and optionally start `./bin/phpbbd` when `phpbb_daemon` is set; see [PHPBB.md](PHPBB.md).
+With the default `leafok` backend, copy the menu configuration and generate the data files once
+with `cp conf/menu.conf var/menu_merged.conf` followed by `./bin/gen_top` and `./bin/gen_ex_list`
+after copying them beside `bbsd`; each generator takes an optional `[data-dir]` argument (default
+`var/` under the server root). Category/board lists and the excerption announcement list are read
+from the shared section pool at runtime and need no generated entries. With `backend phpbb`, run
+`./bin/gen_section_menu_phpbb` instead, and optionally start `./bin/phpbbd` when `phpbb_daemon` is
+set; see [PHPBB.md](PHPBB.md).
 
 Database-backed tests are opt-in and touch the real database or files:
 

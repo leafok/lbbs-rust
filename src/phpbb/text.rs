@@ -8,7 +8,7 @@
 //!   keeps a newline for `<br…>`, and decodes entities.
 //! * [`bbcode_to_lml`] — `:1096-1293`: the frame-stack BBCode renderer.
 //! * [`text_to_lml`] — `:1295-1324`: the two composed, which is what the loader runs
-//!   over `rec->content` (`backend_phpbb_loader.c:401`).
+//!   over `rec->content` (`backend_phpbb_loader.c:402`).
 //!
 //! # Deviations from C
 //!

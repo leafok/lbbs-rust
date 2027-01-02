@@ -20,10 +20,6 @@ name = "gen_top"
 path = "src/bin/gen_top.rs"
 
 [[bin]]
-name = "gen_section_menu"
-path = "src/bin/gen_section_menu.rs"
-
-[[bin]]
 name = "gen_ex_list"
 path = "src/bin/gen_ex_list.rs"
 

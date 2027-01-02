@@ -13,7 +13,7 @@
 //!
 //! * The POSIX-shm pool (`mail_unread.c:44-53`), its `generation`/`index_seq` seqlock
 //!   (`mail_unread.c:116-127`, `mail_unread.c:515-586`) and the slot-index cache with its
-//!   three retry rounds (`backend_leafok_login.c:667-777`) all exist because the C sessions are separate
+//!   three retry rounds (`backend_leafok_login.c:696-806`) all exist because the C sessions are separate
 //!   processes reading a segment the loader process rewrites in place. Here both sides share one
 //!   address space, so the map is a [`MailUnreadMap`] behind the `Arc` swap
 //!   [`crate::state::AppState`] already uses for the roster: one clone is the stable read the

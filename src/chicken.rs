@@ -8,7 +8,7 @@
 //! `ask_command` (`:421-458`), `select_menu` (`:460-739`), `death` (`:741-768`), `pressany` (`:770-781`), `guess`
 //! (`:783-852`), `win_c` (`:854-863`), `tie` (`:865-873`), `lose` (`:875-884`), `situ`
 //! (`:886-902`) and `sell` (`:904-958`). The menu reaches it through `exec_mbem`
-//! (`src/menu_proc.c:148-151`) on the parameter `C@mod:game/so/libgame.so#chicken_main`
+//! (`src/menu_proc.c:162-165`) on the parameter `C@mod:game/so/libgame.so#chicken_main`
 //! (`conf/menu.conf:238`), and the 糖糖 it spends is [`crate::money`].
 //!
 //! The record is one line of fourteen numbers and a name in `var/chicken/<UID>`, and the shared
@@ -47,15 +47,15 @@
 //!   `bbs_delay` at a time. The port takes the timeout as the reader having gone and writes the egg
 //!   with the empty name it would have written on shutdown — the same record either way. The buffer
 //!   the loop re-asks with is `name_tmp` (`:174`, seeded at `:177`), which starts out holding `宝宝`: a nameless
-//!   Enter names the chicken 宝宝, and because `get_data` (`src/screen.c:377-379`) starts counting at
+//!   Enter names the chicken 宝宝, and because `get_data` (`src/screen.c:427-429`) starts counting at
 //!   that prefill and appends to it, a typed name rides on it too — `宝宝` then `新鸡` is accepted
-//!   as `宝宝新鸡`. A name the filter masked is emptied first (`:214`), so the second round opens
+//!   as `宝宝新鸡`. A name the filter masked is emptied first (`217`), so the second round opens
 //!   blank rather than offering the `***` back as an answer.
-//! * `srand((unsigned) time(NULL))` and `rand() % 3` (`:821-822`) are glibc's additive-feedback
+//! * `srand((unsigned) time(NULL))` and `rand() % 3` (`871-872`) are glibc's additive-feedback
 //!   generator, whose answer for a given second is a property of libc rather than of this game.
 //!   [`opponent`] mixes the same one-second seed into one of the same three hands: a second still
 //!   picks one hand for everyone and all three still come up, but which one is not glibc's answer.
-//! * `check_badwords` (`:208`, `:740`) returns a negative when the filter cannot be consulted, and
+//! * `check_badwords` (`211`, `790`) returns a negative when the filter cannot be consulted, and
 //!   the two callers treat it differently: `create_a_egg` falls through to `strncpy` with the
 //!   half-masked name, `select_menu` leaves the old one alone and only `log_error`s.
 //!   [`crate::bwf::Badwords::mask`] has no such failure, the same swap documented in
@@ -219,7 +219,7 @@ impl Chicken {
 }
 
 /// `setuserfile(fname, sizeof(fname), DATA_FILE)` (`:72`), which is `snprintf("%s/%d", …, uid)`
-/// (`bbs.c:190-194`): each record lives in the shared directory under its uid.
+/// (`bbs.c:193-197`): each record lives in the shared directory under its uid.
 fn setuserfile(session: &Session) -> PathBuf {
     session
         .root
@@ -228,7 +228,7 @@ fn setuserfile(session: &Session) -> PathBuf {
 }
 
 /// `chicken_main` (`:65-89`). The `-1`, `-2` and `0` of `:69`, `:76` and `:88` are returned to
-/// nobody: `menu_proc.c:148-161` calls the entry and redraws the menu whatever it answers.
+/// nobody: `menu_proc.c:162-175` calls the entry and redraws the menu whatever it answers.
 pub async fn chicken_main(term: &mut Terminal, session: &mut Session) -> i32 {
     let mut wallet = Wallet::default();
     if money::money_refresh(session, &mut wallet).await < 0 {

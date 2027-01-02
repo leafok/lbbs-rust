@@ -360,7 +360,15 @@ fn copy_data_files(sandbox: &Path) -> std::io::Result<()> {
         text.push_str(&format!("E2E EULA line {line_no}\n"));
     }
     text.push_str(&format!("{E2E_EULA_END}\n"));
-    std::fs::write(&eula, text)?;
+    std::fs::write(&eula, &text)?;
+    // The daemon seeds `<data-dir>/data` from the install tree on startup, so a missing
+    // `var/data/eula.txt` would be recreated with the startup mtime and force every account
+    // through the EULA prompt whenever seeding and startup straddle a second boundary. Seed it
+    // here with the same backdated copy and let startup's create-new skip it.
+    let var_data = sandbox.join("var/data");
+    std::fs::create_dir_all(&var_data)?;
+    let var_eula = var_data.join("eula.txt");
+    std::fs::write(&var_eula, &text)?;
     // Backdate by path via `utimensat`, matching C's `utime(path_tmp, &eula_tm)`.
     // `File::set_modified` uses `futimens(fd)`, which some sandboxed kernels refuse with
     // EPERM even when path-based timestamp updates are permitted.
@@ -378,11 +386,14 @@ fn copy_data_files(sandbox: &Path) -> std::io::Result<()> {
             tv_nsec: 0,
         },
     ];
-    let c_path = std::ffi::CString::new(eula.to_string_lossy().as_bytes())
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "eula path has NUL"))?;
-    let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error());
+    for path in [&eula, &var_eula] {
+        let c_path = std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "eula path has NUL")
+        })?;
+        let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
     }
     Ok(())
 }
@@ -669,7 +680,7 @@ async fn e2e_bbsd() {
         checks.step(
             &mut client,
             Some("e2epass\r".as_bytes()),
-            "按任意键继续",
+            "次上站",
             8000,
             "login and welcome notice",
         );
@@ -1347,7 +1358,7 @@ async fn e2e_bbsd() {
                 checks.step(
                     &mut client,
                     Some("e2epass\r".as_bytes()),
-                    "按任意键继续",
+                    "次上站",
                     8000,
                     "correct password after retry logs in",
                 );
@@ -1920,14 +1931,8 @@ async fn e2e_bbsd() {
                         "SSH welcome notice",
                     )
                     .await;
-                    sc.step(
-                        &mut checks,
-                        Some(b" "),
-                        "按任意键继续",
-                        5000,
-                        "SSH top notice",
-                    )
-                    .await;
+                    sc.step(&mut checks, Some(b" "), "次上站", 5000, "SSH top notice")
+                        .await;
                     sc.step(&mut checks, Some(b" "), "(G) Quit", 5000, "SSH main menu")
                         .await;
 
@@ -2465,7 +2470,7 @@ async fn e2e_bbsd() {
                     &mut checks,
                     Some("e2epass\r".as_bytes()),
                     0x2,
-                    "按任意键继续",
+                    "次上站",
                     8000,
                     "WS login notice",
                 );

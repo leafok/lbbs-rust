@@ -3,7 +3,7 @@
 //! 数据文件管理: the eight fixed texts of the site, picked by number and edited in place.
 //!
 //! Port of `src/data_file_mgr.c` — `data_file_mgr` (`:58-235`) — reached from the top menu's
-//! `DATAMGR` item (`bbs_cmd.c:31`), the only menu action of C's that rewrites files under the
+//! `DATAMGR` item (`bbs_cmd.c:32`), the only menu action of C's that rewrites files under the
 //! site root.
 //!
 //! An edit lands on the runtime copy of the chosen file, the path [`crate::paths`] rebases onto

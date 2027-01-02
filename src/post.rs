@@ -273,7 +273,7 @@ pub async fn display_article_meta(term: &mut Terminal, session: &Session, aid: i
 /// `article_excerption_set` (`article_op.c:115-338`): put an article into the 精华 digest, or take
 /// it back out. The caller hands over the toggle it read off the list, which is what C's `x` handler
 /// does with `article_excerption_of(p_articles[selected_index])`
-/// (`section_list_display.c:1471-1472`).
+/// (`section_list_display.c:1474-1475`).
 ///
 /// Nothing is drawn. C runs this between two repaints of the list, and the marker on the row is
 /// the whole response — including the silence of an article that already carried the flag.
@@ -852,7 +852,7 @@ pub async fn article_modify(
     Ok(true)
 }
 
-/// `BBS_msg_max_len` (`bbs.h:29`), the size of the reply notification `article_reply` builds.
+/// `BBS_msg_max_len` (`bbs.h:30`), the size of the reply notification `article_reply` builds.
 const MSG_MAX_LEN: usize = 1024;
 
 /// The arena fields `article_reply` quotes from — `aid`, the thread it belongs to, and the

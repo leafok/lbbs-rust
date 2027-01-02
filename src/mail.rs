@@ -6,8 +6,8 @@
 //! articles. The first two are rows of `bbs_msg` seen from either side of the same letter, which is
 //! why [`MailBox::Sent`] only swaps three column names (`:325-336`); the third joins each `reply`
 //! notice to the article its text links, so opening it lands in the board instead of in a letter
-//! (`:1833`). A selected letter is rendered with a header, the LML-rendered body and the site
-//! signature footer (`:1108`), the arrow keys walk the list from inside the pager (`:1288`), and
+//! (`1836`). A selected letter is rendered with a header, the LML-rendered body and the site
+//! signature footer (`1111`), the arrow keys walk the list from inside the pager (`1291`), and
 //! `(Ctrl-A)` opens its [`crate::link_page`] over the `[article N]` links in the text.
 //!
 //! # Deviations from C
@@ -19,15 +19,15 @@
 //!   the preview into `char raw[513]` — is kept in [`prepare_preview`].
 //! * `mail_list_add`'s doubling `realloc` (`:260-268`), `mail_list_free` (`:284-290`) and
 //!   `mail_list_remove`'s `memmove` (`:292-303`) are a [`Vec`]. The `malloc(mail SQL buffer) error: OOM` and the three
-//!   `db_escape_string` calls of the compose path (`mail.c:1765-1767`) have no counterpart because
+//!   `db_escape_string` calls of the compose path (`mail.c:1768-1770`) have no counterpart because
 //!   [`crate::db`] binds its parameters.
-//! * `static int display_nickname` (`:1868`) is [`Session::display_nickname`], which the port keeps
+//! * `static int display_nickname` (`1871`) is [`Session::display_nickname`], which the port keeps
 //!   per *session* rather than per screen, so the `n` key here also switches the board list.
 //! * `mail_message_free`, `editor_data_cleanup` and `mail_compose_to`'s `goto cleanup` ladder are
 //!   `Drop` and early returns. The return codes survive as the `i32`s of [`list_display`] and
 //!   [`compose_to`], which is all their callers log.
 //! * `check_badwords` returning negative — `BWF not loaded` (`bwf.c:131-145`) — cannot happen here,
-//!   so its two `check_badwords(…) error` lines (`mail.c:1644`, `mail.c:1742`) have no counterpart, as elsewhere
+//!   so its two `check_badwords(…) error` lines (`mail.c:1647`, `mail.c:1745`) have no counterpart, as elsewhere
 //!   in the port. `mask` reports only how many words it replaced.
 
 use chrono::TimeZone;
@@ -55,9 +55,9 @@ const TITLE_INPUT_MAX_LEN: usize = 72;
 const SUBJECT_MAX_CHARS: usize = 80;
 /// `MAIL_SUBJECT_BUF_LEN` (`include/mail.h:17`).
 const SUBJECT_BUF_LEN: usize = SUBJECT_MAX_CHARS * 4 + 1;
-/// `MAIL_PREVIEW_BUF_LEN` (`include/mail.h:19`), and the `raw`/`reply_title` buffer width (`mail.c:194`, `mail.c:1420`).
+/// `MAIL_PREVIEW_BUF_LEN` (`include/mail.h:19`), and the `raw`/`reply_title` buffer width (`mail.c:194`, `mail.c:1423`).
 const PREVIEW_BUF_LEN: usize = 129 * 4 + 1;
-/// `sizeof(title_input)` in `mail_compose_to` (`mail.c:1409-1419`).
+/// `sizeof(title_input)` in `mail_compose_to` (`mail.c:1412-1422`).
 const TITLE_BUF_LEN: usize = SUBJECT_BUF_LEN + PREVIEW_BUF_LEN + "Re: ".len();
 /// The first row the drawer fills, inside `clrline(4, screen_rows - 1)` (`mail.c:593`).
 const FIRST_ROW: usize = 4;
@@ -65,12 +65,12 @@ const FIRST_ROW: usize = 4;
 const REFRESH_MIN_INTERVAL: i64 = 10;
 /// The name column of the list row / the `char name[64]` row buffer (`mail.c:581`).
 const NAME_BUF_LEN: usize = 64;
-/// `MAIL_FOOTER_COLORS[]` (`mail.c:110-118`), indexed by `mid % 7` (`mail.c:1156`).
+/// `MAIL_FOOTER_COLORS[]` (`mail.c:110-118`), indexed by `mid % 7` (`mail.c:1159`).
 const FOOTER_COLORS: [&str; 7] = [
     "\x1b[31m", "\x1b[32m", "\x1b[33m", "\x1b[34m", "\x1b[35m", "\x1b[36m", "\x1b[37m",
 ];
 
-/// The letters `mail_list_select`'s switch matches bare (`:700-820`).
+/// The letters `mail_list_select`'s switch matches bare (`700-823`).
 const KEY_LOWER_A: u32 = b'a' as u32;
 const KEY_UPPER_A: u32 = b'A' as u32;
 const KEY_UPPER_C: u32 = b'C' as u32;
@@ -91,8 +91,11 @@ const KEY_DOLLAR: u32 = b'$' as u32;
 const KEY_CTRL_A: u32 = ctrl(b'A');
 const KEY_CTRL_N: u32 = ctrl(b'N');
 const KEY_CTRL_P: u32 = ctrl(b'P');
+const KEY_CTRL_B: u32 = ctrl(b'B');
+const KEY_CTRL_F: u32 = ctrl(b'F');
+const KEY_SPACE: u32 = b' ' as u32;
 
-/// `user_online_update`'s argument at `:1472`, `:1947` and `:1261`, and the name
+/// `user_online_update`'s argument at `1475`, `1950` and `1264`, and the name
 /// [`crate::roster::USER_ACTIONS`] shows beside each.
 const ACTION_SEND_MAIL: &str = "SEND_MAIL";
 const ACTION_MAIL_LIST: &str = "MAIL_LIST";
@@ -186,7 +189,7 @@ impl Message {
             mid: row.mid,
             to_uid: row.to_uid,
             subject: row.subject.unwrap_or_default(),
-            // A `NULL` content is the `malloc(1)` of an empty string (`:936-947`).
+            // A `NULL` content is the `malloc(1)` of an empty string (`939-950`).
             content: row.content.unwrap_or_default(),
             send_dt: row.send_dt.unwrap_or(0),
             send_ip: row.send_ip.unwrap_or_default(),
@@ -336,7 +339,7 @@ fn column_title(mail_box: MailBox, display_nickname: bool) -> &'static str {
     }
 }
 
-/// `mail_list_t` with the page in hand: the locals of `mail_list_display` (`:1870-1877`) that
+/// `mail_list_t` with the page in hand: the locals of `mail_list_display` (`1873-1880`) that
 /// outlive one key round.
 struct View {
     items: Vec<Item>,
@@ -408,7 +411,7 @@ impl View {
     }
 
     /// `page_id * page_size + selected_index`, the absolute index C computes at each of the six
-    /// command arms (`:1964`, `:2023`, `:2037`, `:2096`, `:2160`, `:2183`).
+    /// command arms (`1967`, `2026`, `2040`, `2099`, `2163`, `2186`).
     fn index(&self) -> usize {
         self.page_id.max(0) as usize * self.page_size.max(1) as usize
             + self.selected.max(0) as usize
@@ -452,7 +455,7 @@ impl View {
     }
 
     /// `mail_list_select` (`:654`). `total_page` is `mail_page_count` and the `item_count` C is
-    /// handed at `:1952` is this page's row count, which is what makes the up/down wrap turn within
+    /// handed at `1955` is this page's row count, which is what makes the up/down wrap turn within
     /// the page.
     async fn select(&mut self, term: &mut Terminal, session: &mut Session, total_page: i32) -> Cmd {
         let old_page_id = self.page_id;
@@ -527,7 +530,7 @@ impl View {
                     self.page_id = 0;
                     self.selected = 0;
                 }
-                KEY_UPPER_P | KEY_PGUP => {
+                KEY_UPPER_P | KEY_CTRL_B | KEY_PGUP => {
                     if self.page_id > 0 {
                         self.page_id -= 1;
                         self.selected = list_rows - 1;
@@ -541,7 +544,7 @@ impl View {
                     }
                 }
                 KEY_LOWER_N => return Cmd::ChangeName,
-                KEY_PGDN => {
+                KEY_CTRL_F | KEY_SPACE | KEY_PGDN => {
                     if self.page_id + 1 < total_page {
                         self.page_id += 1;
                         self.selected = 0;
@@ -669,7 +672,7 @@ fn row_line(
     )
 }
 
-/// `mail_read_key_handler` (`:1067`): the letter's own footer, and the ends of the letter turning
+/// `mail_read_key_handler` (`1070`): the letter's own footer, and the ends of the letter turning
 /// into the keys that move to the previous or next one.
 struct ReadHooks<'a> {
     session: &'a mut Session,
@@ -721,7 +724,7 @@ impl PagerHooks for ReadHooks<'_> {
     }
 }
 
-/// The `发送于` row of `mail_render_message` (`:1129-1141`): the local clock and its zone offset,
+/// The `发送于` row of `mail_render_message` (`1132-1144`): the local clock and its zone offset,
 /// with the literal `UTC` the site has always printed between them and the colon
 /// [`text::tz_colon`] puts in the offset. An unset time leaves the field empty, as in C.
 fn send_time(send_dt: i64) -> String {
@@ -736,7 +739,7 @@ fn send_time(send_dt: i64) -> String {
     )
 }
 
-/// `mail_render_message` (`:1108`): header, LML-rendered body and signature footer in one buffer,
+/// `mail_render_message` (`1111`): header, LML-rendered body and signature footer in one buffer,
 /// with its wrapped lines. `None` is C's `-1`/`-2` — the render failing or the buffer holding no
 /// line — which [`read_item`] reports as `mail_render_message(mid=%d) error`.
 fn render_message(
@@ -802,7 +805,7 @@ fn render_message(
     Some((buf, lines))
 }
 
-/// `mail_read_item` (`:1209`): load the letter, mark it read, page it, and let the arrow keys at
+/// `mail_read_item` (`1212`): load the letter, mark it read, page it, and let the arrow keys at
 /// either end walk into the neighbouring row without returning to the list. `1` asks the caller to
 /// open the reply composer on the row the cursor ended on; `-1` is any failure.
 async fn read_item(
@@ -942,7 +945,7 @@ async fn read_item(
     result
 }
 
-/// `mail_scan_by_user` (`:1803`): the next row of the list — wrapping at both ends — whose other
+/// `mail_scan_by_user` (`1806`): the next row of the list — wrapping at both ends — whose other
 /// party is the user asked for. A resolved uid is matched numerically; the name is compared
 /// case-insensitively, which is how a party whose account no longer exists is still found.
 /// `None` covers C's `-1` (a list too short, an index off it, no direction) and the `-2` of no
@@ -976,7 +979,7 @@ fn scan_by_user(
     None
 }
 
-/// `mail_open_reply_article` (`:1833`): `1` when the board took the screen, `-1` when the display
+/// `mail_open_reply_article` (`1836`): `1` when the board took the screen, `-1` when the display
 /// refused, `0` when there is nothing to open. A notice whose article has left the pool has no
 /// board name either, which is the second `return 0`.
 async fn open_reply_article(term: &mut Terminal, session: &mut Session, item: &Item) -> i32 {
@@ -1026,7 +1029,7 @@ async fn load(session: &mut Session, mail_box: MailBox) -> Result<Vec<Item>, sql
     Ok(rows?.into_iter().map(Item::from_row).collect())
 }
 
-/// The `%d` of C's two `box` log arguments (`:1895`, `:1910`, and `mail_message_load`'s at `:1573`).
+/// The `%d` of C's two `box` log arguments (`1898`, `1913`, and `mail_message_load`'s at `1576`).
 fn box_index(mail_box: MailBox) -> i32 {
     match mail_box {
         MailBox::Inbox => 0,
@@ -1035,7 +1038,7 @@ fn box_index(mail_box: MailBox) -> i32 {
     }
 }
 
-/// `MAIL_CMD_QUERY_USER` (`:2154-2179`): the profile of the party of the selected row.
+/// `MAIL_CMD_QUERY_USER` (`2157-2182`): the profile of the party of the selected row.
 async fn query_user(term: &mut Terminal, session: &mut Session, uid: i32) {
     // C tells a uid that is not in the pool (`ret == 0`) from a shared-memory lock it could not
     // take (`ret < 0`, which leaves the list). The port's roster always loads, so one miss is all
@@ -1052,7 +1055,7 @@ async fn query_user(term: &mut Terminal, session: &mut Session, uid: i32) {
     }
 }
 
-/// `MAIL_CMD_SCAN_USER_*` (`:2089-2153`): type over the current row's party, then jump the page to
+/// `MAIL_CMD_SCAN_USER_*` (`2092-2156`): type over the current row's party, then jump the page to
 /// the next letter with them.
 async fn scan_user(
     term: &mut Terminal,
@@ -1088,7 +1091,7 @@ async fn scan_user(
     draw_screen(term, session, mail_box);
 
     // A cancel returns the buffer untouched and a timeout the empty one (`get_data`'s `None`), both
-    // of which C reads as no target (`:2112-2115`).
+    // of which C reads as no target (`2115-2118`).
     let Some(typed) = typed else { return };
     username = typed;
     if username.is_empty() {
@@ -1116,7 +1119,7 @@ async fn scan_user(
     view.selected = target as i32 % view.page_size;
 }
 
-/// `mail_list_display` (`:1866`). C's return goes into a `log_error` in `menu_proc.c`, which is why
+/// `mail_list_display` (`1869`). C's return goes into a `log_error` in `menu_proc.c`, which is why
 /// the port hands back the same code and lets the caller name the command.
 pub async fn list_display(term: &mut Terminal, session: &mut Session, mail_box: MailBox) -> i32 {
     if session.privs.uid == 0 {
@@ -1142,7 +1145,7 @@ pub async fn list_display(term: &mut Terminal, session: &mut Session, mail_box: 
     draw_screen(term, session, mail_box);
 
     while !session.state.is_exiting() {
-        // `:1915-1929`: the window may have changed while the pager, the board or the profile owned
+        // `1918-1932`: the window may have changed while the pager, the board or the profile owned
         // the display; rebuild the grid around the absolute row the cursor is on.
         if term.list_rows() as i32 != view.page_size {
             let pos = view.page_id * view.page_size + view.selected;
@@ -1277,7 +1280,7 @@ pub async fn list_display(term: &mut Terminal, session: &mut Session, mail_box: 
                 }
             }
             Cmd::Refresh => {
-                // `mail.c:2058-2077`: a throttled F5 does nothing at all, and the stamp is
+                // `mail.c:2061-2080`: a throttled F5 does nothing at all, and the stamp is
                 // armed before the reload, so a failed one also waits out the interval.
                 let now = session::now();
                 if now - last_refresh_tm < REFRESH_MIN_INTERVAL {
@@ -1294,7 +1297,7 @@ pub async fn list_display(term: &mut Terminal, session: &mut Session, mail_box: 
                 draw_screen(term, session, mail_box);
             }
             Cmd::Redraw => {
-                // `:2069-2075`: no usable window means leaving the box, not redrawing it.
+                // `2072-2078`: no usable window means leaving the box, not redrawing it.
                 if screen::screen_wait_min_size(term).await < 0 {
                     return 0;
                 }
@@ -1333,7 +1336,7 @@ pub async fn list_display(term: &mut Terminal, session: &mut Session, mail_box: 
             }
             Cmd::ScanUnread => {
                 // Forward, wrapping through the whole list, and only in the inbox: the sent box has
-                // nothing unread in it by construction (`:2181-2206`).
+                // nothing unread in it by construction (`2184-2209`).
                 if mail_box == MailBox::Inbox && !view.items.is_empty() {
                     let cur = view.index() as i32;
                     let count = view.items.len() as i32;
@@ -1361,7 +1364,7 @@ async fn refuse(term: &mut Terminal, msg: &str) {
     screen::press_any_key(term).await;
 }
 
-/// C's space trim of `mail_compose_to` (`:1536-1540`, `:1634-1638`): the ASCII space only, since a
+/// C's space trim of `mail_compose_to` (`1539-1543`, `1637-1641`): the ASCII space only, since a
 /// full-width one is a different byte sequence and part of what the reader typed.
 fn trim_spaces(bytes: &[u8]) -> &[u8] {
     let start = bytes.iter().position(|&b| b != b' ').unwrap_or(bytes.len());
@@ -1373,7 +1376,7 @@ fn trim_spaces(bytes: &[u8]) -> &[u8] {
     &bytes[start..end]
 }
 
-/// `mail_compose_to` (`:1409`): resolve the recipient, set the title, edit, send. `1` is a letter
+/// `mail_compose_to` (`1412`): resolve the recipient, set the title, edit, send. `1` is a letter
 /// that reached the database, `0` a refusal or a cancel, `-1` a failure its caller logs.
 ///
 /// The reply item, when there is one, supplies both the title's `Re: ` prefix and the text quoted
@@ -1678,27 +1681,27 @@ pub async fn compose_to(
     1
 }
 
-/// `mail_inbox_view` (`:2215`).
+/// `mail_inbox_view` (`2218`).
 pub async fn inbox_view(term: &mut Terminal, session: &mut Session) -> i32 {
     list_display(term, session, MailBox::Inbox).await
 }
 
-/// `mail_sent_view` (`:2220`).
+/// `mail_sent_view` (`2223`).
 pub async fn sent_view(term: &mut Terminal, session: &mut Session) -> i32 {
     list_display(term, session, MailBox::Sent).await
 }
 
-/// `mail_reply_articles_view` (`:2225`).
+/// `mail_reply_articles_view` (`2228`).
 pub async fn reply_articles_view(term: &mut Terminal, session: &mut Session) -> i32 {
     list_display(term, session, MailBox::Reply).await
 }
 
-/// `mail_compose_view` (`:2230`): the composer alone, addressed to nobody yet.
+/// `mail_compose_view` (`2233`): the composer alone, addressed to nobody yet.
 pub async fn compose_view(term: &mut Terminal, session: &mut Session) -> i32 {
     compose_to(term, session, 0, None, MailBox::Inbox).await
 }
 
-/// `mail_compose_to_user` (`:2235`), reached from the user roster.
+/// `mail_compose_to_user` (`2238`), reached from the user roster.
 pub async fn compose_to_user(term: &mut Terminal, session: &mut Session, uid: i32) -> i32 {
     compose_to(term, session, uid, None, MailBox::Inbox).await
 }

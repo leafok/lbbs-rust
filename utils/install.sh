@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install the built server as a runnable server root, the way the C tree's `make install` does:
-# the seven binaries go to <prefix>/bin, the configuration templates and data to <prefix>/conf and
+# the six binaries go to <prefix>/bin, the configuration templates and data to <prefix>/conf and
 # <prefix>/data, the directories the daemon and the generators expect are created empty, and the
 # three service units and the logrotate drop-in are rendered from conf/*.in for the chosen prefix
 # and account.
@@ -24,7 +24,7 @@ from the templates in conf/.
 options:
   --prefix DIR         server root to install into (default /usr/local/lbbs)
   --destdir DIR        stage every path under DIR (packaging; the unit still names PREFIX)
-  --bin-dir DIR        where the seven binaries are (default <tree>/target/release)
+  --bin-dir DIR        where the six binaries are (default <tree>/target/release)
   --user USER          account the unit runs as, and the owner logrotate creates (default bbs)
   --group GROUP        group of the same (default bbs)
   --systemd-dir DIR    where the units are installed (default /etc/systemd/system on Linux)
@@ -110,7 +110,7 @@ case $prefix$user$group in
 esac
 
 pkg_root=$destdir$prefix
-bins="bbsd gen_top gen_section_menu gen_ex_list innbbsd phpbbd gen_section_menu_phpbb"
+bins="bbsd gen_top gen_ex_list innbbsd phpbbd gen_section_menu_phpbb"
 # Named one by one, like the reference's dist_ lists: a glob would also take a file a
 # developer left in conf/ or data/, and the installed tree is meant to be reproducible.
 conf_files=(conf/bbsd.conf.default conf/bbsnet.conf.default conf/badwords.conf.default conf/deny_reg.conf.default conf/menu.conf)

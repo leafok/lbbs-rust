@@ -12,10 +12,10 @@
 //! # Deviations from C
 //!
 //! * `user_online.SID` is `Telnet_Process_<n>` with a per-connection number instead of
-//!   `getpid()` (`backend_leafok_login.c:919`), because one process serves every session. The prefix stays
+//!   `getpid()` (`backend_leafok_login.c:954`), because one process serves every session. The prefix stays
 //!   so the web application's online list keeps recognising the row.
 //! * `check_user` pushes the user's timezone into the process with `setenv("TZ", …)` plus
-//!   `tzset()` (`backend_leafok_login.c:768-775`). That is a process-wide mutation, so the port records
+//!   `tzset()` (`backend_leafok_login.c:797-804`). That is a process-wide mutation, so the port records
 //!   [`Session::user_tz`] and leaves the environment alone; timestamps keep coming out in
 //!   the server's zone.
 //! * `BBS_update_eula` was a global set in two places and read in one. It is a field here,
@@ -47,14 +47,14 @@ use crate::viewlog::ViewLog;
 
 use crate::phpbb;
 
-/// `BBS_current_action_refresh_interval` (`bbs.c:79`): how long an unchanged action may go
+/// `BBS_current_action_refresh_interval` (`bbs.c:82`): how long an unchanged action may go
 /// without another `UPDATE user_online`.
 pub const CURRENT_ACTION_REFRESH_INTERVAL: i64 = 60;
 
-/// `BBS_mail_check_interval` (`bbs.c:83`): how often the shared unread map is consulted, however
+/// `BBS_mail_check_interval` (`bbs.c:86`): how often the shared unread map is consulted, however
 /// often a screen asks for a heartbeat.
 pub const MAIL_CHECK_INTERVAL: i64 = 60;
-/// `BBS_mail_notify_none`/`_mail`/`_reply` (`include/bbs.h:138-140`), the flags
+/// `BBS_mail_notify_none`/`_mail`/`_reply` (`include/bbs.h:141-146`), the flags
 /// [`crate::screen::show_top`] blinks over.
 pub const MAIL_NOTIFY_NONE: u32 = 0;
 pub const MAIL_NOTIFY_MAIL: u32 = 1 << 0;
@@ -117,6 +117,13 @@ pub struct Session {
 
     pub login_tm: i64,
     pub last_access_tm: i64,
+    /// `BBS_visit_count` (`bbs.c:75`, v1.16): the ordinal of this visit shown under Top10,
+    /// `user_pubinfo.visit_count + 1` as loaded at login; 0 for guests and phpBB accounts.
+    pub visit_count: i32,
+    /// `BBS_prev_login_tm` (`bbs.c:76`): `user_pubinfo.last_login_dt` before this login.
+    pub prev_login_tm: i64,
+    /// `BBS_prev_login_ip` (`bbs.c:77`): the address of the previous login row.
+    pub prev_login_ip: String,
     pub current_action: String,
     pub current_action_tm: i64,
 
@@ -128,7 +135,7 @@ pub struct Session {
     pub view_log: ViewLog,
     /// `BBS_article_favor` (`article_favor.c:21`): the same shape for the starred threads.
     pub favor: FavorLog,
-    /// `BBS_user_friend` (`user_friend.c:19`): the saved friend uids plus this session's
+    /// `BBS_user_friend` (`user_friend.c:21`): the saved friend uids plus this session's
     /// toggles, loaded with the two logs above and flushed with them at logout.
     pub friend: FriendLog,
     /// `section_aid_locations` (`section_list_display.c:50`): where this reader was last left
@@ -148,16 +155,16 @@ pub struct Session {
 
     /// The pager's `show_help` static, which nested pagers shared.
     help_enabled: bool,
-    /// `display_file_top_line` (`screen.c:1022`): the line the file pager resumes at after the
+    /// `display_file_top_line` (`screen.c:1082`): the line the file pager resumes at after the
     /// `Ctrl-A` link page, kept across the link page's own paging.
     file_top_line: i64,
 
-    /// `BBS_mail_notify_flags` (`bbs.c:81`): what the last [`Session::mail_notify_sync`] found,
+    /// `BBS_mail_notify_flags` (`bbs.c:84`): what the last [`Session::mail_notify_sync`] found,
     /// which is what [`crate::screen::show_top`] blinks.
     pub mail_notify_flags: u32,
-    /// `BBS_mail_check_tm` (`bbs.c:82`): when the map was last consulted.
+    /// `BBS_mail_check_tm` (`bbs.c:85`): when the map was last consulted.
     pub mail_check_tm: i64,
-    /// The `BBS_mail_seen_*_mid` trio (`bbs.c:84-86`): where this reader stood when the session
+    /// The `BBS_mail_seen_*_mid` trio (`bbs.c:87-89`): where this reader stood when the session
     /// started, advanced by [`Session::mail_notify_sync`] as the boxes are opened.
     pub mail_seen_private_mid: i32,
     pub mail_seen_reply_mid: i32,
@@ -198,6 +205,9 @@ impl Session {
             temp_password_old: String::new(),
             login_tm: 0,
             last_access_tm: now(),
+            visit_count: 0,
+            prev_login_tm: 0,
+            prev_login_ip: String::new(),
             current_action: String::new(),
             current_action_tm: 0,
             phpbb_online: crate::phpbb::login::PhpbbOnline::default(),
@@ -233,13 +243,13 @@ impl Session {
         self.username == "guest"
     }
 
-    /// The SSH-only staff rule (`backend_leafok_login.c:708-720`): at or above [`P_MAN_S`], telnet is refused.
+    /// The SSH-only staff rule (`backend_leafok_login.c:737-749`): at or above [`P_MAN_S`], telnet is refused.
     pub fn is_staff(&self) -> bool {
         self.privs.checklevel2(P_MAN_S)
     }
 
     /// The username, nickname, experience and timezone `check_user` copies out of the row
-    /// (`backend_leafok_login.c:818-830`), each clamped to its column width.
+    /// (`backend_leafok_login.c:847-861`), each clamped to its column width.
     pub fn set_identity(&mut self, username: &str, nickname: &str, exp: i32, user_tz: &str) {
         self.username = clamp_bytes(username, USERNAME_MAX_LEN);
         self.nickname = clamp_bytes(nickname, NICKNAME_MAX_LEN);
@@ -247,7 +257,7 @@ impl Session {
         self.user_tz = clamp_bytes(user_tz, USER_TZ_MAX_LEN);
     }
 
-    /// `user_online_add` (`backend_leafok_login.c:899-928`): the visit row, then this session's online row
+    /// `user_online_add` (`backend_leafok_login.c:934-963`): the visit row, then this session's online row
     /// replacing whatever an earlier connection of the same id left behind.
     pub async fn online_add(&mut self) -> Result<(), sqlx::Error> {
         self.state.db.visit_log(&self.hostaddr).await?;
@@ -258,19 +268,19 @@ impl Session {
             .await
     }
 
-    /// `user_online_del` (`backend_leafok_login.c:930-944`).
+    /// `user_online_del` (`backend_leafok_login.c:965-979`).
     pub async fn online_delete(&mut self) -> Result<(), sqlx::Error> {
         self.state.db.online_delete(&self.sid).await
     }
 
-    /// `user_online_exp` (`backend_leafok_login.c:946-965`), the time-online allowance paid at logout.
+    /// `user_online_exp` (`backend_leafok_login.c:981-1000`), the time-online allowance paid at logout.
     pub async fn online_exp(&mut self) -> Result<(), sqlx::Error> {
         self.state.db.online_logout(self.privs.uid).await
     }
 
-    /// `user_online_update` (`backend_leafok_login.c:967-1061`, `user_online_update_db`/`backend_leafok_user_online_update`) behind
+    /// `user_online_update` (`backend_leafok_login.c:1002-1096`, `user_online_update_db`/`backend_leafok_user_online_update`) behind
     /// `bbs_backend_user_online_update` (`backend_session.c`), which routes phpBB daemons to
-    /// `backend_phpbb_user_online_update` (`backend_phpbb_login.c:583-659`). `None` is C's `NULL`: keep the current action and
+    /// `backend_phpbb_user_online_update` (`backend_phpbb_login.c:589-665`). `None` is C's `NULL`: keep the current action and
     /// only refresh the heartbeat. The return is C's `1` for "the row changed".
     ///
     /// The second reason to wake up arrived with the mail boxes: every minute the heartbeat also
@@ -402,7 +412,7 @@ impl Session {
         self.last_access_tm = now();
     }
 
-    /// `display_file` (`screen.c:1017-1067`) of a file under the server root. A read failure
+    /// `display_file` (`screen.c:1077-1127`) of a file under the server root. A read failure
     /// is logged and answered with `KEY_NULL`, the value C returns for it.
     ///
     /// The future is boxed: the pager calls back into [`PagerHooks::show_help`], which
@@ -444,7 +454,7 @@ impl Session {
     }
 
     /// `snprintf(filename, sizeof(filename), "%s/%d", VAR_SECTION_AID_LOC_DIR, uid)`
-    /// (`section_list_display.c:3250`, `1783`): one file per account, guests (uid 0) included.
+    /// (`section_list_display.c:3762`, `1783`): one file per account, guests (uid 0) included.
     fn aid_locations_path(&self) -> PathBuf {
         self.root
             .join(VAR_SECTION_AID_LOC_DIR())
@@ -499,13 +509,13 @@ impl Session {
         }
     }
 
-    /// `bbs_main.c:407-416`: the board reading positions come first because they are what the
+    /// `bbs_main.c:446-455`: the board reading positions come first because they are what the
     /// first board list of the session opens at, then the three per-user tables the reading,
     /// starring and friend screens key off. C's `article_view_log_load` / `article_favor_load`
     /// failures only aborted the child at the `goto cleanup`, so here a database that is briefly
     /// unreachable costs the reader's `n` marks and `@` stars for this session, not the session
     /// itself — a deliberate leafok deviation. The phpBB branch keeps C's answer: a worker that
-    /// cannot load the logs ends the connection (`backend_phpbb_login.c:396-483`).
+    /// cannot load the logs ends the connection (`backend_phpbb_login.c:402-489`).
     pub async fn load_user_logs(&mut self) -> bool {
         self.load_aid_locations();
 
@@ -541,9 +551,9 @@ impl Session {
         true
     }
 
-    /// `bbs_main.c:432-442` and `bbs_backend_session_save`: the leafok save
-    /// (`backend_leafok_login.c:1225-1261`) pays the online allowance and flushes the three
-    /// logs, the phpBB save (`backend_phpbb_login.c:485-495`) only flushes the three through
+    /// `bbs_main.c:471-481` and `bbs_backend_session_save`: the leafok save
+    /// (`backend_leafok_login.c:1260-1296`) pays the online allowance and flushes the three
+    /// logs, the phpBB save (`backend_phpbb_login.c:491-501`) only flushes the three through
     /// the worker and logs each failure itself. Either way the board positions run before the
     /// goodbye file, and from v1.15.0 on none of them can swallow it — the old `bbs_logout_db`
     /// skipped `GOODBYE` and the logout line when `user_online_exp` failed, and C dropped that
@@ -557,7 +567,7 @@ impl Session {
                 tracing::error!("user_online_exp() error: {e}");
             }
 
-            // `backend_leafok_login.c:1237-1256`: the reads, stars and friends this session
+            // `backend_leafok_login.c:1272-1291`: the reads, stars and friends this session
             // accumulated.
             if let Err(e) = self.view_log.save_inc(&self.state.db).await {
                 tracing::error!("article_view_log_save_inc() error: {e}");
@@ -572,10 +582,10 @@ impl Session {
             }
         }
 
-        // `bbs_main.c:436-439`: the board reading positions moved behind the three tables.
+        // `bbs_main.c:475-478`: the board reading positions moved behind the three tables.
         self.save_aid_locations();
 
-        // `bbs_main.c:441-443`: the goodbye file is the last thing the session prints, whatever
+        // `bbs_main.c:480-482`: the goodbye file is the last thing the session prints, whatever
         // the saves above did.
         self.display_file(term, DATA_GOODBYE(), 1).await;
 
@@ -588,7 +598,7 @@ impl Session {
     }
 
     /// `bbs_backend_session_cleanup` at the `cleanup:` label, which every session end runs:
-    /// `backend_leafok_login.c:1263-1288` drops the online row, `backend_phpbb_login.c:497-519`
+    /// `backend_leafok_login.c:1298-1323` drops the online row, `backend_phpbb_login.c:497-519`
     /// deletes the phpBB online row through the worker and zeroes the session's online state.
     /// C also releases its shared client there; the port keeps that in the process-wide state.
     pub async fn cleanup(&mut self) {
@@ -601,7 +611,7 @@ impl Session {
         }
     }
 
-    /// The line `bbs_main.c:399-400` writes for every accepted session.
+    /// The line `bbs_main.c:438-439` writes for every accepted session.
     pub fn log_login(&self) {
         tracing::info!(
             "User [{}] (uid={}) login from {}:{}",
@@ -622,7 +632,7 @@ impl MenuView for Session {
 
     fn filter_allows(&self, filter: Action, item: &MenuItem) -> bool {
         match filter {
-            // `favor_section_filter` (`menu_proc.c:237-247`), where the item's "priv"
+            // `favor_section_filter` (`menu_proc.c:251-261`), where the item's "priv"
             // field carries the board number to look up. The backend feature test
             // (`241`) hides the whole favourites menu when the store does not back it;
             // phpbb keeps FAVOR, so only a hypothetical backend lacks it.
@@ -652,7 +662,7 @@ impl PagerHooks for Session {
         Session::record_activity(self).await;
     }
 
-    /// `display_file_key_handler` (`screen.c:1024-1050`), the help row of a file pager. A
+    /// `display_file_key_handler` (`screen.c:1084-1110`), the help row of a file pager. A
     /// feature with its own footer replaces this by wrapping the session in its own hooks.
     async fn key_handler(&mut self, ch: &mut u32, ctx: &mut DisplayCtx) -> i32 {
         if screen::file_key_handler(*ch, ctx) {

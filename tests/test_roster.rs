@@ -614,3 +614,60 @@ fn the_reference_scan_table() {
     assert_eq!(stats.last_uid, 100, "update at the end: last_uid");
     assert_eq!(stats.last_article_index, 4, "update at the end: cursor");
 }
+
+/// `query_user_list_by_prefix` (`user_list.c:1246-1382`, v1.16): the matching run is paged
+/// with the same window arithmetic as the full list.
+#[test]
+fn prefix_paging_windows_the_matching_run() {
+    let roster = roster();
+    // `ann` matches Ann, anna and annabelle, in roster (case-insensitive) order.
+    assert_eq!(roster.page_count_by_prefix("ann", 2), 2);
+    let page0 = roster.page_by_prefix("ann", 0, 2).expect("page 0");
+    assert_eq!(
+        page0.iter().map(|u| u.uid).collect::<Vec<_>>(),
+        vec![10, 11]
+    );
+    let page1 = roster.page_by_prefix("ann", 1, 2).expect("page 1");
+    assert_eq!(page1.iter().map(|u| u.uid).collect::<Vec<_>>(), vec![12]);
+    assert!(roster.page_by_prefix("ann", 2, 2).is_none());
+    assert!(roster.page_by_prefix("zzz", 0, 2).is_none());
+    assert_eq!(roster.page_count_by_prefix("zzz", 2), 0);
+    assert!(roster.page_by_prefix("", 0, 2).is_none());
+    assert_eq!(roster.page_count_by_prefix("", 2), 0);
+    assert!(roster.page_by_prefix("ann", 0, 0).is_none());
+}
+
+/// `username_starts_with` (`strncasecmp(name, prefix, strlen(prefix)) == 0`): a name shorter
+/// than the prefix never matches, while a longer name matches case-insensitively.
+#[test]
+fn the_username_prefix_test_compares_like_strncasecmp() {
+    assert!(username_starts_with("annabelle", "ANN"));
+    assert!(username_starts_with("Ann", "ann"));
+    assert!(!username_starts_with("an", "ann"));
+    assert!(!username_starts_with("bob", "ann"));
+}
+
+/// `query_user_online_list_by_prefix` (`user_list.c:1384-1464`, v1.16): the online table is
+/// unsorted, so each page walks the rows in stored order and counts the matches.
+#[test]
+fn online_prefix_paging_filters_in_table_order() {
+    let roster = roster();
+    let online = OnlineList::load(
+        &[
+            online_row("s1", 30, "MENU"),
+            online_row("s2", 10, "MENU"),
+            online_row("s3", 20, "MENU"),
+        ],
+        &roster,
+    );
+    assert_eq!(online.page_count_by_prefix("a", 1), 2);
+    let page0 = online.page_by_prefix("a", 0, 1).expect("page 0");
+    assert_eq!(page0.len(), 1);
+    assert_eq!(page0[0].user.uid, 30);
+    let page1 = online.page_by_prefix("a", 1, 1).expect("page 1");
+    assert_eq!(page1[0].user.uid, 10);
+    assert!(online.page_by_prefix("a", 2, 1).is_none());
+    assert!(online.page_by_prefix("zzz", 0, 5).is_none());
+    assert_eq!(online.page_count_by_prefix("zzz", 5), 0);
+    assert!(online.page_by_prefix("", 0, 5).is_none());
+}

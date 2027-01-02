@@ -24,11 +24,11 @@ use crate::viewlog::ViewLog;
 /// `phpbb_online_session_id[33]` (`backend_phpbb_login.c:32`), and the `session_id[33]` scratch in
 /// `backend_phpbb_user_online_update` — a 32-character id plus terminator.
 const SESSION_ID_BYTES: usize = 32;
-/// `sizeof(username)` in `backend_phpbb_login` (`:177`).
+/// `sizeof(username)` in `backend_phpbb_login` (`183`).
 const USERNAME_INPUT_BYTES: usize = 64;
-/// `sizeof(password)` in `backend_phpbb_login` (`:178`).
+/// `sizeof(password)` in `backend_phpbb_login` (`184`).
 const PASSWORD_INPUT_BYTES: usize = 128;
-/// The `press_any_key_ex` deadline on the ssh hand-off (`:194`).
+/// The `press_any_key_ex` deadline on the ssh hand-off (`200`).
 const SSH_WELCOME_SECONDS: u64 = 60;
 
 /// The module-static online row state (`backend_phpbb_login.c:31-34`). A fresh session starts exactly like
@@ -93,14 +93,18 @@ async fn load_priv(client: &PhpbbClient, uid: i32, session: &mut Session) -> Res
     Ok(())
 }
 
-/// `login_phpbb_guest` (`backend_phpbb_login.c:139-149`).
+/// `login_phpbb_guest` (`backend_phpbb_login.c:139-152`).
 async fn login_guest(client: &PhpbbClient, session: &mut Session) -> Result<(), String> {
     session.uid = 0;
     session.set_identity("guest", "Guest", 0, "");
+    // `login_phpbb_guest` (`backend_phpbb_login.c:141-154`, v1.16).
+    session.visit_count = 0;
+    session.prev_login_tm = 0;
+    session.prev_login_ip.clear();
     load_priv(client, 0, session).await
 }
 
-/// `login_phpbb_user` (`backend_phpbb_login.c:151-167`): the row's username for both name fields, experience
+/// `login_phpbb_user` (`backend_phpbb_login.c:154-173`): the row's username for both name fields, experience
 /// pinned to zero, and the admin uplift only when the privilege load succeeded.
 async fn login_user(
     client: &PhpbbClient,
@@ -111,6 +115,10 @@ async fn login_user(
     // `login_copy_utf8` (`:43-86`) is a UTF-8-boundary clamp, which is what
     // [`set_identity`]'s `clamp_bytes` does for the same column widths.
     session.set_identity(&user.username, &user.username, 0, &user.timezone);
+    // `login_phpbb_user` (`backend_phpbb_login.c:156-175`, v1.16).
+    session.visit_count = 0;
+    session.prev_login_tm = 0;
+    session.prev_login_ip.clear();
     load_priv(client, user.uid, session).await?;
     if user.is_admin != 0 {
         session.privs.level |= P_ADMIN_M;
@@ -119,7 +127,7 @@ async fn login_user(
     Ok(())
 }
 
-/// `backend_phpbb_login` (`backend_phpbb_login.c:169-277`): the terminal account loop against the phpBB
+/// `backend_phpbb_login` (`backend_phpbb_login.c:175-283`): the terminal account loop against the phpBB
 /// worker. `true` is C's `0`.
 pub async fn login(term: &mut Terminal, session: &mut Session, client: &PhpbbClient) -> bool {
     if session.is_ssh && session.register_pending {
@@ -232,7 +240,7 @@ pub async fn login(term: &mut Terminal, session: &mut Session, client: &PhpbbCli
     ret
 }
 
-/// `backend_phpbb_view_log_save_inc` (`backend_phpbb_login.c:279-300`). The C guard (`uid <= 0 || empty
+/// `backend_phpbb_view_log_save_inc` (`backend_phpbb_login.c:280-303`). The C guard (`uid <= 0 || empty
 /// increment`) is [`ViewLog::flushable`]; a non-flushable log saves nothing, no error.
 pub async fn view_log_save_inc(client: &PhpbbClient, view_log: &ViewLog) -> Result<(), String> {
     if !view_log.flushable() {
@@ -248,7 +256,7 @@ pub async fn view_log_save_inc(client: &PhpbbClient, view_log: &ViewLog) -> Resu
         })
 }
 
-/// `backend_phpbb_favorite_save_inc` (`backend_phpbb_login.c:302-347`): the two-pointer base/inc diff is
+/// `backend_phpbb_favorite_save_inc` (`backend_phpbb_login.c:305-352`): the two-pointer base/inc diff is
 /// [`FavorLog::pending_changes`].
 pub async fn favorite_save_inc(client: &PhpbbClient, favor: &FavorLog) -> Result<(), String> {
     if !favor.flushable() {
@@ -265,7 +273,7 @@ pub async fn favorite_save_inc(client: &PhpbbClient, favor: &FavorLog) -> Result
         })
 }
 
-/// `backend_phpbb_friend_save_inc` (`backend_phpbb_login.c:349-394`).
+/// `backend_phpbb_friend_save_inc` (`backend_phpbb_login.c:354-401`).
 pub async fn friend_save_inc(client: &PhpbbClient, friend: &FriendLog) -> Result<(), String> {
     if !friend.flushable() {
         return Ok(());
@@ -281,7 +289,7 @@ pub async fn friend_save_inc(client: &PhpbbClient, friend: &FriendLog) -> Result
         })
 }
 
-/// `backend_phpbb_session_load` (`backend_phpbb_login.c:396-483`): the three logs are unloaded to
+/// `backend_phpbb_session_load` (`backend_phpbb_login.c:402-489`): the three logs are unloaded to
 /// uid-only shells with the phpBB save path attached, then refilled from the worker.
 /// The `save_inc` callbacks of C are this module's explicit save functions; the
 /// dispatch layer routes flushes here while the backend is phpBB.
@@ -346,7 +354,7 @@ pub async fn session_load(client: &PhpbbClient, session: &mut Session) -> bool {
     true
 }
 
-/// `backend_phpbb_session_save` (`backend_phpbb_login.c:485-495`): all three increments run even when an
+/// `backend_phpbb_session_save` (`backend_phpbb_login.c:491-501`): all three increments run even when an
 /// earlier one fails; any failure is C's `-1`.
 pub async fn session_save(client: &PhpbbClient, session: &Session) -> bool {
     let view_ok = view_log_save_inc(client, &session.view_log).await.is_ok();
@@ -355,7 +363,7 @@ pub async fn session_save(client: &PhpbbClient, session: &Session) -> bool {
     view_ok && favor_ok && friend_ok
 }
 
-/// `backend_phpbb_session_cleanup` (`backend_phpbb_login.c:497-519`), without C's
+/// `backend_phpbb_session_cleanup` (`backend_phpbb_login.c:503-525`), without C's
 /// `bbs_backend_phpbb_cleanup_shared()`: the port keeps the shared client in the
 /// process-wide state instead of a per-child handle.
 pub async fn session_cleanup(client: &PhpbbClient, session: &mut Session) {
@@ -375,13 +383,13 @@ pub async fn session_cleanup(client: &PhpbbClient, session: &mut Session) {
     online.online_start_tm = 0;
 }
 
-/// `backend_phpbb_update_agreement` (`backend_phpbb_login.c:521-524`): the site text is the phpBB board's
+/// `backend_phpbb_update_agreement` (`backend_phpbb_login.c:527-530`): the site text is the phpBB board's
 /// business, so the backend never claims an agreement update.
 pub fn update_agreement() -> bool {
     true
 }
 
-/// `backend_phpbb_ssh_auth` (`backend_phpbb_login.c:526-577`). C's tri-state: `0` authenticates, `1` is a
+/// `backend_phpbb_ssh_auth` (`backend_phpbb_login.c:532-583`). C's tri-state: `0` authenticates, `1` is a
 /// refused password (the transport may ask again), `-1` is a fatal backend error.
 pub async fn ssh_auth(
     client: &PhpbbClient,
@@ -437,11 +445,11 @@ pub async fn ssh_auth(
     }
 }
 
-/// `backend_phpbb_ssh_cleanup` (`backend_phpbb_login.c:579-581`): nothing to undo, but the dispatch names
+/// `backend_phpbb_ssh_cleanup` (`backend_phpbb_login.c:585-587`): nothing to undo, but the dispatch names
 /// the hook, so the port keeps it explicit.
 pub fn ssh_cleanup() {}
 
-/// The `f<digits>` forum marker of `backend_phpbb_user_online_update` (`backend_phpbb_login.c:601-616`):
+/// The `f<digits>` forum marker of `backend_phpbb_user_online_update` (`backend_phpbb_login.c:607-622`):
 /// only a full decimal tail counts, and the value has to fit the C `int32_t`.
 fn forum_from_action(action: &str) -> Option<i32> {
     let rest = action.strip_prefix('f')?;
@@ -460,7 +468,7 @@ fn forum_from_action(action: &str) -> Option<i32> {
     }
 }
 
-/// `backend_phpbb_user_online_update` (`backend_phpbb_login.c:583-659`): the throttled heartbeat that
+/// `backend_phpbb_user_online_update` (`backend_phpbb_login.c:589-665`): the throttled heartbeat that
 /// carries this session's action, forum marker and session id to the phpBB side.
 /// Returns C's `1` when the row was written, `0` when not yet due and `-1` on error.
 pub async fn user_online_update(

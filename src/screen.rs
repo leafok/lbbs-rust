@@ -155,7 +155,7 @@ pub async fn press_any_key_no_prompt(term: &mut Terminal, sec: u64) -> u32 {
 ///
 /// `mail_notify` is `BBS_mail_notify_flags`, which C read from the process global: an unread letter
 /// replaces the middle field with a blinking notice, whatever the screen had wanted to print there
-/// (`screen.c:1083-1100`).
+/// (`screen.c:1143-1160`).
 pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str, mail_notify: u32) {
     let width = term.width_mode();
     let cols = term.cols() as i64;
@@ -178,7 +178,7 @@ pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str, mail
 
     // The left and middle widths are measured on the copy that gets printed — `strncpy`'d into the
     // field buffer and then cut to half of it — while the right one is still measured on the raw
-    // string (`screen.c:1102-1116`), so an over-long date mis-pads the row.
+    // string (`screen.c:1162-1176`), so an over-long date mis-pads the row.
     let left_printed = truncate_cells(left, TOP_LEFT_CELLS, width);
     let left_len = text::display_width(left_printed.as_bytes(), true, width) as i64;
     let middle_printed = truncate_cells(middle_src, TOP_MIDDLE_CELLS, width);
@@ -188,7 +188,7 @@ pub fn show_top(term: &mut Terminal, left: &str, middle: &str, right: &str, mail
 
     // At 80 columns the left half keeps its classic 44 columns and the right half the rest;
     // wider terminals scale the split so the date on the right stays near the edge
-    // (`screen.c:1119`). Both gaps are `MAX(0, …)` there (`:1124-1126`), so an over-long
+    // (`screen.c:1179`). Both gaps are `MAX(0, …)` there (`1184-1186`), so an over-long
     // field eats its own padding instead of pushing the next one off the row.
     let left_width = 44 * cols / 80;
 
@@ -242,7 +242,7 @@ pub fn show_bottom(term: &mut Terminal, msg: &str, username: &str, login_tm: i64
     let len_online = text::display_width(str_online.as_bytes(), true, width);
 
     // The fixed decorations take 15 display columns: 时间[ ] 用户[ ][ ]. The gap is
-    // `MAX(0, …)` in C (`screen.c:1179`), like the one in `show_top`.
+    // `MAX(0, …)` in C (`screen.c:1239`), like the one in `show_top`.
     term.moveto(term.rows(), 0);
     term.clrtoeol();
     term.print(&format!(
@@ -291,7 +291,7 @@ pub trait PagerHooks {
     /// hooks live on the session, which cannot also own it.
     async fn show_help(&mut self, term: &mut Terminal, help_filename: &str) -> u32;
 
-    /// `link_page_show` from [`display_file`]'s `Ctrl-A` (`screen.c:1043-1057`): the table of
+    /// `link_page_show` from [`display_file`]'s `Ctrl-A` (`screen.c:1147-1162`): the table of
     /// the `[article N]` links the text mentions. `Some(line)` is the top line the file pager
     /// resumes at (C's `display_file_top_line`); `None` keeps the line it had.
     async fn link_page(&mut self, term: &mut Terminal, meta: &TextMeta) -> Option<i64> {
@@ -323,7 +323,7 @@ pub async fn display_data<H: PagerHooks + ?Sized>(
     .await
 }
 
-/// `display_data_ex` (`screen.c:706-981`): the pager with an optional resume line.
+/// `display_data_ex` (`screen.c:756-1041`): the pager with an optional resume line.
 ///
 /// On entry `line_start` names the line to put on top — C's `*p_line_start` — and a
 /// [`KEY_RESIZE`] leaves the line that was on top there before returning, so the caller can
@@ -418,6 +418,13 @@ pub async fn display_data_ex<H: PagerHooks + ?Sized>(
 
                 if ch != KEY_NULL && ch != KEY_TIMEOUT {
                     hooks.on_activity().await;
+                }
+
+                // Cterm's article pager mouse sends Ctrl-F/Ctrl-B for page down/up
+                if ch == key::ctrl(b'F') {
+                    ch = KEY_PGDN;
+                } else if ch == key::ctrl(b'B') {
+                    ch = KEY_PGUP;
                 }
 
                 if hooks.key_handler(&mut ch, &mut ctx).await != 0 {
@@ -541,7 +548,7 @@ pub async fn display_data_ex<H: PagerHooks + ?Sized>(
     ch
 }
 
-/// `display_file_key_handler` (`screen.c:985-1011`): the help line shown by file pagers, and the
+/// `display_file_key_handler` (`screen.c:1045-1071`): the help line shown by file pagers, and the
 /// `Ctrl-A` that asks for the link page — `true` stops the pager with the key.
 pub fn file_key_handler(ch: u32, ctx: &mut DisplayCtx) -> bool {
     match ch {
@@ -558,7 +565,7 @@ pub fn file_key_handler(ch: u32, ctx: &mut DisplayCtx) -> bool {
 }
 
 /// `display_file`: page an already-read text file with the file key handler
-/// (`screen.c:1017-1067`, its handler `:985-1002`).
+/// (`screen.c:1077-1127`, its handler `1045-1062`).
 ///
 /// C took the pre-wrapped copy out of the shared-memory file cache; the port wraps the
 /// bytes in this session's width mode, which for the 80-column terminal the original
@@ -580,7 +587,7 @@ pub async fn display_file<H: PagerHooks + ?Sized>(
 ) -> u32 {
     let width = width.into();
     // The text is split at the classic width, as the shared-memory files were; a resize only
-    // redraws the same lines from the one that was on top (`screen.c:1046-1059`). The base file
+    // redraws the same lines from the one that was on top (`screen.c:1106-1119`). The base file
     // is cut with the widest measure because every reader may show it; its `.eaw` sibling only
     // ever reaches variable-width clients, so it is cut with the measure they use (`c94eedb`).
     let lines = text::split_data_lines(data, SCREEN_COLS, true, width, MAX_SPLIT_FILE_LINES - 1);
@@ -672,7 +679,7 @@ pub async fn set_input_echo(term: &mut Terminal, echo: bool) {
     let _ = term.flush().await;
 }
 
-/// `_str_input`: append-only line input at the current cursor position.
+/// `_str_input` without a callback: the append-only line editor.
 ///
 /// `None` means the client timed out or went away (C's `-1`); `Some(vec![])` is the
 /// cancelled line an `ESC` produces.
@@ -693,6 +700,38 @@ pub async fn str_input_ex(
     echo: Echo,
     idle_limit: u64,
 ) -> Option<Vec<u8>> {
+    str_input_inner(term, initial, buf_size, echo, idle_limit, None, true).await
+}
+
+/// C's `str_input_ex` (`screen.c:395-410`) with a key handler: every non-timeout key is
+/// offered to `handler(buffer, key, term)` after the editor applied its edit and flushed any
+/// echo. A handler that answers `false` stops the input; `true` keeps waiting, so `CR` and
+/// `ESC` can continue a live search. The buffer is returned as typed and the closing newline
+/// is emitted once the input ends.
+pub async fn str_input_with_handler<F>(
+    term: &mut Terminal,
+    buf_size: usize,
+    echo: Echo,
+    idle_limit: u64,
+    mut handler: F,
+) -> Option<Vec<u8>>
+where
+    F: FnMut(&[u8], u32, &mut Terminal) -> bool + Send,
+{
+    let callback: Option<&mut (dyn FnMut(&[u8], u32, &mut Terminal) -> bool + Send)> =
+        Some(&mut handler);
+    str_input_inner(term, b"", buf_size, echo, idle_limit, callback, true).await
+}
+
+async fn str_input_inner(
+    term: &mut Terminal,
+    initial: &[u8],
+    buf_size: usize,
+    echo: Echo,
+    idle_limit: u64,
+    mut handler: Option<&mut (dyn FnMut(&[u8], u32, &mut Terminal) -> bool + Send)>,
+    newline_on_timeout: bool,
+) -> Option<Vec<u8>> {
     let width = term.width_mode();
     // `str_input` passes the byte size as the display budget, so cells and bytes share
     // one limit here just as they do in the original.
@@ -709,76 +748,111 @@ pub async fn str_input_ex(
     let mut timed_out = false;
     loop {
         // `str_input`/`get_data` cap the idle wait at 60 seconds; the pager does not.
-        let ch = term.read_key_wait(idle_limit.min(60)).await;
+        let key = term.read_key_wait(idle_limit.min(60)).await;
+        let mut flush_needed = false;
+        let mut stop = false;
 
-        match ch {
-            CR => break,
-            KEY_TIMEOUT | KEY_NULL => {
-                timed_out = true;
-                break;
+        if key == KEY_TIMEOUT || key == KEY_NULL {
+            // C returns -1 straight out of `_str_input`; the callback API keeps the same
+            // rule and `str_input` prints its newline afterwards as before.
+            timed_out = true;
+            break;
+        } else if key == CR {
+            if handler.is_none() {
+                stop = true;
             }
-            key::LF | key::KEY_RETRY => continue,
-            KEY_ESC => {
-                buffer.clear();
-                break;
+        } else if key == key::LF || key == key::KEY_RETRY {
+            if handler.is_none() {
+                continue;
             }
-            BACKSPACE | KEY_DEL if offset > 0 => {
-                offset -= 1;
-                if buffer[offset] >= 0x80 {
-                    offset = char_start(&buffer, offset);
-                    // A zero-width sequence (a combining mark, say) was charged nothing when it
-                    // was typed, so nothing may be subtracted for it here either.
-                    display_len = display_len.saturating_sub(1);
-                    term.print("\x1b[D \x1b[D");
-                }
-                buffer.truncate(offset);
+        } else if key == KEY_ESC {
+            buffer.clear();
+            offset = 0;
+            display_len = 0;
+            if handler.is_none() {
+                stop = true;
+            }
+        } else if (key == BACKSPACE || key == KEY_DEL) && offset > 0 {
+            offset -= 1;
+            if buffer[offset] >= 0x80 {
+                offset = char_start(&buffer, offset);
+                // A zero-width sequence (a combining mark, say) was charged nothing when it
+                // was typed, so nothing may be subtracted for it here either.
                 display_len = display_len.saturating_sub(1);
                 term.print("\x1b[D \x1b[D");
-                let _ = term.flush().await;
             }
-            ch if ch > 255 || iscntrl(ch) => {}
-            ch if key::is_utf8_lead(ch) => {
-                let Some(seq) = read_multibyte(term, ch).await else {
-                    continue;
-                };
-                let wc_len = multibyte_cells(&seq, width);
-                if offset + seq.len() > limit || display_len + wc_len > max_display_len {
-                    term.bell();
-                    let _ = term.flush().await;
-                    continue;
-                }
-                buffer.extend_from_slice(&seq);
-                offset += seq.len();
-                // The original always charges two cells for a multi-byte character here.
-                display_len += 2;
-                match echo {
-                    Echo::On => term.print_bytes(&seq),
-                    Echo::Off => term.print("**"),
-                }
-                let _ = term.flush().await;
+            buffer.truncate(offset);
+            display_len = display_len.saturating_sub(1);
+            term.print("\x1b[D \x1b[D");
+            flush_needed = true;
+        } else if key > 255 || iscntrl(key) {
+            if handler.is_none() {
+                continue;
             }
-            ch if (32..127).contains(&ch) => {
-                if offset + 1 > limit || display_len + 1 > max_display_len {
-                    term.bell();
-                    let _ = term.flush().await;
-                    continue;
+        } else if key::is_utf8_lead(key) {
+            match read_multibyte(term, key).await {
+                None => {
+                    if handler.is_none() {
+                        continue;
+                    }
                 }
-                buffer.push(ch as u8);
+                Some(seq) => {
+                    let wc_len = multibyte_cells(&seq, width);
+                    if offset + seq.len() > limit || display_len + wc_len > max_display_len {
+                        term.bell();
+                        flush_needed = true;
+                    } else {
+                        buffer.extend_from_slice(&seq);
+                        offset += seq.len();
+                        // The original always charges two cells for a multi-byte character here.
+                        display_len += 2;
+                        match echo {
+                            Echo::On => term.print_bytes(&seq),
+                            Echo::Off => term.print("**"),
+                        }
+                        flush_needed = true;
+                    }
+                }
+            }
+        } else if (32..127).contains(&key) {
+            if offset + 1 > limit || display_len + 1 > max_display_len {
+                term.bell();
+                flush_needed = true;
+            } else {
+                buffer.push(key as u8);
                 offset += 1;
                 display_len += 1;
                 match echo {
-                    Echo::On => term.print_bytes(&[ch as u8]),
+                    Echo::On => term.print_bytes(&[key as u8]),
                     Echo::Off => term.print("*"),
                 }
-                let _ = term.flush().await;
+                flush_needed = true;
             }
-            _ => {}
+        } else if handler.is_none() {
+            // Invalid character with no callback: skip it as before.
+            continue;
+        }
+
+        if flush_needed {
+            let _ = term.flush().await;
+        }
+
+        if let Some(callback) = handler.as_deref_mut() {
+            if !callback(&buffer, key, term) {
+                stop = true;
+            }
+            // The callback draws its live view; flush it before waiting for the next key.
+            let _ = term.flush().await;
+        }
+        if stop {
+            break;
         }
     }
 
-    // The `str_input` wrapper emits the closing newline even when `_str_input` gave up.
-    term.print("\r\n");
-    let _ = term.flush().await;
+    if !timed_out || newline_on_timeout {
+        term.print("\r\n");
+        let _ = term.flush().await;
+    }
     if timed_out { None } else { Some(buffer) }
 }
 
@@ -812,7 +886,7 @@ pub async fn get_data(
     .0
 }
 
-/// `get_data_ex` (`screen.c:365-731`): like [`get_data`], but on a window resize it returns the
+/// `get_data_ex` (`screen.c:415-781`): like [`get_data`], but on a window resize it returns the
 /// current buffer with `resized = true` instead of redrawing the input line internally, so a
 /// caller with a fixed layout can repaint the layout and call it again with the same buffer.
 pub async fn get_data_ex(

@@ -190,7 +190,7 @@ fn strtol_accepts_what_the_resolver_would() {
 }
 
 #[test]
-fn grid_walks_four_stations_to_a_row() {
+fn grid_uses_three_columns_and_forty_five_stations() {
     let station = Station {
         org_name: "单位".into(),
         site_name: "站名".into(),
@@ -200,56 +200,70 @@ fn grid_walks_four_stations_to_a_row() {
         charset: "UTF-8".into(),
     };
 
-    let first = station_item(0, &station);
-    assert_eq!((first.row, first.col), (2, 5));
+    // Cterm can click a menu only from the fourth line down; a full second row lets the
+    // grid start there, otherwise a blank row stays above it.
+    assert_eq!(STATION_PER_LINE, 3);
+    assert_eq!(MAX_STATION, 45);
+    assert_eq!(station_row_base(2 * STATION_PER_LINE - 1), 5);
+    assert_eq!(station_row_base(2 * STATION_PER_LINE), 4);
+
+    let first = station_item(0, &station, 4);
+    assert_eq!((first.row, first.col), (4, 5));
     assert_eq!(first.name, "A");
     assert_eq!(first.text, "\x1b[1;36mA.\x1b[m 站名");
 
-    // The row only turns over after the fourth station.
-    assert_eq!(
-        (station_item(3, &station).row, station_item(3, &station).col),
-        (2, 65)
-    );
-    assert_eq!(
-        (station_item(4, &station).row, station_item(4, &station).col),
-        (3, 5)
-    );
-    assert_eq!(station_item(25, &station).name, "Z");
-    // `'a' + 26 - 13`, the lower-case half of the hot keys.
-    assert_eq!(station_item(26, &station).name, "a");
-    assert_eq!(station_item(MAX_STATION - 1, &station).name, "z");
+    // The row only turns over after the third station, 25 columns apart.
     assert_eq!(
         (
-            station_item(MAX_STATION - 1, &station).row,
-            station_item(MAX_STATION - 1, &station).col
+            station_item(2, &station, 4).row,
+            station_item(2, &station, 4).col
         ),
-        (14, 65)
+        (4, 55)
+    );
+    assert_eq!(
+        (
+            station_item(3, &station, 4).row,
+            station_item(3, &station, 4).col
+        ),
+        (5, 5)
+    );
+    assert_eq!(station_item(25, &station, 4).name, "Z");
+    // `'a' + 26 - 26`, lowercase after the 26 uppercase stations.
+    assert_eq!(station_item(26, &station, 4).name, "a");
+    assert_eq!(station_item(MAX_STATION - 1, &station, 4).name, "s");
+    assert_eq!(
+        (
+            station_item(MAX_STATION - 1, &station, 4).row,
+            station_item(MAX_STATION - 1, &station, 4).col
+        ),
+        (18, 55)
     );
 }
 
 #[tokio::test]
 async fn frame_draws_the_rules_c_writes() {
     let (mut term, mut client) = pair();
-    refresh(&mut term).await;
+    let session = shuttle_session(std::env::temp_dir().as_path(), false);
+    refresh(&mut term, &session).await;
     let seen = String::from_utf8_lossy(&client.take_available()).into_owned();
 
     // 78 dashes between a space on either side, at the top and again at row 22.
     let rule = format!(" {} ", "-".repeat(78));
     assert_eq!(seen.matches(&rule).count(), 2);
     assert!(seen.starts_with("\x1b[2J"), "{seen}");
-    assert!(seen.contains("\x1b[1;1H"), "{seen}");
+    // The v1.16 frame sits under the standard title bar.
+    assert!(seen.contains("站点穿梭"), "{seen}");
+    assert!(seen.contains("MyBBS"), "{seen}");
+    assert!(seen.contains("\x1b[3;1H"), "{seen}");
     // The side borders: column 80 is one cell past the screen, where C puts them.
-    assert!(seen.contains("\x1b[2;1H|\x1b[2;80H|"), "{seen}");
+    assert!(seen.contains("\x1b[4;1H|\x1b[4;80H|"), "{seen}");
     assert!(seen.contains("\x1b[18;1H|\x1b[18;80H|"), "{seen}");
     // Row 19 is the one rule that closes with the border characters instead of spaces.
     assert!(
         seen.contains(&format!("\x1b[19;1H|{}|", "-".repeat(78))),
         "{seen}"
     );
-    assert!(
-        seen.contains("\x1b[23;1H [\x1b[1;32mCtrl+C\x1b[m]退出"),
-        "{seen}"
-    );
+    assert!(seen.contains("\x1b[1;32mCtrl-C \x1b[33m退出]"), "{seen}");
 }
 
 #[tokio::test]
@@ -263,7 +277,7 @@ async fn detail_rows_pad_by_display_cells() {
         tunnel: Tunnel::Ssh,
         charset: "GBK".into(),
     };
-    selchange(&mut term, &station).await;
+    selchange(&mut term, &station, None).await;
     let seen = String::from_utf8_lossy(&client.take_available()).into_owned();
 
     // Eight cells of CJK in a 20-cell field, so `%*s` owes twelve spaces rather than the six
@@ -282,6 +296,12 @@ async fn detail_rows_pad_by_display_cells() {
         seen.ends_with("编码: \x1b[1;33mGBK\x1b[m\x1b[21;80H|"),
         "{seen}"
     );
+
+    // With a station row the cursor parks there inside Cterm's menu column range.
+    let (mut term, mut client) = pair();
+    selchange(&mut term, &station, Some(5)).await;
+    let seen = String::from_utf8_lossy(&client.take_available()).into_owned();
+    assert!(seen.ends_with("\x1b[5;1H"), "{seen}");
 }
 
 #[tokio::test]
@@ -385,8 +405,12 @@ async fn a_name_that_will_not_resolve_is_reported() {
         "{seen}"
     );
     assert!(
-        seen.contains("\x1b[1;32m连接进行中，按\x1b[1;33mCtrl+C\x1b[1;32m中断。"),
+        seen.contains("\x1b[1;32m连接进行中，按\x1b[1;33mCtrl-C\x1b[1;32m中断。"),
         "{seen}"
+    );
+    assert!(
+        seen.ends_with("\x1b[m"),
+        "cleanup resets terminal attributes: {seen:?}"
     );
 }
 
@@ -535,19 +559,19 @@ async fn the_menu_follows_the_cursor_and_exits_on_ctrl_c() {
     let (mut term, mut client) = pair();
     let mut session = shuttle_session(&root, false);
 
-    // Four steps of one item each is what C's `KEY_DOWN` handler does to walk a row of the
-    // grid, and `KEY_RIGHT` is the same call once.
-    client.push(b"\x1b[B\x1b[C\x03");
+    // `KEY_RIGHT` walks one station; the arrow keys move by a whole column.
+    client.push(b"\x1b[C\x1b[C\x03");
     assert_eq!(bbs_net(&mut term, &mut session).await, 0);
     let seen = String::from_utf8_lossy(&client.take_available()).into_owned();
 
-    assert!(seen.contains("\x1b[2;5H\x1b[1;36mA.\x1b[m 甲站"), "{seen}");
-    assert!(seen.contains("\x1b[2;25H\x1b[1;36mB.\x1b[m 乙站"), "{seen}");
-    assert!(seen.contains("\x1b[2;45H\x1b[1;36mC.\x1b[m 丙站"), "{seen}");
+    // Three stations keep a blank row above the grid (row 5), 25 columns apart.
+    assert!(seen.contains("\x1b[5;5H\x1b[1;36mA.\x1b[m 甲站"), "{seen}");
+    assert!(seen.contains("\x1b[5;30H\x1b[1;36mB.\x1b[m 乙站"), "{seen}");
+    assert!(seen.contains("\x1b[5;55H\x1b[1;36mC.\x1b[m 丙站"), "{seen}");
     // The cursor is two columns left of the item it marks.
-    assert!(seen.contains("\x1b[2;3H>"), "{seen}");
+    assert!(seen.contains("\x1b[5;3H>"), "{seen}");
 
-    // Four steps past C wrap round to B, and the detail rows follow the cursor.
+    // The detail rows follow the cursor from A to B and then to C.
     let start = seen.find("单位甲").unwrap();
     let after_down = seen[start..].find("单位乙").unwrap() + start;
     let after_right = seen[after_down..].find("单位丙").unwrap() + after_down;
@@ -561,8 +585,10 @@ async fn the_menu_follows_the_cursor_and_exits_on_ctrl_c() {
     assert!(seen[after_right..].starts_with("单位丙"), "{seen}");
     assert!(seen[after_right..].contains("bbs-c.test"), "{seen}");
     assert!(seen[after_right..].contains("Telnet"), "{seen}");
-    assert!(seen.ends_with("\x1b[21;80H|"), "{seen}");
-    assert!(seen.contains("\x1b[2;23H \x1b[2;43H>"), "{seen}");
+    assert!(seen.contains("\x1b[5;28H>"), "{seen}");
+    assert!(seen.contains("\x1b[5;53H>"), "{seen}");
+    // The selection detail leaves the cursor parked on the station's own row.
+    assert!(seen.ends_with("\x1b[5;1H"), "{seen}");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -715,7 +741,7 @@ async fn a_window_under_the_minimum_holds_the_shuttle_on_the_wait_page() {
     let seen = String::from_utf8_lossy(&seen).into_owned();
     let page = seen.find("终端窗口过小").unwrap();
     assert!(
-        seen[page..].contains("\x1b[1;32mCtrl+C\x1b[m]退出"),
+        seen[page..].contains("\x1b[1;32mCtrl-C \x1b[33m退出]"),
         "the frame has to come back after the window is big enough: {seen}"
     );
     std::fs::remove_dir_all(&root).unwrap();

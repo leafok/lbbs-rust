@@ -329,7 +329,7 @@ async fn down_at_the_last_row_of_the_page_turns_it() {
     );
 }
 
-/// `user_list_display.c:337` and `:484-503`: the first key read applies the transport's new
+/// `user_list_display.c:348` and `:484-503`: the first key read applies the transport's new
 /// size, answers `KEY_RESIZE`, and the redraw arm rebuilds the page around the selected row —
 /// a 30-row window lists 26 users a page instead of 20.
 #[tokio::test]
@@ -629,7 +629,7 @@ async fn the_hint_row_names_the_kbs_keys_and_the_search_key_only_where_supported
         assert!(screen.contains(hint), "missing {hint:?}: {screen}");
     }
 
-    // The friend page keeps the same row without the search hint.
+    // Since v1.16 the friend page is searchable too and carries the same `/` hint.
     let mut session = crate::session::offline_session();
     session.uid = 1;
     session.privs.uid = 1;
@@ -647,8 +647,8 @@ async fn the_hint_row_names_the_kbs_keys_and_the_search_key_only_where_supported
     let screen = String::from_utf8_lossy(&client.take_available()).into_owned();
     assert!(screen.contains("离开["), "{screen}");
     assert!(
-        !screen.contains("查找["),
-        "no search key on the friend page: {screen}"
+        screen.contains("查找[\x1b[1;32m/\x1b[0;37m]"),
+        "the friend page carries the search hint: {screen}"
     );
 }
 
@@ -680,7 +680,7 @@ async fn the_kbs_aliases_answer_the_same_commands_as_the_original_keys() {
     assert_eq!(select_key(&mut session, b"o").await, ListCmd::AddFriend);
     assert_eq!(select_key(&mut session, b"d").await, ListCmd::DelFriend);
 
-    // The friend page has no search flag, so `/` is ignored and ESC still exits.
+    // Since v1.16 the friend page carries the search flag, so `/` opens its inline search too.
     let mut session = crate::session::offline_session();
     session.uid = 1;
     session.state.publish_roster(roster(2));
@@ -696,7 +696,22 @@ async fn the_kbs_aliases_answer_the_same_commands_as_the_original_keys() {
         page_size: term.list_rows() as i32,
     };
     view.query_page(&mut session);
-    client.push(b"/\x1b");
+    client.push(b"/");
+    assert_eq!(
+        view.select(&mut term, &mut session).await,
+        ListCmd::SearchUser
+    );
+    let (mut term, client) = pair();
+    let mut view = View {
+        mode: ListMode::Friends,
+        rows: Rows::empty(ListMode::Friends),
+        total_page: 0,
+        page_id: 0,
+        selected: 0,
+        page_size: term.list_rows() as i32,
+    };
+    view.query_page(&mut session);
+    client.push(b"\x1b");
     assert_eq!(view.select(&mut term, &mut session).await, ListCmd::Exit);
 }
 

@@ -3,13 +3,13 @@
 //! The two roster pages: who is on now, and who ever registered.
 //!
 //! Port of `src/user_list_display.c` and `src/user_list_view.c`, except for `user_list_search`
-//! (`user_list_display.c:359-380`), which lives in [`crate::userinfo`]: the screen
+//! (`user_list_display.c:396-417`), which lives in [`crate::userinfo`]: the screen
 //! `user_list_view_draw_screen` (`user_list_view.c:30-55`), the two row drawers
 //! `user_online_list_draw_items` (`user_list_display.c:36-127`) and `user_list_draw_items` (`:31-34`),
 //! the page query `user_list_view_query_page`
-//! (`user_list_view.c:351-368`), the key loop `user_list_view_select` (`user_list_view.c:160-340`)
-//! and the driver `user_list_display` (`user_list_display.c:219-233`). The same function serves both menu items,
-//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:500-530`). A page is
+//! (`user_list_view.c:354-371`), the key loop `user_list_view_select` (`user_list_view.c:160-343`)
+//! and the driver `user_list_display` (`user_list_display.c:228-242`). The same function serves both menu items,
+//! `LIST_ONLINE_USER` and `LIST_USER` (`menu_proc.c:514-544`). A page is
 //! `screen_list_rows()` rows, and a `KEY_RESIZE` rebuilds the grid around the selected user.
 //!
 //! The queries are already ported: [`crate::roster::Roster::page`] and
@@ -23,7 +23,7 @@
 //!   its `-3` is a row drawer failing, which neither is: both `return 0` unconditionally.
 //!   [`crate::state::AppState::roster`] and [`crate::state::AppState::online`] are `Arc`s a
 //!   reader cannot fail to take and their rows come back owned, so the port has no failure of
-//!   either kind to report — and `menu_proc.c:500-530` drops the code into a `log_error` this
+//!   either kind to report — and `menu_proc.c:514-544` drops the code into a `log_error` this
 //!   module can never reach.
 //! * A `page_id` outside `[0, page_count)` is C's `-3` there, which abandons the screen in the
 //!   middle of its loop. The port reads it as no rows on the same page count
@@ -31,7 +31,7 @@
 //!   inside that range: the only values it assigns are `0`, `page_id - 1`, `page_id + 1` under
 //!   `page_id + 1 < total_page`, and `total_page - 1` guarded by `total_page > 0`.
 //! * C copies the page into two stack arrays of `SCREEN_LIST_ROWS_MAX` `USER_INFO` /
-//!   `USER_ONLINE_INFO` (`user_list_display.c:223`, `229`) and rewrites them in place on every page change. The port
+//!   `USER_ONLINE_INFO` (`user_list_display.c:232`, `229`) and rewrites them in place on every page change. The port
 //!   clones the same rows into a [`Vec`] and replaces the whole `Vec`, which is the same
 //!   snapshot: a user who leaves while the page is shown keeps their row until the next
 //!   refresh.
@@ -42,7 +42,7 @@
 //! * `user_online_update(NULL)` on each accepted key is [`Session::record_activity`], which is
 //!   what the rest of the port uses for the pair of `BBS_last_access_tm = time(NULL)` and the
 //!   refresh.
-//! * `REFRESH_LIST` and `CHANGE_PAGE` are one `case` body in C (`user_list_view.c:458-475`); the port keeps
+//! * `REFRESH_LIST` and `CHANGE_PAGE` are one `case` body in C (`user_list_view.c:604-621`); the port keeps
 //!   both names because the key that answers them is worth reading, and matches them together.
 //! * `%*s` of a negative width still pads, by the absolute value: an over-long nickname pushes
 //!   the columns right rather than pulling them left ([`crate::browse::padding`]).
@@ -62,7 +62,7 @@ use crate::term::KEY_RESIZE;
 use crate::term::Terminal;
 use crate::term::key::{
     CR, KEY_DOWN, KEY_END, KEY_ESC, KEY_F5, KEY_HOME, KEY_LEFT, KEY_NULL, KEY_PGDN, KEY_PGUP,
-    KEY_RIGHT, KEY_TIMEOUT, KEY_UP,
+    KEY_RIGHT, KEY_SPACE, KEY_TIMEOUT, KEY_UP, ctrl,
 };
 use crate::text;
 
@@ -86,6 +86,8 @@ const KEY_LOWER_O: u32 = b'o' as u32;
 const KEY_LOWER_M: u32 = b'm' as u32;
 const KEY_SLASH: u32 = b'/' as u32;
 const KEY_CTRL_P: u32 = b'P' as u32 & 0x1f;
+const KEY_CTRL_B: u32 = ctrl(b'B');
+const KEY_CTRL_F: u32 = ctrl(b'F');
 
 /// `USER_LIST_VIEW_FLAG_*` (`include/user_list_view.h:141-146`).
 #[derive(Debug, Clone, Copy, Default)]
@@ -128,7 +130,7 @@ impl ListMode {
                 add_by_search: false,
             },
             ListMode::Friends => ViewFlags {
-                search: false,
+                search: true,
                 refresh: false,
                 add_by_search: true,
             },
@@ -140,8 +142,8 @@ impl ListMode {
     }
 }
 
-/// Row 2, the C pieces joined (`user_list_view.c:35-41`). The lookup key is added only for
-/// the two roster pages; the friend list keeps the same line without it.
+/// Row 2, the C pieces joined (`user_list_view.c:35-41`). Since v1.16 all three views carry
+/// `USER_LIST_VIEW_FLAG_SEARCH`, so the lookup key is added for the friend page too.
 const KEY_HELP_PREFIX: &str = "离开[\x1b[1;32m←\x1b[0;37m,\x1b[1;32me\x1b[0;37m] 寄信[\x1b[1;32mm\x1b[0;37m] \
 加,减朋友[\x1b[1;32mo\x1b[0;37m,\x1b[1;32md\x1b[0;37m] 看说明档[\x1b[1;32m→\x1b[0;37m,\x1b[1;32mr\x1b[0;37m] \
 选择[\x1b[1;32m↑\x1b[0;37m,\x1b[1;32m↓\x1b[0;37m] ";
@@ -152,13 +154,16 @@ const KEY_HELP_SEARCH: &str = "查找[\x1b[1;32m/\x1b[0;37m] ";
 const ONLINE_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 在线时长 空闲   最后活动            \x1b[m";
 const REGISTERED_TITLE: &str = "\x1b[44;37m \x1b[1;37m 编  号  用户名       昵称                 上次登陆距今    最后活动            \x1b[m";
 
+/// `USER_LIST_SEARCH_PROMPT` (`user_list_view.c:373`, v1.16): the inline search prompt.
+const USER_LIST_SEARCH_PROMPT: &str = "查找谁: ";
+
 /// `select_cmd_t` (`include/user_list_view.h:28-38`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ListCmd {
     Exit,
     ViewUser,
     ChangePage,
-    /// `REDRAW_SCREEN` (`user_list_view.c:310-311`), the `KEY_RESIZE` answer.
+    /// `REDRAW_SCREEN` (`user_list_view.c:313-314`), the `KEY_RESIZE` answer.
     RedrawScreen,
     RefreshList,
     ShowHelp,
@@ -190,43 +195,66 @@ enum Rows {
     Friends(Vec<UserInfo>),
 }
 
-/// `user_list_view_query_page` (`user_list_view.c:351-368`): one window-sized page, retried
+/// One page of the list in `mode`, either the whole view or the entries whose name starts
+/// with `prefix` (the v1.16 live filter). `prefix = None` is `user_list_view_query_page`'s
+/// ordinary `query` callback; `Some` is the view's `filter_items` callback.
+fn query_rows(
+    session: &mut Session,
+    mode: ListMode,
+    prefix: Option<&str>,
+    page_id: i32,
+    page_size: i32,
+) -> (Rows, i32) {
+    match mode {
+        ListMode::Registered => {
+            let roster = session.state.roster();
+            let (rows, total) = match prefix {
+                Some(prefix) => (
+                    roster
+                        .page_by_prefix(prefix, page_id, page_size)
+                        .unwrap_or_default(),
+                    roster.page_count_by_prefix(prefix, page_size),
+                ),
+                None => (
+                    roster.page(page_id, page_size).unwrap_or_default().to_vec(),
+                    roster.page_count(page_size),
+                ),
+            };
+            (Rows::Registered(rows), total)
+        }
+        ListMode::Online => {
+            let list = session.state.online();
+            let (rows, total) = match prefix {
+                Some(prefix) => (
+                    list.page_by_prefix(prefix, page_id, page_size)
+                        .unwrap_or_default(),
+                    list.page_count_by_prefix(prefix, page_size),
+                ),
+                None => (
+                    list.page(page_id, page_size).unwrap_or_default().to_vec(),
+                    list.page_count(page_size),
+                ),
+            };
+            (Rows::Online(rows), total)
+        }
+        ListMode::Friends => {
+            let roster = session.state.roster();
+            let (users, count) = match prefix {
+                Some(prefix) => session
+                    .friend
+                    .users_page_by_prefix(prefix, page_id, page_size, &roster),
+                None => session.friend.users_page(page_id, page_size, &roster),
+            };
+            (Rows::Friends(users), count)
+        }
+    }
+}
+
+/// `user_list_view_query_page` (`user_list_view.c:354-371`): one window-sized page, retried
 /// on the last page when removed entries shortened the list.
 impl View {
     fn query(&mut self, session: &mut Session) {
-        let (rows, total_page) = match self.mode {
-            ListMode::Registered => {
-                let roster = session.state.roster();
-                (
-                    Rows::Registered(
-                        roster
-                            .page(self.page_id, self.page_size)
-                            .unwrap_or_default()
-                            .to_vec(),
-                    ),
-                    roster.page_count(self.page_size),
-                )
-            }
-            ListMode::Online => {
-                let list = session.state.online();
-                (
-                    Rows::Online(
-                        list.page(self.page_id, self.page_size)
-                            .unwrap_or_default()
-                            .to_vec(),
-                    ),
-                    list.page_count(self.page_size),
-                )
-            }
-            ListMode::Friends => {
-                let roster = session.state.roster();
-                let (users, count) =
-                    session
-                        .friend
-                        .users_page(self.page_id, self.page_size, &roster);
-                (Rows::Friends(users), count)
-            }
-        };
+        let (rows, total_page) = query_rows(session, self.mode, None, self.page_id, self.page_size);
         self.rows = rows;
         self.total_page = total_page;
         if self.rows.count() == 0 {
@@ -301,6 +329,55 @@ impl Rows {
     }
 }
 
+/// Draw one page of `rows` at the window's list rows. `number_base` is the zero-based offset
+/// the friend view adds to its row numbers; the registered and online drawers use the pool ids
+/// (`number_by_id`/`p_users[i].id + 1`) instead.
+fn draw_rows(
+    term: &mut Terminal,
+    session: &Session,
+    mode: ListMode,
+    rows: &Rows,
+    number_base: i32,
+) {
+    screen::clrline(term, FIRST_ROW, term.rows() - 1);
+    let fixed = term.width_mode();
+    let now = session::now();
+    match rows {
+        Rows::Registered(users) | Rows::Friends(users) => {
+            let show_mark = mode == ListMode::Registered;
+            for (i, user) in users.iter().enumerate() {
+                let number = if show_mark {
+                    user.id + 1
+                } else {
+                    number_base + i as i32 + 1
+                };
+                let mark = show_mark && session.friend.is_friend(user.uid);
+                let activity = last_activity(session.state.as_ref(), user.uid, fixed);
+                term.moveto(FIRST_ROW + i, 1);
+                term.print(&registered_line(number, user, mark, &activity, fixed, now));
+            }
+        }
+        Rows::Online(users) => {
+            for (i, user) in users.iter().enumerate() {
+                let mark = session.friend.is_friend(user.user.uid);
+                term.moveto(FIRST_ROW + i, 1);
+                term.print(&online_line(user, mark, fixed, now));
+            }
+        }
+    }
+}
+
+/// `user_list_view_show_page_info` (`user_list_view.c:388-396`, v1.16): the page counter,
+/// with an empty list shown as page 1/1.
+fn show_page_info(term: &mut Terminal, session: &Session, page_id: i32, page_count: i32) {
+    let info = format!(
+        "\x1b[33m[第\x1b[36m{}\x1b[33m/\x1b[36m{}\x1b[33m页]",
+        page_id + 1,
+        page_count.max(1)
+    );
+    screen::show_bottom(term, &info, &session.username, session.login_tm);
+}
+
 impl View {
     /// The window changed; re-derive the page grid around the selected user.
     fn regrid(&mut self, session: &mut Session, rows: i32) {
@@ -314,42 +391,18 @@ impl View {
     /// `user_list_view_draw_registered_items` and the online drawer: wipe the rows, then put
     /// the friend mark and the last activity in their columns.
     fn draw_items(&self, term: &mut Terminal, session: &Session) {
-        screen::clrline(term, FIRST_ROW, term.rows() - 1);
-        let fixed = term.width_mode();
-        let now = session::now();
-        match &self.rows {
-            Rows::Registered(users) | Rows::Friends(users) => {
-                let show_mark = self.mode == ListMode::Registered;
-                for (i, user) in users.iter().enumerate() {
-                    let number = if show_mark {
-                        user.id + 1
-                    } else {
-                        self.page_id * self.page_size + i as i32 + 1
-                    };
-                    let mark = show_mark && session.friend.is_friend(user.uid);
-                    let activity = last_activity(session.state.as_ref(), user.uid, fixed);
-                    term.moveto(FIRST_ROW + i, 1);
-                    term.print(&registered_line(number, user, mark, &activity, fixed, now));
-                }
-            }
-            Rows::Online(users) => {
-                for (i, user) in users.iter().enumerate() {
-                    let mark = session.friend.is_friend(user.user.uid);
-                    term.moveto(FIRST_ROW + i, 1);
-                    term.print(&online_line(user, mark, fixed, now));
-                }
-            }
-        }
+        draw_rows(
+            term,
+            session,
+            self.mode,
+            &self.rows,
+            self.page_id * self.page_size,
+        );
     }
 
     /// `show_bottom` of the page counter (`:445-450`), with an empty list as page 1/1.
     fn show_page_info(&self, term: &mut Terminal, session: &Session) {
-        let info = format!(
-            "\x1b[33m[第\x1b[36m{}\x1b[33m/\x1b[36m{}\x1b[33m页]",
-            self.page_id + 1,
-            self.total_page.max(1)
-        );
-        screen::show_bottom(term, &info, &session.username, session.login_tm);
+        show_page_info(term, session, self.page_id, self.total_page);
     }
 
     /// `user_list_select` (`:213`).
@@ -390,17 +443,17 @@ impl View {
                         return ListCmd::ViewUser;
                     }
                 }
-                KEY_HOME | KEY_UPPER_P | KEY_PGUP | KEY_LOWER_K | KEY_UP => {
+                KEY_HOME | KEY_UPPER_P | KEY_CTRL_B | KEY_PGUP | KEY_LOWER_K | KEY_UP => {
                     if ch == KEY_HOME {
                         self.page_id = 0;
                     }
-                    if matches!(ch, KEY_HOME | KEY_UPPER_P | KEY_PGUP) {
+                    if matches!(ch, KEY_HOME | KEY_UPPER_P | KEY_CTRL_B | KEY_PGUP) {
                         self.selected = 0;
                     }
                     if self.selected <= 0 {
                         if self.page_id > 0 {
                             self.page_id -= 1;
-                            // `user_list_view.c:221-224`: the last row of the page above, one screen tall.
+                            // `user_list_view.c:222-225`: the last row of the page above, one screen tall.
                             self.selected = term.list_rows() as i32 - 1;
                         } else if matches!(ch, KEY_UP | KEY_LOWER_K) {
                             // Rotate to the tail of the list.
@@ -415,11 +468,15 @@ impl View {
                         self.selected -= 1;
                     }
                 }
-                KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_PGDN | KEY_LOWER_J | KEY_DOWN => {
+                KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_CTRL_F | KEY_SPACE | KEY_PGDN
+                | KEY_LOWER_J | KEY_DOWN => {
                     if matches!(ch, KEY_DOLLAR | KEY_END) && total_page > 0 {
                         self.page_id = total_page - 1;
                     }
-                    if matches!(ch, KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_PGDN) && item_count > 0
+                    if matches!(
+                        ch,
+                        KEY_DOLLAR | KEY_END | KEY_UPPER_N | KEY_CTRL_F | KEY_SPACE | KEY_PGDN
+                    ) && item_count > 0
                     {
                         self.selected = item_count - 1;
                     }
@@ -487,10 +544,101 @@ impl View {
 
         ListCmd::Exit
     }
+
+    /// `user_list_view_search_inline` (`user_list_view.c:486-519`, v1.16): the live prefix
+    /// filter on row 2. `Ok(Some(user))` is Enter over a non-empty filtered page (the caller
+    /// opens that row's profile), `Ok(None)` is a cancelled search, and `Err(())` is the
+    /// `-1` C reports when the input lost the client.
+    async fn search_inline(
+        &mut self,
+        term: &mut Terminal,
+        session: &mut Session,
+    ) -> Result<Option<UserInfo>, ()> {
+        let mode = self.mode;
+        let base_page_id = self.page_id;
+        let base_page_size = self.page_size;
+        let base_selected = self.selected;
+        let mut selected_user: Option<UserInfo> = None;
+
+        term.moveto(2, 0);
+        term.clrtoeol();
+        term.moveto(2, 1);
+        term.print(USER_LIST_SEARCH_PROMPT);
+        let _ = term.flush().await;
+
+        let result = screen::str_input_with_handler(
+            term,
+            USERNAME_MAX_LEN + 1,
+            screen::Echo::On,
+            MAX_USER_IDLE_TIME,
+            |buffer, key, term| {
+                if key == KEY_ESC || key == ctrl(b'C') || (key == CR && buffer.is_empty()) {
+                    return false;
+                }
+
+                if buffer.is_empty() {
+                    let (rows, page_count) =
+                        query_rows(session, mode, None, base_page_id, base_page_size);
+                    draw_rows(term, session, mode, &rows, base_page_id * base_page_size);
+                    if rows.count() > 0 && base_selected >= 0 && base_selected < rows.count() {
+                        term.moveto(FIRST_ROW + base_selected as usize, 1);
+                        term.print(">");
+                    }
+                    show_page_info(term, session, base_page_id, page_count);
+                } else if !valid_username_search(buffer) {
+                    draw_rows(term, session, mode, &Rows::empty(mode), 0);
+                    show_page_info(term, session, 0, 0);
+                } else {
+                    let prefix = String::from_utf8_lossy(buffer).into_owned();
+                    let (rows, page_count) =
+                        query_rows(session, mode, Some(&prefix), 0, base_page_size);
+                    draw_rows(term, session, mode, &rows, 0);
+                    if rows.count() > 0 {
+                        term.moveto(FIRST_ROW, 1);
+                        term.print(">");
+                    }
+                    show_page_info(term, session, 0, page_count);
+
+                    if key == CR && rows.count() > 0 {
+                        selected_user = rows.user(0);
+                        let col = 1
+                            + term.width(USER_LIST_SEARCH_PROMPT.as_bytes(), true)
+                            + term.width(buffer, true);
+                        term.moveto(2, col);
+                        return false;
+                    }
+                }
+
+                let col = 1
+                    + term.width(USER_LIST_SEARCH_PROMPT.as_bytes(), true)
+                    + term.width(buffer, true);
+                term.moveto(2, col);
+                true
+            },
+        )
+        .await;
+
+        match result {
+            None => Err(()),
+            Some(_) => Ok(selected_user),
+        }
+    }
 }
 
-/// `user_list_display` (`user_list_display.c:219-233`), reached as `list_online_user` and
-/// `list_user` (`menu_proc.c:500-530`), which is the same call with the other layout.
+/// The username format rule of `user_list_view_search_handler` (`user_list_view.c:398-424`,
+/// v1.16): a non-empty ASCII-letter initial followed by letters, digits or `_`, no longer
+/// than the username column.
+fn valid_username_search(buffer: &[u8]) -> bool {
+    !buffer.is_empty()
+        && buffer.len() <= USERNAME_MAX_LEN
+        && buffer
+            .iter()
+            .enumerate()
+            .all(|(i, b)| b.is_ascii_alphabetic() || (i > 0 && (b.is_ascii_digit() || *b == b'_')))
+}
+
+/// `user_list_display` (`user_list_display.c:228-242`), reached as `list_online_user` and
+/// `list_user` (`menu_proc.c:514-544`), which is the same call with the other layout.
 pub async fn user_list_display(term: &mut Terminal, session: &mut Session, online_user: bool) {
     display_mode(
         term,
@@ -504,7 +652,7 @@ pub async fn user_list_display(term: &mut Terminal, session: &mut Session, onlin
     .await;
 }
 
-/// `user_friend_display` (`user_friend_display.c:76-87`): the same engine with the friend
+/// `user_friend_display` (`user_friend_display.c:83-94`): the same engine with the friend
 /// page, its add-by-search flag and the `USER_FRIEND` activity.
 pub(crate) async fn friend_list_display(term: &mut Terminal, session: &mut Session) {
     display_mode(term, session, ListMode::Friends).await;
@@ -559,9 +707,21 @@ async fn display_mode(term: &mut Terminal, session: &mut Session, mode: ListMode
             }
             ListCmd::SearchUser => {
                 if flags.search {
-                    crate::userinfo::user_list_search(term, session).await;
+                    match view.search_inline(term, session).await {
+                        Ok(Some(user)) => {
+                            crate::userinfo::user_info_display(term, session, &user).await;
+                        }
+                        Ok(None) => {}
+                        Err(()) => {
+                            tracing::error!("user list search() error");
+                            return;
+                        }
+                    }
+                    draw_screen(term, session, mode);
+                    view.query_page(session);
+                } else {
+                    draw_screen(term, session, mode);
                 }
-                draw_screen(term, session, mode);
             }
             ListCmd::ComposeMail => {
                 if let Some(user) = view.rows.user(view.selected) {
@@ -583,7 +743,7 @@ async fn display_mode(term: &mut Terminal, session: &mut Session, mode: ListMode
     }
 }
 
-/// `user_list_view.c:529-637`: add or remove the selected friend, or ask the username first
+/// `user_list_view.c:700-808`: add or remove the selected friend, or ask the username first
 /// on an empty friend page. The confirmation and notices are the view engine's.
 async fn change_friend(term: &mut Terminal, session: &mut Session, view: &mut View, add: bool) {
     if add && session.friend.slots_used() >= MAX_FRIEND_UID_BASE_CNT {

@@ -11,7 +11,7 @@
 //!
 //! # Deviations from C
 //!
-//! * `article_view_log_load()` is called with `keep_inc = 0` everywhere (`backend_leafok_login.c:1195`),
+//! * `article_view_log_load()` is called with `keep_inc = 0` everywhere (`backend_leafok_login.c:1230`),
 //!   so the port has no `keep_inc` argument; loading always starts a fresh increment.
 //! * `article_view_log.c:403-410` picks the insertion point out of the `left` and `right`
 //!   indices the membership search was left holding. That search always ends with
@@ -131,7 +131,7 @@ impl ViewLog {
     /// `article_view_log_save_inc_db` (`article_view_log.c:127-183`), batched inside
     /// [`Db::view_log_insert`].
     ///
-    /// The increment stays in place, as in C: the session-end call at `backend_leafok_login.c:1242` never
+    /// The increment stays in place, as in C: the session-end call at `backend_leafok_login.c:1277` never
     /// merges afterwards, because the process is on its way out.
     pub async fn save_inc(&self, db: &Db) -> Result<u64, sqlx::Error> {
         if !self.flushable() {
@@ -150,7 +150,7 @@ impl ViewLog {
 
     /// [`save_inc`](Self::save_inc) under whichever backend the daemon runs: the leafok
     /// table, or the phpBB worker's `view_log_save` — C attaches the worker by swapping
-    /// this log's `save_inc` pointer at session load (`backend_phpbb_login.c:414`).
+    /// this log's `save_inc` pointer at session load (`backend_phpbb_login.c:420`).
     pub async fn save_via(&self, via: LogBackend<'_>) -> Result<(), String> {
         match via {
             LogBackend::Db(db) => self

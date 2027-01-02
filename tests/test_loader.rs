@@ -61,6 +61,7 @@ fn section_row(sid: i16, sname: &str, title: &str) -> SectionRow {
         class_name: Some("test".to_owned()),
         class_title: Some("测试".to_owned()),
         class_sort_order: Some(10),
+        ex_article_count: None,
     }
 }
 
@@ -137,7 +138,7 @@ fn an_unknown_board_stops_the_article_load() {
     assert_eq!(board.article_count(), 1);
 }
 
-/// `backend_leafok_loader.c:608-613`: a row the arena refuses is not a quiet end of the batch. C
+/// `backend_leafok_loader.c:610-615`: a row the arena refuses is not a quiet end of the batch. C
 /// logs the refusal, leaves the pass with `ret = -3`, and keeps what already landed — the count
 /// the loop prints comes from the pool, not from the return value.
 #[test]
@@ -475,7 +476,7 @@ fn a_move_follows_the_sid_stored_in_bbs() {
     assert_eq!(board.section(2).unwrap().article_count, 2);
 
     // A `bbs` row that has since gone leaves the destination unreadable: the C pass logs the
-    // stall, sets `sid_dest = 0` and `ret = -4` (`backend_leafok_loader.c:982-992`), so the batch
+    // stall, sets `sid_dest = 0` and `ret = -4` (`backend_leafok_loader.c:984-994`), so the batch
     // ends on this op and the cursor never passes it.
     let replay = apply_ops(&mut board, &ops, &[OpExtra::default()], false);
     assert_eq!(replay.applied, 0);
@@ -610,7 +611,7 @@ fn a_second_load_of_the_same_config_does_not_duplicate_boards() {
     assert_eq!(board.sections.len(), 2);
 }
 
-/// `backend_leafok_loader.c:412-429`: the row's stamp decides, `enable` gates, and a menu that
+/// `backend_leafok_loader.c:414-431`: the row's stamp decides, `enable` gates, and a menu that
 /// will not read leaves the board with no tree and its stamp behind, so the next pass retries.
 #[test]
 fn a_digest_menu_loads_when_its_stamp_moves_and_not_otherwise() {
@@ -959,7 +960,7 @@ async fn live_load_fills_the_pools() {
 
 #[test]
 fn the_boot_seed_reports_the_watermark_or_the_replay_it_cost() {
-    // `backend_leafok_loader.c:1178-1187`: a read that lands names the cursor, and a read that fails is a line
+    // `backend_leafok_loader.c:1180-1189`: a read that lands names the cursor, and a read that fails is a line
     // about the replay it costs — the boot is not refused, and the cursor stays where it is.
     let mut board = Board::default();
     board.set_last_op_mid(7);
@@ -1016,6 +1017,7 @@ fn a_config_load_syncs_the_class_table_and_display_order() {
         class_name: Some(class_name.to_owned()),
         class_title: Some(class_title.to_owned()),
         class_sort_order: Some(class_sort),
+        ex_article_count: None,
     };
     let rows = vec![
         row(1, "s1", "Title One", 2, 20, "catB", "Cat B", 10),
@@ -1094,4 +1096,14 @@ fn a_config_load_syncs_the_class_table_and_display_order() {
         vec![1, 2, 3]
     );
     assert_eq!(board.class_find_by_id(2).unwrap().sort_order, 1);
+}
+
+/// `backend_leafok_loader.c:403-404` (v1.16): the joined digest-article count reaches the pool.
+#[test]
+fn a_section_load_keeps_the_visible_digest_article_count() {
+    let mut board = Board::default();
+    let mut row = section_row(1, "s1", "Title One");
+    row.ex_article_count = Some(7);
+    load_section_config_into(&mut board, &[row], &["".to_owned()]).unwrap();
+    assert_eq!(board.section(1).unwrap().ex_article_count, 7);
 }

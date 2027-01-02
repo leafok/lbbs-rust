@@ -149,7 +149,7 @@ impl Db {
 // Bulk load: `section_list_loader.c`
 // ---------------------------------------------------------------------------
 
-/// `load_section_config_from_db` (`backend_leafok_loader.c:237-267`).
+/// `load_section_config_from_db` (`backend_leafok_loader.c:237-268`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SectionRow {
     #[sqlx(rename = "SID")]
@@ -165,7 +165,7 @@ pub struct SectionRow {
     #[sqlx(rename = "write_user_level")]
     pub write_user_level: i16,
     /// `section_config.enable * section_class.enable`, which MySQL widens to `int unsigned`.
-    /// The original feeds it through `atoi` and only tests it for truth (`backend_leafok_loader.c:403`), and the
+    /// The original feeds it through `atoi` and only tests it for truth (`backend_leafok_loader.c:404`), and the
     /// product of two `tinyint unsigned` flags is 0 or 1, so it is read as a flag.
     #[sqlx(rename = "enable")]
     pub enable: bool,
@@ -183,6 +183,9 @@ pub struct SectionRow {
     /// `section_class.sort_order` (`backend_leafok_loader.c:265`).
     #[sqlx(rename = "class_sort_order")]
     pub class_sort_order: Option<i32>,
+    /// `ex_article_count` (`backend_leafok_loader.c:266`, v1.16): visible digest articles.
+    #[sqlx(rename = "ex_article_count")]
+    pub ex_article_count: Option<i32>,
 }
 
 /// One row of the article bulk load (`:219-225`), content included.
@@ -273,7 +276,7 @@ fn append_bounded(dst: &mut String, src: &str, cap: usize) {
     dst.push_str(&src[..end]);
 }
 
-/// `backend_leafok_loader.c:342-352`: the board's masters become one `"name "`-separated string,
+/// `backend_leafok_loader.c:343-353`: the board's masters become one `"name "`-separated string,
 /// each append bounded by the room left in the buffer, so a third long name is cut short and
 /// loses its trailing space. `user_list.username` is `varchar(20)`, wider than the 12 the buffer
 /// budgets, which is what makes the truncation reachable; a `NULL` name is skipped, as C's
@@ -311,7 +314,8 @@ impl Db {
                     section_config.sort_order AS section_sort_order,
                     section_class.cname AS class_name,
                     section_class.title AS class_title,
-                    section_class.sort_order AS class_sort_order
+                    section_class.sort_order AS class_sort_order,
+                    (SELECT COUNT(*) FROM bbs WHERE bbs.SID = section_config.SID AND bbs.visible AND bbs.gen_ex) AS ex_article_count
              FROM section_config INNER JOIN section_class ON section_config.CID = section_class.CID
              ORDER BY section_config.SID",
         )
@@ -319,7 +323,7 @@ impl Db {
         .await
     }
 
-    /// Every board's masters in one query (`backend_leafok_loader.c:284-291`): the window numbers each
+    /// Every board's masters in one query (`backend_leafok_loader.c:285-292`): the window numbers each
     /// board's rows in C's old per-board order — `major DESC, begin_dt ASC` — and `rn <= 3` is that
     /// query's `LIMIT 3`, so one round trip replaces one per section_config row. The result comes
     /// back ordered by `(SID, rn)`, which is what lets [`master_lists`] merge it into the ascending
@@ -456,8 +460,8 @@ pub struct OnlineRow {
     pub last_tm: Option<i64>,
 }
 
-/// `load_user_info` (`backend_leafok_login.c:792-812`). All five columns answer `NULL` in the schema, which is what
-/// the five `row[i] == NULL` tests of `backend_leafok_login.c:514-523` are for.
+/// `load_user_info` (`backend_leafok_login.c:821-841`). All five columns answer `NULL` in the schema, which is what
+/// the five `row[i] == NULL` tests of `backend_leafok_login.c:518-527` are for.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PubInfoRow {
     #[sqlx(rename = "life")]
@@ -470,6 +474,9 @@ pub struct PubInfoRow {
     pub exp: Option<i32>,
     #[sqlx(rename = "nickname")]
     pub nickname: Option<String>,
+    /// `user_pubinfo.visit_count` (`backend_leafok_login.c:828`, v1.16).
+    #[sqlx(rename = "visit_count")]
+    pub visit_count: Option<i32>,
 }
 
 impl Db {
@@ -511,7 +518,7 @@ impl Db {
 
     pub async fn pub_info(&self, uid: i32) -> Result<Option<PubInfoRow>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT life, UNIX_TIMESTAMP(last_login_dt) AS last_login_dt, user_timezone, exp, nickname
+            "SELECT life, UNIX_TIMESTAMP(last_login_dt) AS last_login_dt, user_timezone, exp, nickname, visit_count
              FROM user_pubinfo WHERE UID = ?",
         )
         .bind(uid)
@@ -527,7 +534,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// `user_online_login`: insert, and the caller deletes on logout (`backend_leafok_login.c:617`).
+    /// `user_online_login`: insert, and the caller deletes on logout (`backend_leafok_login.c:621`).
     pub async fn online_login(&self, sid: &str, uid: i32, ip: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO user_online(SID, UID, ip, current_action, login_tm, last_tm)
@@ -553,7 +560,7 @@ impl Db {
     ///
     /// Most callers pass a section name, which is text a user picked when the section was
     /// created, so C concatenates it into the statement after `db_escape_string`
-    /// (`backend_leafok_login.c:625-633`); a bound parameter is the same guarantee with no buffer to size.
+    /// (`backend_leafok_login.c:629-637`); a bound parameter is the same guarantee with no buffer to size.
     pub async fn online_action(&self, sid: &str, action: &str) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_online SET current_action = ?, last_tm = NOW() WHERE SID = ?")
             .bind(action)
@@ -563,7 +570,7 @@ impl Db {
             .map(|_| ())
     }
 
-    /// The logout bookkeeping (`backend_leafok_login.c:946`): one exp per 300 seconds online, capped at
+    /// The logout bookkeeping (`backend_leafok_login.c:981`): one exp per 300 seconds online, capped at
     /// 288, computed by the server from the two timestamps.
     pub async fn online_logout(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query(
@@ -660,6 +667,23 @@ pub async fn find_account(
     .await
 }
 
+/// `backend_leafok_login.c:640-655` (v1.16): the address of this account's latest earlier
+/// login, read before the new row is inserted.
+pub async fn previous_login_ip(
+    tx: &mut Transaction<'_, MySql>,
+    uid: i32,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query(
+        "SELECT login_ip FROM user_login_log WHERE UID = ? ORDER BY login_dt DESC, ID DESC LIMIT 1",
+    )
+    .bind(uid)
+    .fetch_optional(&mut **tx)
+    .await?
+    .map(|row| row.try_get::<Option<String>, _>("login_ip"))
+    .transpose()
+    .map(|inner| inner.flatten())
+}
+
 pub async fn record_login(
     tx: &mut Transaction<'_, MySql>,
     uid: i32,
@@ -694,7 +718,7 @@ pub async fn record_login_error(
 }
 
 impl Db {
-    /// `backend_leafok_login.c:743`, run after the login transaction has committed.
+    /// `backend_leafok_login.c:772`, run after the login transaction has committed.
     pub async fn mark_login(&self, uid: i32) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE user_pubinfo SET visit_count = visit_count + 1, last_login_dt = NOW() WHERE UID = ?")
             .bind(uid)
@@ -2004,7 +2028,7 @@ pub struct AttachmentBatchRow {
     pub filename: Option<String>,
 }
 
-/// `mail_compose_to`'s insert (`mail.c:1765-1772`): a letter arrives unread in the recipient's
+/// `mail_compose_to`'s insert (`mail.c:1768-1775`): a letter arrives unread in the recipient's
 /// inbox and undeleted in both boxes. C escapes the three string values into the statement; the port
 /// binds them.
 pub async fn insert_letter(

@@ -55,7 +55,7 @@ pub const MAX_MENU_DEPTH: usize = 50;
 /// may run past `MAX_MENU_SCR_BUF_LENGTH` as long as the total holds.
 const SCREEN_BUF_CAPACITY: usize = MAX_MENU_SCR_BUF_LENGTH * MAX_MENUS;
 
-/// `MENU_CONF_DELIM_WITH_SPACE` and `MENU_CONF_DELIM_WITHOUT_SPACE` (`menu.c:52-53`). The second
+/// `MENU_CONF_DELIM_WITH_SPACE` and `MENU_CONF_DELIM_WITHOUT_SPACE` (`menu.c:53-54`). The second
 /// set is what lets a quoted text field keep spaces and commas.
 const DELIM_WITH_SPACE: [u8; 5] = [b' ', b',', b'\t', b'\r', b'\n'];
 const DELIM_WITHOUT_SPACE: [u8; 2] = [b'\r', b'\n'];
@@ -66,7 +66,7 @@ pub type MenuId = usize;
 pub type MenuItemId = usize;
 pub type MenuScreenId = usize;
 
-/// `bbs_cmd_list` (`bbs_cmd.c:19`), the thirty action names `menu.conf` may bind an `@`
+/// `bbs_cmd_list` (`bbs_cmd.c:19`), the thirty-one action names `menu.conf` may bind an `@`
 /// item to. Matching is case-sensitive — the trie indexes raw bytes, and `RunMBEM` is the only
 /// mixed-case name — and an unbound name fails the load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +75,7 @@ pub enum Action {
     ListSectionGroup,
     ListSectionAll,
     ListSectionFavor,
+    ListExSectionGroup,
     Unavailable,
     RunMbem,
     ExitBbs,
@@ -105,11 +106,12 @@ pub enum Action {
 
 /// The table in source order, so [`Action::name`] and [`Action::from_name`] cannot drift apart.
 impl Action {
-    const TABLE: [(&'static str, Action); 30] = [
+    const TABLE: [(&'static str, Action); 31] = [
         ("LIST_SECTION", Action::ListSection),
         ("LIST_SECTION_GROUP", Action::ListSectionGroup),
         ("LIST_SECTION_ALL", Action::ListSectionAll),
         ("LIST_SECTION_FAVOR", Action::ListSectionFavor),
+        ("LIST_EX_SECTION_GROUP", Action::ListExSectionGroup),
         ("UNAVAILABLE", Action::Unavailable),
         ("RunMBEM", Action::RunMbem),
         ("EXITBBS", Action::ExitBbs),
@@ -157,7 +159,7 @@ impl Action {
 }
 
 /// `menu_return_t` from `include/bbs_cmd.h`. Handlers return these to the session loop, whose
-/// switch is `bbs_center` (`bbs_main.c:113`).
+/// switch is `bbs_center` (`bbs_main.c:152`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuReturn {
     Ok,
@@ -207,10 +209,18 @@ pub enum MenuFlow {
     /// An `@` item: its handler and the item name C passes it as `void *param`. The handler
     /// bodies arrive with the browse and write tasks.
     Run(Action, String),
-    /// `menu_control`'s `s`/`S` arm on the board-list screens: C calls `section_list_search()`
-    /// inline and returns `REDRAW`. The caller owns the session, so it runs the search and
-    /// redraws the menu, which leaves this flow identical to [`MenuFlow::Redraw`] afterwards.
+    /// `menu_control`'s `/` arm on the generated excerpt/announcement list screens: C calls
+    /// `section_list_search()` inline and returns `REDRAW`. The caller owns the session, so it
+    /// runs the search and redraws the menu, which leaves this flow identical to
+    /// [`MenuFlow::Redraw`] afterwards.
     SectionSearch,
+    /// `menu_control`'s `h` arm on the same screens: C calls `display_file(DATA_ARTICLE_HELP, 1)`
+    /// and returns `REDRAW`. The caller owns the session and its data-file paths.
+    ArticleHelp,
+    /// `menu_control`'s `H` arm on the same screens: C calls `show_top10_menu(NULL)` and returns
+    /// `REDRAW`. The top-ten menu lives in the session layer, so the caller opens it and then
+    /// repaints the menu underneath.
+    Top10,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -363,7 +373,7 @@ impl MenuSet {
         self.screens.get(id?)
     }
 
-    /// The pool `bbs_net.c:107-129` builds with `calloc` instead of reading a config file: one
+    /// The pool `bbs_net.c:110-132` builds with `calloc` instead of reading a config file: one
     /// menu with no title and no `%SCREEN` body, and every item at its own row and column.
     /// C sizes the item pool to the maximum the screen can hold and counts up what it reads;
     /// here the items are exactly the ones the reader kept, which is the same list.
@@ -389,10 +399,10 @@ pub fn is_permitted(user_priv: i32, user_level: i32, item: &MenuItem) -> bool {
     (user_priv & item.priv_mask) == item.priv_mask && user_level >= item.level
 }
 
-/// `menu_allow_section_search` (`menu.c:1216-1226`): the board category/list screens are the
-/// ones whose hint line advertises `[S]` (v1.15.2), so only they turn `s`/`S` into the search.
+/// `menu_allow_section_search` (`menu.c:1216-1225`, v1.16): the generated excerpt/announcement
+/// menus use these legacy screens and share the `/`, `h` and `H` keys.
 pub fn menu_allows_section_search(screen_name: &str) -> bool {
-    matches!(screen_name, "S_EGROUP" | "S_BOARD" | "S_EX_DIR")
+    matches!(screen_name, "S_EGROUP" | "S_EX_DIR")
 }
 
 /// What a session hands the menu layer: the two visibility tests and the site name that a
@@ -403,7 +413,7 @@ pub trait MenuView {
     /// the handler returned 0.
     fn filter_allows(&self, filter: Action, item: &MenuItem) -> bool;
     fn bbs_name(&self) -> &str;
-    /// `BBS_mail_notify_flags`, which `show_top` (`screen.c:1115-1137`) blinks into the middle field
+    /// `BBS_mail_notify_flags`, which `show_top` (`screen.c:1175-1197`) blinks into the middle field
     /// of the top row whenever the menu title occupies it.
     fn mail_notify(&self) -> u32;
 }
@@ -532,7 +542,7 @@ impl<'a> MenuNav<'a> {
 
         // The saved position keeps its place when the layout can still show it, which is what
         // lets a parent menu hold the item you entered a submenu from after you back out of it
-        // (`menu.c:1138-1144`). Only a position that has since been hidden moves, and the loop
+        // (`menu.c:1139-1145`). Only a position that has since been hidden moves, and the loop
         // below gives it the first visible item.
         let cursor = self.cursor();
         if cursor > 0 && cursor < count {
@@ -703,12 +713,15 @@ impl<'a> MenuNav<'a> {
             return MenuFlow::Redraw;
         }
 
-        // `menu.c:1216-1221`, `:1281-1290`: s/S open the section search on the board-list
-        // screens whose hint line advertises `[S]`. Ctrl-S is no longer an entry point.
-        if menu_allows_section_search(&menu.screen_name)
-            && (key == b's' as u32 || key == b'S' as u32)
-        {
-            return MenuFlow::SectionSearch;
+        // `menu.c:1281-1303` (v1.16): the generated excerpt/announcement list screens share
+        // `/` (section search), `h` (article help) and `H` (Top10), each returning REDRAW.
+        if menu_allows_section_search(&menu.screen_name) {
+            match key {
+                k if k == b'/' as u32 => return MenuFlow::SectionSearch,
+                k if k == b'h' as u32 => return MenuFlow::ArticleHelp,
+                k if k == b'H' as u32 => return MenuFlow::Top10,
+                _ => {}
+            }
         }
 
         match key {
@@ -730,7 +743,7 @@ impl<'a> MenuNav<'a> {
                     return MenuFlow::NoRedraw;
                 };
                 if !self.push(dest) {
-                    // `menu.c:1301-1306` (`99c5e32`): the path arrays keep one entry per level, so
+                    // `menu.c:1315-1320` (`99c5e32`): the path arrays keep one entry per level, so
                     // C refuses the level, names it in the error log, and leaves the screen as it
                     // was. Before that commit it wrote past the end of `menu_id_path`.
                     let name = self.current_menu().map_or("", |menu| menu.name.as_str());
@@ -749,7 +762,7 @@ impl<'a> MenuNav<'a> {
             KEY_HOME => self.jump(term, view, true),
             KEY_END => self.jump(term, view, false),
             _ => {
-                // `menu.c:1499-1501` (`99c5e32`) now tests `key >= 32 && key <= 126` before
+                // `menu.c:1513-1515` (`99c5e32`) now tests `key >= 32 && key <= 126` before
                 // `isalnum`, because the extended key codes are past the range the ctype tables
                 // cover. A Rust `u8` ASCII check is the same gate, and the arrow and function
                 // codes were already handled above.
@@ -817,7 +830,7 @@ impl<'a> MenuNav<'a> {
             }
             pos -= 1;
         }
-        // `menu.c:1357-1362` (`99c5e32`): with nothing both public and displayed the stored
+        // `menu.c:1371-1376` (`99c5e32`): with nothing both public and displayed the stored
         // position falls back to item 0, which keeps it a valid index into this menu's items.
         self.set_cursor(found.unwrap_or(0));
         self.draw_cursor(term, true);
@@ -840,7 +853,7 @@ impl<'a> MenuNav<'a> {
         }
         let page_id = self.page_at(self.cursor());
         let mut pos = self.cursor() as i32;
-        // `menu.c:1372-1374` and `1371-1373` (`99c5e32`) count the steps off `item_count`: one
+        // `menu.c:1386-1388` and `1371-1373` (`99c5e32`) count the steps off `item_count`: one
         // full turn of the items is enough, because a menu with nothing displayed would otherwise
         // wrap around for ever. The cursor lands on the last position scanned.
         for _ in 0..count {
@@ -889,7 +902,9 @@ impl<'a> MenuNav<'a> {
         self.draw_cursor(term, true);
     }
 
-    /// The first item whose name begins with the pressed letter, compared case-insensitively
+    /// The first item whose name begins with the pressed letter. C's v1.16 two-pass scan
+    /// (`menu.c:1517-1550`) prefers an exact-case match so menus that mix `A`/`a` pairs (the
+    /// BBSNET station list) keep them distinct, and falls back to a case-insensitive comparison
     /// one byte at a time — a name opening with a multibyte character has no ASCII initial to
     /// match, as in the original.
     fn hotkey(&mut self, term: &mut Terminal, view: &dyn MenuView, key: u8) {
@@ -898,22 +913,39 @@ impl<'a> MenuNav<'a> {
         };
         let page_id = self.page_at(self.cursor());
         let count = menu.items.len();
-        for pos in 0..count {
-            let Some(item) = self.set.item(menu, pos) else {
-                continue;
-            };
-            let Some(head) = item.name.as_bytes().first() else {
-                continue;
-            };
-            if key.to_ascii_uppercase() == head.to_ascii_uppercase() && self.display_at(pos) {
-                self.draw_cursor(term, false);
-                self.set_cursor(pos);
-                if self.page_at(pos) != page_id {
-                    self.redraw_page(term, view);
+        let mut found = None;
+        for pass in 0..2 {
+            for pos in 0..count {
+                let Some(item) = self.set.item(menu, pos) else {
+                    continue;
+                };
+                let Some(head) = item.name.as_bytes().first() else {
+                    continue;
+                };
+                if !self.display_at(pos) {
+                    continue;
                 }
-                self.draw_cursor(term, true);
-                return;
+                let hit = if pass == 0 {
+                    key == *head
+                } else {
+                    key.to_ascii_uppercase() == head.to_ascii_uppercase()
+                };
+                if hit {
+                    found = Some(pos);
+                    break;
+                }
             }
+            if found.is_some() {
+                break;
+            }
+        }
+        if let Some(pos) = found {
+            self.draw_cursor(term, false);
+            self.set_cursor(pos);
+            if self.page_at(pos) != page_id {
+                self.redraw_page(term, view);
+            }
+            self.draw_cursor(term, true);
         }
     }
 }

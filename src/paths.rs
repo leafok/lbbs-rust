@@ -29,10 +29,6 @@ pub const DEFAULT_CONFIG_DIR: &str = "conf";
 pub const DEFAULT_DATA_DIR: &str = "var";
 pub const DEFAULT_LOG_DIR: &str = "log";
 
-/// `gen_section_menu.php:35`: the hand-written half of the menu, which that tool copies into
-/// [`CONF_MENU`] before appending the section menus it reads from the database.
-pub const CONF_MENU_SRC: &str = "conf/menu.conf";
-
 /// `FILE_VARIANT_SUFFIX` (`include/file_loader.h:18`): the variable-width sibling of a data file.
 pub const FILE_VARIANT_SUFFIX: &str = ".eaw";
 
@@ -610,6 +606,8 @@ pub const SECTION_CLASS_NAME_MAX_LEN: usize = 20;
 pub const SECTION_CLASS_TITLE_MAX_LEN: usize = 40;
 pub const NICKNAME_MAX_LEN: usize = 40;
 pub const USER_TZ_MAX_LEN: usize = 50;
+/// `BBS_login_ip_max_len` (`include/bbs.h:28`): the previous-login IP buffer.
+pub const LOGIN_IP_MAX_LEN: usize = 50;
 pub const CURRENT_ACTION_MAX_LEN: usize = 20;
 pub const SESSION_ID_LEN: usize = 32;
 pub const IP_ADDR_LEN: usize = 50;

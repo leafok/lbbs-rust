@@ -250,6 +250,67 @@ impl Roster {
         }
         (self.users.len() as i32 + page_size - 1) / page_size
     }
+
+    /// The slice of roster rows whose name starts with `prefix`, ASCII case-insensitive.
+    fn prefix_range(&self, prefix: &str) -> Option<(usize, usize)> {
+        if prefix.is_empty() {
+            return None;
+        }
+        let first = self
+            .users
+            .partition_point(|u| cmp_username(prefix, &u.username) == Ordering::Greater);
+        let len = self.users[first..]
+            .partition_point(|u| cmp_username(prefix, &u.username) == Ordering::Equal);
+        (len > 0).then_some((first, len))
+    }
+
+    /// `query_user_list_by_prefix` (`user_list.c:1246-1382`, v1.16): the binary search finds
+    /// the first name with the prefix, then the matching run is paged. `None` is the C `-3`
+    /// (or an invalid prefix/page size), the same shape [`Roster::page`] uses for its range
+    /// check; [`Roster::page_count_by_prefix`] reports the count.
+    pub fn page_by_prefix(
+        &self,
+        prefix: &str,
+        page_id: i32,
+        page_size: i32,
+    ) -> Option<Vec<UserInfo>> {
+        if page_size <= 0 {
+            return None;
+        }
+        let (first, len) = self.prefix_range(prefix)?;
+        let page_count = (len as i32 + page_size - 1) / page_size;
+        if page_id < 0 || page_id >= page_count {
+            return None;
+        }
+        let start = usize::try_from(page_id)
+            .ok()?
+            .checked_mul(usize::try_from(page_size).ok()?)?;
+        if start >= len {
+            return None;
+        }
+        let end = (start + page_size as usize).min(len);
+        Some(self.users[first + start..first + end].to_vec())
+    }
+
+    /// `*p_page_count` of `query_user_list_by_prefix` (`user_list.c:1359`, the function at `:1246-1382`, v1.16).
+    pub fn page_count_by_prefix(&self, prefix: &str, page_size: i32) -> i32 {
+        if page_size <= 0 {
+            return 0;
+        }
+        match self.prefix_range(prefix) {
+            Some((_, len)) => (len as i32 + page_size - 1) / page_size,
+            None => 0,
+        }
+    }
+}
+
+/// `strncasecmp(name, prefix, strlen(prefix)) == 0` (`user_list.c:1323`, v1.16): the prefix
+/// test the online-list filter and the friend prefix query share. A name shorter than the
+/// prefix never matches, because `strncasecmp` compares the prefix byte with the name's NUL.
+pub(crate) fn username_starts_with(name: &str, prefix: &str) -> bool {
+    let name = name.as_bytes();
+    let prefix = prefix.as_bytes();
+    name.len() >= prefix.len() && name[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
 /// `strncasecmp(prefix, name, strlen(prefix))`: the roster's ordering key compared against a
@@ -450,7 +511,7 @@ impl OnlineList {
         let Ok(start) = usize::try_from(start_id) else {
             return Vec::new();
         };
-        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1639-1643`)
+        // A start past the table leaves C comparing `index_uid[left]` outside it (`user_list.c:1859-1863`)
         // before its copy loop gives up; the empty answer is what that loop would have returned.
         let Some(rest) = self.index_uid.get(start..) else {
             return Vec::new();
@@ -476,6 +537,65 @@ impl OnlineList {
             return 0;
         }
         (self.users.len() as i32 + page_size - 1) / page_size
+    }
+
+    /// `query_user_online_list_by_prefix` (`user_list.c:1384-1464`, v1.16): the online table
+    /// is not sorted, so the filter walks it twice as C does — once to count matches and once
+    /// to copy the requested window. `None` is the C `-3` / invalid argument / no match.
+    pub fn page_by_prefix(
+        &self,
+        prefix: &str,
+        page_id: i32,
+        page_size: i32,
+    ) -> Option<Vec<OnlineUser>> {
+        if prefix.is_empty() || page_size <= 0 {
+            return None;
+        }
+        let match_count = self
+            .users
+            .iter()
+            .filter(|u| username_starts_with(&u.user.username, prefix))
+            .count() as i32;
+        if match_count == 0 {
+            return None;
+        }
+        let page_count = (match_count + page_size - 1) / page_size;
+        if page_id < 0 || page_id >= page_count {
+            return None;
+        }
+        let start = page_id as usize * page_size as usize;
+        let mut users = Vec::new();
+        let mut seen = 0usize;
+        for user in &self.users {
+            if !username_starts_with(&user.user.username, prefix) {
+                continue;
+            }
+            if seen >= start && users.len() < page_size as usize {
+                users.push(user.clone());
+            }
+            seen += 1;
+            if users.len() >= page_size as usize {
+                break;
+            }
+        }
+        Some(users)
+    }
+
+    /// `*p_page_count` of `query_user_online_list_by_prefix` (`user_list.c:1428`, the function at `:1384-1464`, v1.16).
+    pub fn page_count_by_prefix(&self, prefix: &str, page_size: i32) -> i32 {
+        if prefix.is_empty() || page_size <= 0 {
+            return 0;
+        }
+        let match_count = self
+            .users
+            .iter()
+            .filter(|u| username_starts_with(&u.user.username, prefix))
+            .count() as i32;
+        if match_count == 0 {
+            0
+        } else {
+            (match_count + page_size - 1) / page_size
+        }
     }
 
     /// `get_user_online_list_count`.

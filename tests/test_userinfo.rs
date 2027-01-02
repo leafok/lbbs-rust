@@ -355,36 +355,38 @@ async fn typing_a_prefix_narrows_the_grid_and_enter_opens_the_profile() {
     let (mut term, client) = pair();
     let mut session = session_with(roster(), OnlineList::default());
 
-    let typed = feed(client, &[b"bob\r", b"\r", b"q"]);
+    // "b" matches three names; typing "bobb" narrows to one and Enter opens it.
+    let typed = feed(client, &[b"b", b"obb", b"\r", b"q"]);
     user_list_search(&mut term, &mut session).await;
     let screen = screen_text(typed.await.unwrap());
 
     assert!(screen.contains("查找谁: "), "{screen}");
     assert!(
-        screen.contains("存在多个匹配的用户，按\x1b[1;33mEnter\x1b[m精确查找"),
+        screen.contains("存在多个匹配的用户，请继续输入或按\x1b[1;33mEnter\x1b[m选择"),
         "{screen}"
     );
     // Five names a line: column 3, then 3 + 12 + 3, from row 4 down.
     assert!(screen.contains("\x1b[4;3HBob"), "{screen}");
     assert!(screen.contains("\x1b[4;18Hbobby"), "{screen}");
-    assert!(screen.contains("bobsled"), "{screen}");
-    assert!(!screen.contains("\x1b[5;3H"), "one row of names: {screen}");
-    // `strcasecmp("Bob", "bob")` is the exact match, so the profile of that row follows.
-    assert!(screen.contains("Bob (昵称) 上站 [7]"), "{screen}");
+    assert!(screen.contains("\x1b[4;33Hbobsled"), "{screen}");
+    assert!(
+        screen.contains("匹配到用户: bobby，按\x1b[1;33mEnter\x1b[m选择"),
+        "{screen}"
+    );
+    assert!(screen.contains("bobby (昵称) 上站 [7]"), "{screen}");
     assert!(!screen.contains("没有找到符合条件的用户"), "{screen}");
 }
 
 #[tokio::test]
-async fn enter_without_an_exact_match_reports_nothing() {
+async fn enter_on_multiple_matches_keeps_editing() {
     let (mut term, client) = pair();
     let mut session = session_with(roster(), OnlineList::default());
 
-    let typed = feed(client, &[b"bo\r", b"\r", b"q"]);
+    let typed = feed(client, &[b"bo", b"\r", b"\x1b"]);
     user_list_search(&mut term, &mut session).await;
     let screen = screen_text(typed.await.unwrap());
 
     assert!(screen.contains("存在多个匹配的用户"), "{screen}");
-    assert!(screen.contains("没有找到符合条件的用户"), "{screen}");
     assert!(!screen.contains("上站 ["), "no profile follows: {screen}");
 }
 
@@ -393,16 +395,15 @@ async fn typing_at_the_grid_adds_the_character_and_searches_again() {
     let (mut term, client) = pair();
     let mut session = session_with(roster(), OnlineList::default());
 
-    // "b" is a prefix of three names, so the grid asks; "x" is appended to it and the
-    // second prompt opens with `bx` already typed.
-    let typed = feed(client, &[b"b\r", b"x", b"\x1b"]);
+    let typed = feed(client, &[b"b", b"o", b"x", b"\x1b"]);
     user_list_search(&mut term, &mut session).await;
     let screen = screen_text(typed.await.unwrap());
 
-    assert!(screen.contains("查找谁: b"), "{screen}");
-    assert!(screen.contains("存在多个匹配的用户"), "{screen}");
-    assert!(screen.contains("查找谁: bx"), "{screen}");
-    assert!(!screen.contains("没有找到符合条件的用户"), "{screen}");
+    assert!(
+        screen.matches("存在多个匹配的用户").count() >= 2,
+        "each key re-queries the prefix: {screen}"
+    );
+    assert!(screen.contains("没有找到符合条件的用户"), "{screen}");
 }
 
 #[tokio::test]
@@ -410,7 +411,7 @@ async fn a_prefix_nothing_starts_with_says_so() {
     let (mut term, client) = pair();
     let mut session = session_with(roster(), OnlineList::default());
 
-    let typed = feed(client, &[b"zzz\r", b"q"]);
+    let typed = feed(client, &[b"zzz", b"\x1b"]);
     user_list_search(&mut term, &mut session).await;
     let screen = screen_text(typed.await.unwrap());
 
@@ -423,15 +424,13 @@ async fn an_illegal_prefix_is_refused_in_place() {
     let (mut term, client) = pair();
     let mut session = session_with(roster(), OnlineList::default());
 
-    // A digit first, which is what the format rule rejects. The refusal is not an exit,
-    // so the last key typed is the escape that ends the search.
-    let typed = feed(client, &[b"7\r", b"q", b"\x1b"]);
+    let typed = feed(client, &[b"7q", b"\x1b"]);
     user_list_search(&mut term, &mut session).await;
     let screen = screen_text(typed.await.unwrap());
 
     assert!(screen.contains("用户名格式非法"), "{screen}");
     assert!(!screen.contains("没有找到符合条件的用户"), "{screen}");
-    assert_eq!(screen.matches("查找谁: ").count(), 2, "{screen}");
+    assert_eq!(screen.matches("查找谁: ").count(), 1, "{screen}");
 }
 
 #[tokio::test]
@@ -442,7 +441,7 @@ async fn a_hundred_and_one_matches_say_there_are_more() {
     let (mut term, client) = pair();
     let mut session = session_with(Roster::load(&rows), OnlineList::default());
 
-    let typed = feed(client, &[b"nam\r", b"\x1b"]);
+    let typed = feed(client, &[b"nam", b"\x1b"]);
     user_list_search(&mut term, &mut session).await;
     let screen = screen_text(typed.await.unwrap());
 
@@ -457,17 +456,15 @@ async fn escape_leaves_the_search_without_a_message() {
     let (mut term, client) = pair();
     let mut session = session_with(roster(), OnlineList::default());
 
-    let typed = feed(client, &[b"am\x1b"]);
+    let typed = feed(client, &[b"am", b"\x1b"]);
     user_list_search(&mut term, &mut session).await;
     let screen = screen_text(typed.await.unwrap());
 
     assert!(screen.contains("查找谁:"), "{screen}");
     // The editor echoes one character at a time, each from the cursor it just left, so
     // the two keys are on the screen but never as the whole word.
-    assert!(screen.contains("\x1b[2;9Ha"), "{screen}");
+    assert!(screen.contains("查找谁: a"), "{screen}");
     assert!(screen.contains("\x1b[2;10Hm"), "{screen}");
-    // `ESC` empties the buffer and `get_data` returns it, which is the exit at the top of
-    // C's loop; it is not the refusal that re-prompts.
     assert_eq!(screen.matches("查找谁: ").count(), 1, "{screen}");
     assert!(!screen.contains("没有找到符合条件的用户"), "{screen}");
     assert!(!screen.contains("存在多个匹配的用户"), "{screen}");
@@ -475,13 +472,11 @@ async fn escape_leaves_the_search_without_a_message() {
 
 #[tokio::test]
 async fn a_closed_client_ends_the_search_at_once() {
-    let (mut term, mut client) = pair();
+    let (mut term, client) = pair();
     let mut session = session_with(roster(), OnlineList::default());
 
-    // A prefix is typed and the pipe goes away before the next prompt. C searches that
-    // stale prefix once more; the port leaves, so the screen never asks again.
-    client.push(b"bob\r");
-    client.hang_up();
+    client.push(b"bob");
+    drop(client);
     tokio::time::timeout(
         Duration::from_secs(5),
         user_list_search(&mut term, &mut session),

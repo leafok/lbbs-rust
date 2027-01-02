@@ -50,7 +50,7 @@ pub enum BoardError {
     /// `article is not head of topic`, which is what a move works on.
     NotTopicHead,
     /// `section_class_set` refused a class because the table holds
-    /// [`crate::paths::MAX_CLASS`] of them (`section_list.c:1952-1956`).
+    /// [`crate::paths::MAX_CLASS`] of them (`section_list.c:1953-1957`).
     ClassTableFull,
 }
 
@@ -64,7 +64,7 @@ pub struct SectionClass {
     pub title: String,
 }
 
-/// `SECTION_CLASS_UPDATE_INFO` / `SECTION_CLASS_UPDATE_ORDER` (`include/section_list.h:154-158`).
+/// `SECTION_CLASS_UPDATE_INFO` / `SECTION_CLASS_UPDATE_ORDER` (`include/section_list.h:155-159`).
 pub const CLASS_UPDATE_INFO: i32 = 1 << 0;
 pub const CLASS_UPDATE_ORDER: i32 = 1 << 1;
 
@@ -97,7 +97,7 @@ pub struct Article {
 }
 
 impl Default for Article {
-    /// What the loader starts from (`backend_leafok_loader.c:525` memsets the whole struct).
+    /// What the loader starts from (`backend_leafok_loader.c:527` memsets the whole struct).
     /// The four links are placeholders: [`Section::append_article`] overwrites all of them
     /// before the article can be reached, so an unlinked article's links are never read.
     fn default() -> Self {
@@ -133,7 +133,7 @@ impl Article {
     }
 
     /// `strncpy` into the pool's `username` / `nickname` / `title` buffers
-    /// (`backend_leafok_loader.c:541-546`), which is where the 12 / 40 / 160-byte limits bite.
+    /// (`backend_leafok_loader.c:543-548`), which is where the 12 / 40 / 160-byte limits bite.
     /// The C original feeds `strncpy` whatever the server returned, so a `NULL` column would
     /// crash it; the port reads an absent value as empty.
     pub fn set_labels(
@@ -162,7 +162,7 @@ pub fn trunc_bytes(value: &str, cap: usize) -> String {
     value[..end].to_owned()
 }
 
-/// `SECTION_LIST` (`include/section_list.h:67-92`).
+/// `SECTION_LIST` (`include/section_list.h:67-93`).
 #[derive(Debug, Clone)]
 pub struct Section {
     pub sid: i16,
@@ -189,11 +189,14 @@ pub struct Section {
     /// `p_ontop_articles`, ascending by `aid`.
     pub ontop: Vec<Artp>,
     /// `MENU_SET ex_menu_set` (`section_list.h:89`): the board's digest menu, the parsed
-    /// `var/gen_ex/<sid>` that `backend_leafok_loader.c:411-428` swaps in. C re-attached its shared
-    /// memory per reader (`section_list_display.c:2998-3007`); the port shares the parsed tree
+    /// `var/gen_ex/<sid>` that `backend_leafok_loader.c:413-430` swaps in. C re-attached its shared
+    /// memory per reader (`section_list_display.c:3510-3519`); the port shares the parsed tree
     /// behind an `Arc`. `None` with a non-zero [`Section::ex_menu_tm`] is a failed `load_menu`.
     pub ex_menu_set: Option<std::sync::Arc<crate::menu::MenuSet>>,
     pub ex_menu_tm: i64,
+    /// `ex_article_count` (`section_list.h:91`, v1.16): how many visible digest articles the
+    /// board holds, shown in the native excerption lists.
+    pub ex_article_count: i32,
 }
 
 impl Section {
@@ -221,6 +224,7 @@ impl Section {
             ontop: Vec::new(),
             ex_menu_set: None,
             ex_menu_tm: 0,
+            ex_article_count: 0,
         }
     }
 
@@ -413,7 +417,7 @@ impl Section {
     }
 
     /// The flag assignment C took out of `section_list.c` in `c92c83c`; what is left of it in the
-    /// reference is the loader's `E`/`O` write (`backend_leafok_loader.c:1050-1055`), the same test
+    /// reference is the loader's `E`/`O` write (`backend_leafok_loader.c:1052-1057`), the same test
     /// without the audit trail. 1 if the flag changed, 0 if it was already set.
     pub fn set_article_excerption(
         &mut self,
@@ -812,7 +816,7 @@ pub struct Board {
     /// in display order (class sort, class id, section sort, creation order).
     pub order_indexes: Vec<usize>,
     pub stats: UserStatMap,
-    /// `section_list_pool.last_article_op_log_mid` (`section_list.h:103`): how far the op log has
+    /// `section_list_pool.last_article_op_log_mid` (`section_list.h:104`): how far the op log has
     /// been replayed. It rides with the board data rather than with whichever loader is alive, so
     /// one that is relaunched continues at the last applied op instead of at the watermark the
     /// boot read — and it is zeroed with the pool, like `section_list.c:546`.
@@ -848,7 +852,7 @@ impl Board {
     /// lets two rows share an `sname`: `trie_dict_set` answers something other than 1 only when
     /// the key already maps to *this* value, so a second row repoints the name at its own index
     /// and both sections stay, the first reachable by `sid` alone (`trie_dict.c:210-236`,
-    /// `section_list.c:803-807`).
+    /// `section_list.c:804-808`).
     pub fn create_section(
         &mut self,
         sid: i16,
@@ -880,7 +884,7 @@ impl Board {
         self.by_name.insert(sname.to_owned(), index);
     }
 
-    /// `section_class_find_by_id` (`section_list.c:1923-1931`). C's caller holds the global read
+    /// `section_class_find_by_id` (`section_list.c:1924-1932`). C's caller holds the global read
     /// lock; the port reads the one `Board` value under its lock.
     pub fn class_find_by_id(&self, cid: i32) -> Option<&SectionClass> {
         let class_cnt = self.classes.len().min(MAX_CLASS);
@@ -892,7 +896,7 @@ impl Board {
         self.classes[..class_cnt].iter().position(|c| c.cid == cid)
     }
 
-    /// `section_class_set` (`section_list.c:1933-1984`): upsert one class, answering
+    /// `section_class_set` (`section_list.c:1934-1985`): upsert one class, answering
     /// [`CLASS_UPDATE_INFO`] / [`CLASS_UPDATE_ORDER`] for what changed.
     pub fn class_set(
         &mut self,
@@ -937,7 +941,7 @@ impl Board {
         Ok(ret)
     }
 
-    /// `section_list_rebuild_order` (`section_list.c:2016-2038`): sort the section indices by
+    /// `section_list_rebuild_order` (`section_list.c:2017-2039`): sort the section indices by
     /// the class's `sort_order` (missing classes count as 0), then class id, then the section's
     /// own `sort_order`, then creation order.
     pub fn rebuild_order(&mut self) {
@@ -961,7 +965,7 @@ impl Board {
         self.order_indexes = order;
     }
 
-    /// `section_list_sync_classes` (`section_list.c:2040-2149`): bring the pool's class table in
+    /// `section_list_sync_classes` (`section_list.c:2041-2150`): bring the pool's class table in
     /// line with the loader's snapshot and rebuild the display order only when a class's sort
     /// order moved or `need_reorder` says a section's class/order changed.
     ///
@@ -1027,7 +1031,7 @@ impl Board {
         }
     }
 
-    /// `query_section_info_by_name_prefix` (`section_list.c:931-996`): enabled sections whose
+    /// `query_section_info_by_name_prefix` (`section_list.c:932-997`): enabled sections whose
     /// name starts with `prefix`, case-insensitively, sorted by name case-insensitively and
     /// capped at `max_section_cnt`.
     ///
@@ -1051,7 +1055,7 @@ impl Board {
                 matches.push((section.sid, section.sname.clone()));
             }
         }
-        // `section_name_match_comp` (`section_list.c:926-929`): `strcasecmp` on the names.
+        // `section_name_match_comp` (`section_list.c:927-930`): `strcasecmp` on the names.
         matches.sort_by(|a, b| {
             let (a_lower, b_lower) = (a.1.to_ascii_lowercase(), b.1.to_ascii_lowercase());
             a_lower
@@ -1132,7 +1136,7 @@ impl Board {
         self.sections[index].set_article_visible(&mut self.articles, aid, visible, &mut self.stats)
     }
 
-    /// `user_stat_update` (`user_list.c:1733`) and the map update it drives: widen the
+    /// `user_stat_update` (`user_list.c:1953`) and the map update it drives: widen the
     /// counters with the users the roster gained and fold in the articles the previous pass
     /// did not see.
     ///
@@ -1259,7 +1263,7 @@ fn move_topic_at(
 
     let dest_article_count_old = dest.article_count;
     let mut move_counter = 0i32;
-    // `section_list.c:1677`: v1.15.0 starts the tracking empty — the aid recorded for the next
+    // `section_list.c:1678`: v1.15.0 starts the tracking empty — the aid recorded for the next
     // re-index is the *minimum* inserted since the last one, not the topic head's aid.
     let mut first_inserted_aid_dest = 0i32;
     let mut art = start;
@@ -1325,7 +1329,7 @@ fn move_topic_at(
                     }
                 }
                 if dest.head == Some(moving) {
-                    // `section_list.c:1747-1750`: an article threaded ahead of the old head is
+                    // `section_list.c:1748-1751`: an article threaded ahead of the old head is
                     // the first article of page 0 too, or the index starts one behind the list.
                     if let Some(first) = dest.page_first.first_mut() {
                         *first = moving;
@@ -1361,7 +1365,7 @@ fn move_topic_at(
             dest.last_page_visible_article_count = i32::from(articles[moving].visible);
         }
 
-        // `section_list.c:1792-1795`: the re-index must start at the smallest aid inserted
+        // `section_list.c:1793-1796`: the re-index must start at the smallest aid inserted
         // since the last one, so every moved article lands in a recalculated page.
         if first_inserted_aid_dest == 0 || articles[moving].aid < first_inserted_aid_dest {
             first_inserted_aid_dest = articles[moving].aid;
@@ -1388,7 +1392,7 @@ fn move_topic_at(
 
     // Both page indexes are rebuilt from the first article that the moves left alone.
     let _ = src.calculate_page(articles, last_unaffected_aid_src);
-    // `section_list.c:1816-1819`: v1.15.0 recalculates the destination only when inserts are
+    // `section_list.c:1817-1820`: v1.15.0 recalculates the destination only when inserts are
     // outstanding since the last threshold re-index, not on a move-count remainder.
     if first_inserted_aid_dest > 0 {
         let _ = dest.calculate_page(articles, first_inserted_aid_dest);

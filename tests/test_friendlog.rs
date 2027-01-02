@@ -99,3 +99,26 @@ fn the_friend_list_stops_at_its_baseline_cap() {
     assert_eq!(friend.slots_used(), MAX_FRIEND_UID_BASE_CNT);
     assert_eq!(friend.set(10, true), Marked::Limited);
 }
+
+/// `query_friend_users_by_prefix` (`user_friend.c:275-369`, v1.16): the live friend filter
+/// walks the merged uid list, drops a friend no longer in the roster, and pages the matches.
+#[test]
+fn the_friend_prefix_page_filters_and_skips_missing_users() {
+    let roster = roster();
+    let mut friend = FriendLog::from_base(1, vec![10, 20, 30, 40, 15]);
+    let (page, count) = friend.users_page_by_prefix("b", 0, 2, &roster);
+    assert_eq!(page.iter().map(|u| u.uid).collect::<Vec<_>>(), vec![20]);
+    assert_eq!(count, 1);
+    // The missing uid 15 was queued for removal while walking the list.
+    assert!(friend.pending() >= 1);
+    assert!(!friend.is_friend(15));
+
+    // An empty prefix is invalid and returns nothing; an out-of-range page reports the count.
+    assert_eq!(
+        friend.users_page_by_prefix("", 0, 2, &roster),
+        (Vec::new(), 0)
+    );
+    let (page, count) = friend.users_page_by_prefix("a", 2, 1, &roster);
+    assert!(page.is_empty());
+    assert_eq!(count, 1);
+}

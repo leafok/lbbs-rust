@@ -68,8 +68,8 @@ async fn the_friend_page_lists_the_saved_friends() {
     assert!(screen.contains("bob"), "{screen}");
     assert!(screen.contains("carol"), "{screen}");
     assert!(
-        !screen.contains("查找["),
-        "no search key on the friend list"
+        screen.contains("查找[\x1b[1;32m/\x1b[0;37m]"),
+        "the friend list is searchable since v1.16: {screen}"
     );
     assert!(screen.contains("寄信[\x1b[1;32mm\x1b[0;37m]"), "{screen}");
     assert!(screen.contains("加,减朋友["), "{screen}");

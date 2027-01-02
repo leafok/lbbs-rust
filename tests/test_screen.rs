@@ -529,3 +529,58 @@ async fn get_data_moves_a_bottom_row_prompt_to_the_new_bottom() {
     assert!(out.contains("\x1b[24;1H\x1b[K"), "{out:?}");
     assert!(out.contains("\x1b[30;1H"), "{out:?}");
 }
+
+/// The v1.16 callback API (`_str_input`'s handler): every non-timeout key is offered to the
+/// handler after the edit, with the buffer it now holds, and a `false` answer ends the input.
+#[tokio::test]
+async fn str_input_with_handler_sees_each_edit_and_can_stop() {
+    let (mut term, client) = pair();
+    let feed = tokio::spawn(async move {
+        let client = client;
+        tokio::time::sleep(AFTER_RESET).await;
+        client.push(b"ab\x08c\r");
+        client
+    });
+    let mut seen: Vec<(Vec<u8>, u32)> = Vec::new();
+    let buf = str_input_with_handler(&mut term, 8, Echo::On, 5, |buffer, key, _term| {
+        seen.push((buffer.to_vec(), key));
+        key != crate::term::key::CR
+    })
+    .await;
+    let _ = feed.await;
+    assert_eq!(buf, Some(b"ac".to_vec()));
+    assert_eq!(
+        seen,
+        vec![
+            (b"a".to_vec(), b'a' as u32),
+            (b"ab".to_vec(), b'b' as u32),
+            (b"a".to_vec(), crate::term::key::BACKSPACE),
+            (b"ac".to_vec(), b'c' as u32),
+            (b"ac".to_vec(), crate::term::key::CR),
+        ]
+    );
+}
+
+/// `ESC` clears the buffer before the handler sees the key; a handler that keeps going
+/// (`true`) leaves the input loop waiting for the next key.
+#[tokio::test]
+async fn str_input_with_handler_clears_on_escape() {
+    let (mut term, client) = pair();
+    let feed = tokio::spawn(async move {
+        let client = client;
+        tokio::time::sleep(AFTER_RESET).await;
+        client.push(b"ab\x1b");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        client.push(b"c");
+        client
+    });
+    let mut seen: Vec<(Vec<u8>, u32)> = Vec::new();
+    let buf = str_input_with_handler(&mut term, 8, Echo::On, 5, |buffer, key, _term| {
+        seen.push((buffer.to_vec(), key));
+        key != b'c' as u32
+    })
+    .await;
+    let _ = feed.await;
+    assert_eq!(buf, Some(b"c".to_vec()));
+    assert_eq!(seen[2], (Vec::new(), crate::term::key::KEY_ESC));
+}

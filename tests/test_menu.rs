@@ -899,20 +899,21 @@ fn the_action_names_are_the_bbs_cmd_table() {
     }
 }
 
-/// `menu_allow_section_search` (`menu.c:1216-1226`): only the board-list screens whose hint
-/// line carries `[S]` turn `s`/`S` into the native section search.
+/// `menu_allow_section_search` (`menu.c:1216-1225`, v1.16): the generated excerpt and
+/// announcement list screens are the only ones sharing the `/`, `h` and `H` keys.
 #[test]
 fn only_the_board_list_screens_answer_the_section_search_key() {
-    for screen in ["S_EGROUP", "S_BOARD", "S_EX_DIR"] {
+    for screen in ["S_EGROUP", "S_EX_DIR"] {
         assert!(menu_allows_section_search(screen), "{screen}");
     }
-    for screen in ["S_MAIN", "S_LOGIN", "S_TOP10", "S_POST", ""] {
+    for screen in ["S_MAIN", "S_BOARD", "S_LOGIN", "S_TOP10", "S_POST", ""] {
         assert!(!menu_allows_section_search(screen), "{screen}");
     }
 }
 
-/// `test_menu.c` #navigation: `s`/`S` answer `MenuFlow::SectionSearch` only on the three
-/// board-list screens, leave every other key path alone, and Ctrl-S is no longer an entry.
+/// `test_menu.c` #navigation (v1.16): the generated excerpt/announcement list screens map
+/// `/` to SectionSearch, `h` to ArticleHelp and `H` to Top10; the legacy `S_BOARD` screen
+/// (removed from `menu.conf`) gets none of them, and `s`/`S`/Ctrl-S never search.
 #[tokio::test]
 async fn s_and_big_s_open_the_section_search_only_on_board_list_screens() {
     for screen in ["S_MAIN", "S_BOARD", "S_EGROUP", "S_EX_DIR"] {
@@ -926,30 +927,83 @@ async fn s_and_big_s_open_the_section_search_only_on_board_list_screens() {
         nav.draw(&mut term, &Levels::default()).await;
         let allowed = menu_allows_section_search(screen);
 
-        for key in [b's' as u32, b'S' as u32] {
-            let flow = nav.control(&mut term, &Levels::default(), key).await;
-            if allowed {
-                assert_eq!(flow, MenuFlow::SectionSearch, "{screen} {key}");
+        let expected = |key: u32| -> MenuFlow {
+            if allowed && key == b'/' as u32 {
+                MenuFlow::SectionSearch
+            } else if allowed && key == b'h' as u32 {
+                MenuFlow::ArticleHelp
+            } else if allowed && key == b'H' as u32 {
+                MenuFlow::Top10
             } else {
-                assert_eq!(
-                    flow,
-                    MenuFlow::NoRedraw,
-                    "{screen} must not open the search on {key}"
-                );
+                MenuFlow::NoRedraw
             }
+        };
+        for key in [
+            b'/' as u32,
+            b'h' as u32,
+            b'H' as u32,
+            b's' as u32,
+            b'S' as u32,
+        ] {
+            let flow = nav.control(&mut term, &Levels::default(), key).await;
+            assert_eq!(flow, expected(key), "{screen} key {key}");
         }
         assert_eq!(
             nav.cursor(),
             0,
-            "s/S never move the cursor, even where the search does not open ({screen})"
+            "none of these keys move the cursor ({screen})"
         );
         assert_eq!(
             nav.control(&mut term, &Levels::default(), crate::term::key::ctrl(b'S'))
                 .await,
             MenuFlow::NoRedraw,
-            "Ctrl-S no longer opens the section search ({screen})"
+            "Ctrl-S does not open the section search ({screen})"
         );
     }
+}
+
+/// `test_menu.c` #13 (`3c3d6c2`, v1.16): a hot key prefers an exact-case match so menus that
+/// mix `A`/`a` pairs (the BBSNET station grid) keep both items reachable.
+#[tokio::test]
+async fn hot_keys_prefer_an_exact_case_match() {
+    let data = "%S\n%\n%menu CASE\nscreen 0, 0, S\n\
+                !.. 0, 0, 0, 0, \"A\", \"A) upper\"\n\
+                !.. 1, 0, 0, 0, \"a\", \"a) lower\"\n%\n";
+    let set = MenuSet::parse(data.as_bytes()).unwrap();
+    let (mut term, _client) = pair();
+    let mut nav = MenuNav::new(&set);
+    nav.draw(&mut term, &Levels::default()).await;
+    nav.set_cursor(0);
+    assert_eq!(
+        nav.control(&mut term, &Levels::default(), b'a' as u32)
+            .await,
+        MenuFlow::NoRedraw
+    );
+    assert_eq!(
+        nav.cursor(),
+        1,
+        "lowercase hot key selects the lowercase item"
+    );
+    assert_eq!(
+        nav.control(&mut term, &Levels::default(), b'A' as u32)
+            .await,
+        MenuFlow::NoRedraw
+    );
+    assert_eq!(
+        nav.cursor(),
+        0,
+        "uppercase hot key selects the uppercase item"
+    );
+    assert_eq!(
+        nav.control(&mut term, &Levels::default(), b'b' as u32)
+            .await,
+        MenuFlow::NoRedraw
+    );
+    assert_eq!(
+        nav.cursor(),
+        0,
+        "an unmatched hot key leaves the cursor alone"
+    );
 }
 
 #[test]
@@ -1131,7 +1185,7 @@ fn the_pools_stop_where_the_reference_caps_them() {
 
 #[test]
 fn a_deeper_nest_than_the_path_holds_refuses_the_jump() {
-    // C counts the level off `MAX_MENU_DEPTH` too (`menu.c:1301-1306`); the port refuses the
+    // C counts the level off `MAX_MENU_DEPTH` too (`menu.c:1315-1320`); the port refuses the
     // depth it cannot record the same way.
     let mut data = String::from("%S_ONE\n%\n");
     for depth in 0..=MAX_MENU_DEPTH {
@@ -1275,7 +1329,7 @@ fn parses_the_reference_menu_conf() {
 /// The second set the daemon loads, which `main.c:493-497` also refuses to start without:
 /// `LBBS_REF_TOP10=<C tree>/var/bbs_top_menu.conf`. The generated file as shipped is a
 /// title, a screen, and no items at all, which is why `show_top10_menu`
-/// (`menu_proc.c:396`) only enters its loop when `display_menu` answers 0.
+/// (`menu_proc.c:410`) only enters its loop when `display_menu` answers 0.
 #[tokio::test]
 #[ignore = "needs the C tree's generated top-ten menu config"]
 async fn parses_the_reference_top10_menu_conf() {

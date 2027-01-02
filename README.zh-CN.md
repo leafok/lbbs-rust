@@ -19,13 +19,13 @@ Cargo 包 `lbbs` 编译出的可执行文件：
 | `bbsd` | BBS 守护进程：telnet、SSH、WebSocket |
 | `innbbsd` | 独立的 NNTP 桥（`utils/innbbsd/`） |
 | `phpbbd` | `backend phpbb` 的共享 phpBB worker 守护进程（`utils/phpbb/phpbbd.c`） |
-| `gen_top`、`gen_section_menu`、`gen_ex_list` | 替代 `utils/bin/` 下 PHP 脚本的批量生成工具 |
+| `gen_top`、`gen_ex_list` | 替代 `utils/bin/` 下 PHP 脚本的批量生成工具 |
 | `gen_section_menu_phpbb` | 替代 `utils/bin/gen_section_menu_phpbb.php` 的 phpBB 菜单生成工具 |
 
 ## 完成情况
 
 服务器本体已经完成：启动与信号、登录、菜单、版块与帖子列表、阅读器、编辑器、发帖/回复/修改/删除、
-收藏、精华区树、花名册与资料页、站内信件、附件/文章链接页、好友列表、终端新用户注册（临时密码）、电子小鸡、加载器与文章缓存、三个生成工具以及 NNTP 桥。v1.15.0 的可插拔后端层也已完成：
+收藏、精华区树、花名册与资料页、站内信件、附件/文章链接页、好友列表、终端新用户注册（临时密码）、电子小鸡、加载器与文章缓存、两个批量生成工具以及 NNTP 桥。v1.15.0 的可插拔后端层也已完成：
 `leafok` MySQL 后端与 `phpbb` 后端（`lbbs-connector-phpbb`）、共享 `phpbbd` worker 守护进程以及 phpBB 菜单生成器，
 配置、行为与限制见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)。上述功能都已实现并有测试覆盖。剩余的是 Phase 2 收尾：
 GBK 边角情况，以及与 C 的逐屏对照。每一轮改动的细节留在源码注释和提交历史里，不放在这里。
@@ -50,7 +50,7 @@ cargo fmt                  # 代码树通过 rustfmt 检查
 在服务器根目录下运行（`bbsd` 从可执行文件往上两级寻找根目录）：
 
 ```bash
-mkdir -p bin && cp target/release/{bbsd,innbbsd,phpbbd,gen_top,gen_section_menu,gen_ex_list,gen_section_menu_phpbb} bin/
+mkdir -p bin && cp target/release/{bbsd,innbbsd,phpbbd,gen_top,gen_ex_list,gen_section_menu_phpbb} bin/
 cp conf/bbsd.conf.default conf/bbsd.conf        # 然后填写 db_host/db_username/db_password/db_database
 for k in rsa ed25519 ecdsa; do ssh-keygen -t $k -f conf/ssh_host_${k}_key -N '' -q; done
 ./bin/bbsd --foreground
@@ -63,11 +63,11 @@ for k in rsa ed25519 ecdsa; do ssh-keygen -t $k -f conf/ssh_host_${k}_key -N '' 
 用生成工具的可选 `[data-dir]` 参数指向其数据目录，并为 systemd 安装一份在 `ExecStart` 末尾追加这三个目录选项的
 实例单元。
 
-使用默认 `leafok` 后端时，把三个生成工具放到 `bbsd` 旁边后先运行一次 `./bin/gen_top`、
-`./bin/gen_section_menu`、`./bin/gen_ex_list`，生成菜单与精华区树；每个都可带可选的 `[data-dir]` 参数
-（默认服务器根目录下的 `var/`）。`gen_section_menu` 只生成精华区菜单及相关数据文件，版块列表直接读取
-内存池，无需预生成。使用 `backend phpbb` 时改为运行 `./bin/gen_section_menu_phpbb`；若设置了
-`phpbb_daemon`，还需启动 `./bin/phpbbd`，见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)。
+使用默认 `leafok` 后端时，把两个生成工具放到 `bbsd` 旁边后，先复制菜单配置再生成数据文件：
+`cp conf/menu.conf var/menu_merged.conf`，然后运行一次 `./bin/gen_top`、`./bin/gen_ex_list`；每个生成器
+都可带可选的 `[data-dir]` 参数（默认服务器根目录下的 `var/`）。栏目/版块及精华公布栏直接读取内存池，
+无需预生成。使用 `backend phpbb` 时改为运行 `./bin/gen_section_menu_phpbb`；若设置了 `phpbb_daemon`，
+还需启动 `./bin/phpbbd`，见 [PHPBB.zh_CN.md](PHPBB.zh_CN.md)。
 
 依赖数据库的测试需要手动开启，而且会改动真实数据库或文件：
 

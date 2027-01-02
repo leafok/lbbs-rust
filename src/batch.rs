@@ -38,8 +38,8 @@
 //! * Every template the generators write is a PHP heredoc, and a heredoc does not keep the
 //!   newline that ends the line its closing marker sits on: `<<<MENU`, an item line, a blank
 //!   line and `MENU;` contribute `item\n`, one newline rather than the two the blank line
-//!   suggests. The blocks in [`crate::gen_top`], [`crate::gen_section_menu`] and
-//!   [`crate::gen_ex_list`] are therefore the bytes PHP emitted, one line per item, with no blank
+//!   suggests. The blocks in [`crate::gen_top`] and [`crate::gen_ex_list`] are
+//!   therefore the bytes PHP emitted, one line per item, with no blank
 //!   line between a header and its first item.
 
 use std::future::Future;
@@ -59,14 +59,12 @@ use crate::text;
 /// `db_open.inc.php:14-15` plus `:41` — `echo ("Mysqli connection error: " . …)` and
 /// `exit(-1)`, and the same `-1` every script used for `Invalid usage` and for an uncaught error.
 pub const EXIT_FATAL: i8 = -1;
-/// `exit(-2)`: `gen_top.php:67`'s query failure, `gen_ex_list.php:132`'s, and the menu file
-/// `gen_section_menu.php:42` could not read.
+/// `exit(-2)`: `gen_top.php:67`'s query failure and `gen_ex_list.php:132`'s.
 pub const EXIT_QUERY: i8 = -2;
-/// `exit(-3)`, the failures one step further out: `gen_section_menu.php:108`'s and `:253`'s
-/// section lists, `gen_ex_list.php:149`'s `UPDATE`, and `gen_top.php:31`'s data-dir mkdir.
+/// `exit(-3)`, the failures one step further out: `gen_ex_list.php:149`'s `UPDATE` and
+/// `gen_top.php:31`'s data-dir mkdir.
 pub const EXIT_DEEP: i8 = -3;
-/// `exit(-4)`, the failure the two later scripts answer a refused output directory with:
-/// `gen_section_menu.php:32` and `gen_ex_list.php:109`.
+/// `exit(-4)`, the failure `gen_ex_list.php:109` answers a refused `gen_ex/` directory with.
 pub const EXIT_MKDIR: i8 = -4;
 
 /// The server root, the configuration and the database a generator runs against, and the
@@ -86,7 +84,7 @@ impl Batch {
 }
 
 /// One script's `[data-dir]` behavior: the usage line a refusal prints, and the directory it
-/// creates itself — `gen_ex_list.php` its `gen_ex/` before the database opens, the other two the
+/// creates itself — `gen_ex_list.php` its `gen_ex/` before the database opens, `gen_top.php` the
 /// data directory after.
 pub struct Spec {
     pub usage: &'static str,
@@ -107,15 +105,6 @@ pub const SPEC_GEN_TOP: Spec = Spec {
         sub: "",
         before_db: false,
         exit: EXIT_DEEP,
-    }),
-};
-
-pub const SPEC_GEN_SECTION_MENU: Spec = Spec {
-    usage: "Usage: php gen_section_menu.php [data-dir]\n",
-    mkdir: Some(Mkdir {
-        sub: "",
-        before_db: false,
-        exit: EXIT_MKDIR,
     }),
 };
 
@@ -251,8 +240,7 @@ where
             }
         };
 
-        // `gen_top.php:28-31` and `gen_section_menu.php:29-32`: the other two mkdir after the
-        // database is open.
+        // `gen_top.php:28-31`: mkdir after the database is open.
         if let Some(mkdir) = &spec.mkdir {
             if !mkdir.before_db {
                 if let Err(failure) = make_dir(&data_dir, mkdir) {
@@ -330,7 +318,7 @@ pub fn pad(width: i64, used: i64) -> Result<String, Failure> {
     Ok(" ".repeat(times as usize))
 }
 
-/// `addslashes` (`gen_section_menu.php:128`): the item text is written into a `"`-quoted field of
+/// `addslashes` (`gen_ex_list.php:8`): the item text is written into a `"`-quoted field of
 /// the menu file, and these are the four bytes PHP backslash-escapes.
 pub fn addslashes(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

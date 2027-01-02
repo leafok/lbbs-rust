@@ -10,8 +10,8 @@
 //!
 //! Only the boards the daemon flagged are touched — `ex_menu_update` (`:98-102`) is set when a
 //! digest article appears or disappears — and each file written is followed by the `UPDATE` that
-//! clears the flag and stamps `ex_menu_tm` (`:120`), the timestamp `gen_section_menu` prints in
-//! its own board rows. Since v1.14.1 the directory's date is its menu item's `name` and its
+//! clears the flag and stamps `ex_menu_tm` (`:120`), the timestamp the loader reads for the
+//! board's digest update column. Since v1.14.1 the directory's date is its menu item's `name` and its
 //! display name is `text`; an article item carries only the `AID` and an empty `text`, and the
 //! daemon renders the rows itself (`section_list_display.c`).
 //!
@@ -67,7 +67,7 @@ const SECTIONS_SQL: &str = concat!(
 				ORDER BY section_class.sort_order, section_config.sort_order"
 );
 
-/// `:120`: the flag this tool clears and the timestamp `gen_section_menu` prints.
+/// `:120`: the flag this tool clears and the timestamp the loader reads.
 const MARK_FRESH_SQL: &str =
     "UPDATE section_config SET ex_menu_tm = NOW(), ex_menu_update = 0 WHERE SID = ?";
 

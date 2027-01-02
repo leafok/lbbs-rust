@@ -10,7 +10,7 @@
 //! symmetric difference (`article_favor_merge_inc`, `xor_id_list.c:353-386`).
 //!
 //! Only a topic root can be starred: every caller passes `aid` when `tid == 0` and `tid`
-//! otherwise (`section_list_display.c:1436`, `1437`), and the table's own key is the root
+//! otherwise (`section_list_display.c:1439`, `1437`), and the table's own key is the root
 //! article's id.
 //!
 //! # Deviations from C
@@ -187,7 +187,7 @@ impl FavorLog {
 
     /// `article_favor_save_inc` (`xor_id_list.c:168-277`): insert the new stars, delete the
     /// removed ones, both batched inside [`Db::favor_update`]. The increment stays in place,
-    /// as in C — the session-end call at `backend_leafok_login.c:1248` never merges, because the process
+    /// as in C — the session-end call at `backend_leafok_login.c:1283` never merges, because the process
     /// is about to exit.
     pub async fn save_inc(&self, db: &Db) -> Result<(u64, u64), sqlx::Error> {
         if !self.flushable() {
@@ -207,7 +207,7 @@ impl FavorLog {
 
     /// [`save_inc`](Self::save_inc) under whichever backend the daemon runs: the leafok
     /// table, or the phpBB worker's `favorite_save` — C swaps this log's `save_inc`
-    /// pointer at session load (`backend_phpbb_login.c:418`).
+    /// pointer at session load (`backend_phpbb_login.c:424`).
     pub async fn save_via(&self, via: LogBackend<'_>) -> Result<(), String> {
         match via {
             LogBackend::Db(db) => self

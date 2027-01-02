@@ -7,7 +7,7 @@
 //! `95-283`, `progress_bar` at `303-344`, `connect_timeout` at `346-379`, `bbsnet_connect` at
 //! `482-1706`, `bbsnet_refresh` at `1708-1731`, `bbsnet_selchange` at `1733-1754`, and the
 //! key loop of `bbs_net` at `1756-1862` — together with `exec_mbem`, the `@mod:` dispatcher
-//! `menu.c:1318` reaches with the item's name (`src/menu_proc.c:70-138`, item
+//! `menu.c:1332` reaches with the item's name (`src/menu_proc.c:70-138`, item
 //! `conf/menu.conf:129`).
 //!
 //! The screen comes out of [`MenuSet::hand_built`] and [`MenuNav`], because C builds its
@@ -20,13 +20,13 @@
 //!   tree is configured (`config.h` answers `_ENABLE_SHARED 1`), so C looks the name after the
 //!   `#` up as a symbol in the named `.so` and prints `dlerror`'s text when it is not there, or
 //!   `加载库文件 [...] 失败!!` when the library itself will not load. The port has no dynamic
-//!   loading, so it answers with the table the `#else` branch of `menu_proc.c:149-173` compiles to:
+//!   loading, so it answers with the table the `#else` branch of `menu_proc.c:163-187` compiles to:
 //!   the two names that branch knows, `bbs_net` here and `chicken_main` in [`crate::chicken`], and
 //!   the `未知入口` line for anything else. With no `#` in the parameter, C hands a NULL `strstr`
 //!   never found to `strcasecmp`; the port reports the empty entry name instead of crashing.
 //! * The relay is one `tokio::select!` over the two reads instead of an `epoll`/`poll` round over
 //!   three descriptors, so `stdout_write_wait` and the `O_NONBLOCK` toggling of `STDIN`/`STDOUT`
-//!   (`bbs_net.c:695-729`) have no counterpart: output goes through [`Terminal`], which owns the buffer
+//!   (`bbs_net.c:712-746`) have no counterpart: output goes through [`Terminal`], which owns the buffer
 //!   and the socket. A `sleep` arm stands in for `epoll_wait`'s 100 ms deadline (`1238`), so the
 //!   500 ms resize debounce still elapses on a quiet link; a key typed during the connect wait is
 //!   also looked at once per 100 ms round rather than the instant `poll` reports it. The rule C added in
@@ -34,7 +34,7 @@
 //!   which keeps an SSH channel with a full window alive and ends a socket that writes nothing — has no
 //!   counterpart for the same reason: a port write is an await that resumes when the peer drains, so
 //!   the two cases never arrive as the same zero-length return.
-//! * The resize forward picks its protocol by the station's tunnel flag (`bbs_net.c:1202` and `1221`): a
+//! * The resize forward picks its protocol by the station's tunnel flag (`bbs_net.c:1219` and `1221`): a
 //!   Telnet station gets the NAWS subnegotiation, an SSH one the channel's window-change request,
 //!   which C has to guard against a NULL channel because the flag and the transport are decided
 //!   apart. The port asks which transport [`Outbound`] actually holds, so the two cannot disagree.
@@ -98,16 +98,28 @@ use crate::term::key::{
 };
 use crate::term::{Charset, KEY_RESIZE, RawRead, Terminal, telnet};
 
-/// `MAXSTATION` (`:53`): the number of stations the table, and so the menu, can hold.
-pub const MAX_STATION: usize = 26 * 2;
-/// `STATION_PER_LINE` (`:54`): the columns of the grid, and how far the arrow keys step.
-pub const STATION_PER_LINE: usize = 4;
-/// `ORG_NAME_MAX_LEN` … `PORT_STR_MAX_LEN` (`:56-59`), the field widths of the config file.
+/// `MAXSTATION` (`:52`, v1.16): the number of stations the table, and so the menu, can hold.
+pub const MAX_STATION: usize = 45;
+/// `STATION_PER_LINE` (`:54`, v1.16): the columns of the grid, and how far the arrow keys step.
+/// Cterm's menu-item width heuristic cannot separate more than the last item past column 40,
+/// so the grid is three columns wide.
+pub const STATION_PER_LINE: usize = 3;
+/// `STATION_COL_SPACING` (`:55`, v1.16): spreads the three columns evenly over 80 columns.
+const STATION_COL_SPACING: usize = 25;
+/// `STATION_LETTER_COUNT` (`:56`, v1.16): `A`-`Z`, then lowercase letters for the rest.
+const STATION_LETTER_COUNT: usize = 26;
+/// The first row of the station grid depends on whether a second row can be filled
+/// (`bbs_net.c:278-292`, v1.16): a full second row lets Cterm match the first row, otherwise a
+/// blank row is kept above the first row.
+fn station_row_base(count: usize) -> usize {
+    if count >= 2 * STATION_PER_LINE { 4 } else { 5 }
+}
+/// `ORG_NAME_MAX_LEN` … `PORT_STR_MAX_LEN` (`57-60`), the field widths of the config file.
 pub const ORG_NAME_MAX_LEN: usize = 40;
 pub const SITE_NAME_MAX_LEN: usize = 40;
 pub const HOSTNAME_MAX_LEN: usize = 253;
 pub const PORT_STR_MAX_LEN: usize = 5;
-/// `USERNAME_MAX_LEN` and `PASSWORD_MAX_LEN` (`:60-61`): the remote login prompt's buffers.
+/// `USERNAME_MAX_LEN` and `PASSWORD_MAX_LEN` (`61-62`): the remote login prompt's buffers.
 /// They are `bbs_net`'s own constants, narrower in one case and wider in the other than the
 /// site's [`crate::paths::USERNAME_MAX_LEN`].
 pub const REMOTE_USERNAME_MAX_LEN: usize = 20;
@@ -116,12 +128,12 @@ pub const REMOTE_PASSWORD_MAX_LEN: usize = 20;
 /// `SSH_CONNECT_TIMEOUT` beside it is never read.
 pub const REMOTE_CONNECT_TIMEOUT: u64 = 10;
 
-/// `SSH_KEEPALIVE_INTERVAL_MS` (`bbs_net.c:62`): the interval of the outbound SSH session's
+/// `SSH_KEEPALIVE_INTERVAL_MS` (`bbs_net.c:65`): the interval of the outbound SSH session's
 /// `keepalive@openssh.com` request. The local client's keepalives are consumed by the local
 /// SSH server, so the remote side needs its own or the shuttle idles out.
 pub const SSH_KEEPALIVE_INTERVAL_MS: i64 = 30 * 1000;
 
-/// `bbsnet_ssh_keepalive_due` (`bbs_net.c:484-494`): whether enough monotonic time passed
+/// `bbsnet_ssh_keepalive_due` (`bbs_net.c:501-510`): whether enough monotonic time passed
 /// since the last keepalive, advancing the mark when it did. A backward clock never fires.
 pub fn ssh_keepalive_due(now_ms: i64, last_ms: &mut i64) -> bool {
     if now_ms - *last_ms < SSH_KEEPALIVE_INTERVAL_MS {
@@ -130,7 +142,7 @@ pub fn ssh_keepalive_due(now_ms: i64, last_ms: &mut i64) -> bool {
     *last_ms = now_ms;
     true
 }
-/// `PROGRESS_BAR_LEN` (`65`): the width of the bar between the rules.
+/// `PROGRESS_BAR_LEN` (`66`): the width of the bar between the rules.
 pub const PROGRESS_BAR_LEN: usize = 30;
 
 /// The name `load_bbsnet_conf` gives its one menu (`147`), and the only way back out of it is
@@ -179,11 +191,11 @@ pub enum Tunnel {
 
 /// `MENU_ITEM *p_menu_item` as `load_bbsnet_conf` fills it (`256-274`): the grid position, the
 /// one- or two-letter hot key, and the cyan initial in front of the station name.
-fn station_item(id: usize, station: &Station) -> MenuItem {
+fn station_item(id: usize, station: &Station, row_base: usize) -> MenuItem {
     let hotkey = hotkey_name(id);
     MenuItem {
-        row: (2 + id / STATION_PER_LINE) as i16,
-        col: (5 + (id % STATION_PER_LINE) * 20) as i16,
+        row: (row_base + id / STATION_PER_LINE) as i16,
+        col: (5 + (id % STATION_PER_LINE) * STATION_COL_SPACING) as i16,
         action: id.to_string(),
         action_menu_id: None,
         action_cmd: None,
@@ -195,12 +207,13 @@ fn station_item(id: usize, station: &Station) -> MenuItem {
     }
 }
 
-/// `p_menu_item->name[0] = menu_item_id < MAXSTATION / 2 ? 'A' + … : 'a' + …` (`271-272`).
+/// `p_menu_item->name[0] = menu_item_id < STATION_LETTER_COUNT ? 'A' + … : 'a' + …` (`270-273`,
+/// v1.16): `A`-`Z`, then `a`-`s` for the remaining stations.
 fn hotkey_name(id: usize) -> char {
-    if id < MAX_STATION / 2 {
+    if id < STATION_LETTER_COUNT {
         (b'A' + id as u8) as char
     } else {
-        (b'a' + (id - MAX_STATION / 2) as u8) as char
+        (b'a' + (id - STATION_LETTER_COUNT) as u8) as char
     }
 }
 
@@ -312,15 +325,23 @@ pub fn load_conf(root: &Path) -> io::Result<Vec<Station>> {
     Ok(stations)
 }
 
-/// `bbsnet_refresh` (`1667-1690`): the frame the stations are drawn inside. Column 80 is where
-/// C puts the right-hand border, one cell past the last column of the screen.
-async fn refresh(term: &mut Terminal) {
+/// `bbsnet_refresh` (`1881-1904`, v1.16): the frame the stations are drawn inside, now under
+/// the standard title bar with the exit hint on the status row. Column 80 is where C puts the
+/// right-hand border, one cell past the last column of the screen.
+async fn refresh(term: &mut Terminal, session: &Session) {
     screen::clearscr(term);
+    screen::show_top(
+        term,
+        "站点穿梭",
+        &session.config.bbs_name,
+        "",
+        session.mail_notify_flags,
+    );
 
     let rule = format!(" {} ", "-".repeat(SCREEN_COLS - 2));
-    term.moveto(1, 1);
+    term.moveto(3, 1);
     term.print(&rule);
-    for row in 2..19 {
+    for row in 4..19 {
         term.moveto(row, 1);
         term.print("|");
         term.moveto(row, SCREEN_COLS);
@@ -330,14 +351,18 @@ async fn refresh(term: &mut Terminal) {
     term.print(&format!("|{}|", "-".repeat(SCREEN_COLS - 2)));
     term.moveto(22, 1);
     term.print(&rule);
-    term.moveto(23, 1);
-    term.print(" [\x1b[1;32mCtrl+C\x1b[m]退出");
+    screen::show_bottom(
+        term,
+        " [\x1b[1;32mCtrl-C \x1b[33m退出]",
+        &session.username,
+        session.login_tm,
+    );
     let _ = term.flush().await;
 }
 
 /// `bbsnet_selchange` (`1692-1713`): the two detail rows under the frame, which follow the
 /// cursor rather than the key that was pressed.
-async fn selchange(term: &mut Terminal, station: &Station) {
+async fn selchange(term: &mut Terminal, station: &Station, row: Option<i16>) {
     // The two rows are laid out before anything is written: the padding needs the display
     // width, which the terminal is only asked for read-only.
     let padded = |field: &str, cells: usize| -> String {
@@ -379,6 +404,11 @@ async fn selchange(term: &mut Terminal, station: &Station) {
     term.print(&target);
     term.moveto(21, SCREEN_COLS);
     term.print("|");
+    // Cterm judges a menu by the cursor resting in columns 0..60, not at the info panel
+    // (`bbs_net.c:1929-1934`, v1.16).
+    if let Some(row) = row {
+        term.moveto(row as usize, 1);
+    }
     let _ = term.flush().await;
 }
 
@@ -652,7 +682,7 @@ impl Outbound {
     /// `read(sock)` or `ssh_channel_read_nonblocking(outbound_channel, …, 0)`: an empty answer is
     /// end of stream, which is C's `0` and its `SSH_EOF`.
     ///
-    /// C also polls `ssh_channel_poll` before each `epoll_wait` (`bbs_net.c:1180-1196`, the wait at `1257`) because a
+    /// C also polls `ssh_channel_poll` before each `epoll_wait` (`bbs_net.c:1197-1215`, the wait at `:1274`) because a
     /// libssh call such as `ssh_channel_write` may already have taken channel data out of the
     /// socket buffer. `read.wait()` is the channel's own queue, so there is no readiness flag to
     /// re-arm and no window in which data sits there unread.
@@ -772,6 +802,15 @@ impl Codec {
 /// `bbsnet_connect` (`482-1668`). `1` is a relay that ended, `0` a connect the user cancelled or
 /// the station refused, and `-1` an error: the three answers C leaves in `ret`.
 async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) -> i32 {
+    let ret = connect_inner(term, session, station).await;
+    // `bbs_net.c:1817-1820` (v1.16): cleanup restores the default terminal attributes before
+    // returning, because the remote site may have left an SGR colour active.
+    term.print("\x1b[m");
+    let _ = term.flush().await;
+    ret
+}
+
+async fn connect_inner(term: &mut Terminal, session: &mut Session, station: &Station) -> i32 {
     if let Err(e) = session.online_update(Some(ACTION)).await {
         tracing::error!("user_online_update({ACTION}) error: {e}");
     }
@@ -844,7 +883,7 @@ async fn connect(term: &mut Terminal, session: &mut Session, station: &Station) 
             "Telnet"
         }
     ));
-    term.print("\x1b[1;32m连接进行中，按\x1b[1;33mCtrl+C\x1b[1;32m中断。\x1b[m\r\n");
+    term.print("\x1b[1;32m连接进行中，按\x1b[1;33mCtrl-C\x1b[1;32m中断。\x1b[m\r\n");
     progress_bar(term, 0, PROGRESS_BAR_LEN).await;
     let mut clock = Clock::start();
 
@@ -1382,15 +1421,24 @@ async fn relay(
             size_changed = false;
         }
 
-        // `bbs_net.c:1249-1255`: the client's keepalives end at the local SSH server, so the
+        // `bbs_net.c:1266-1271`: the client's keepalives end at the local SSH server, so the
         // outbound SSH session sends its own every 30 s while idle. russh's
         // `send_keepalive` issues the request directly; libssh's completed-request state quirk
         // that needed two `ssh_send_keepalive` calls has no counterpart.
+        //
+        // `bbs_net.c:1391-1396` (v1.16): when the session-level keepalive traffic wakes the
+        // outbound SSH socket but yields no channel data, C appends a NUL NO-OP to the remote
+        // channel and refreshes `BBS_last_access_tm`, keeping an idle shuttle from being timed
+        // out. russh consumes session-level packets inside its own task, so the port performs
+        // the same NO-OP and access-time refresh on each keepalive tick.
         if ssh_station
             && ssh_keepalive_due(mono_base.elapsed().as_millis() as i64, &mut keepalive_tm)
-            && let Outbound::Ssh { handle, .. } = outbound
         {
-            let _ = handle.send_keepalive(false).await;
+            if let Outbound::Ssh { handle, .. } = outbound {
+                let _ = handle.send_keepalive(false).await;
+            }
+            let _ = outbound.write(&[0]).await;
+            session.last_access_tm = session::now();
         }
 
         let local = term.read_raw(POLL);
@@ -1491,10 +1539,11 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
             return -1;
         }
     };
+    let row_base = station_row_base(stations.len());
     let items: Vec<MenuItem> = stations
         .iter()
         .enumerate()
-        .map(|(id, station)| station_item(id, station))
+        .map(|(id, station)| station_item(id, station, row_base))
         .collect();
     let set = MenuSet::hand_built(MENU_NAME, items);
     let mut nav = MenuNav::new(&set);
@@ -1504,9 +1553,14 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
         stations.get(id).cloned().unwrap_or_default()
     };
 
-    refresh(term).await;
+    refresh(term, session).await;
     nav.draw(term, session).await;
-    selchange(term, &chosen(nav.cursor())).await;
+    selchange(
+        term,
+        &chosen(nav.cursor()),
+        nav.current_item().map(|item| item.row),
+    )
+    .await;
 
     while !session.state.is_exiting() {
         let ch = term.read_key(POLL).await;
@@ -1532,9 +1586,14 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
                 if screen::screen_wait_min_size(term).await < 0 {
                     break;
                 }
-                refresh(term).await;
+                refresh(term, session).await;
                 nav.draw(term, session).await;
-                selchange(term, &chosen(nav.cursor())).await;
+                selchange(
+                    term,
+                    &chosen(nav.cursor()),
+                    nav.current_item().map(|item| item.row),
+                )
+                .await;
             }
             KEY_ESC | CTRL_C => break,
             CR => {
@@ -1545,9 +1604,14 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
                 // once again inside the frame it redraws.
                 screen::clearscr(term);
                 let _ = term.flush().await;
-                refresh(term).await;
+                refresh(term, session).await;
                 nav.draw(term, session).await;
-                selchange(term, &chosen(nav.cursor())).await;
+                selchange(
+                    term,
+                    &chosen(nav.cursor()),
+                    nav.current_item().map(|item| item.row),
+                )
+                .await;
             }
             KEY_UP | KEY_DOWN => {
                 let step = if ch == KEY_UP {
@@ -1559,7 +1623,12 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
                 for _ in 0..STATION_PER_LINE {
                     nav.control(term, session, step).await;
                 }
-                selchange(term, &chosen(nav.cursor())).await;
+                selchange(
+                    term,
+                    &chosen(nav.cursor()),
+                    nav.current_item().map(|item| item.row),
+                )
+                .await;
             }
             KEY_LEFT | KEY_RIGHT => {
                 let step = if ch == KEY_LEFT {
@@ -1568,19 +1637,39 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
                     key::KEY_DOWN
                 };
                 nav.control(term, session, step).await;
-                selchange(term, &chosen(nav.cursor())).await;
+                selchange(
+                    term,
+                    &chosen(nav.cursor()),
+                    nav.current_item().map(|item| item.row),
+                )
+                .await;
             }
             KEY_HOME | KEY_PGUP => {
                 nav.control(term, session, key::KEY_PGUP).await;
-                selchange(term, &chosen(nav.cursor())).await;
+                selchange(
+                    term,
+                    &chosen(nav.cursor()),
+                    nav.current_item().map(|item| item.row),
+                )
+                .await;
             }
             KEY_END | KEY_PGDN => {
                 nav.control(term, session, key::KEY_PGDN).await;
-                selchange(term, &chosen(nav.cursor())).await;
+                selchange(
+                    term,
+                    &chosen(nav.cursor()),
+                    nav.current_item().map(|item| item.row),
+                )
+                .await;
             }
             _ => {
                 nav.control(term, session, ch).await;
-                selchange(term, &chosen(nav.cursor())).await;
+                selchange(
+                    term,
+                    &chosen(nav.cursor()),
+                    nav.current_item().map(|item| item.row),
+                )
+                .await;
             }
         }
     }
@@ -1588,7 +1677,7 @@ pub async fn bbs_net(term: &mut Terminal, session: &mut Session) -> i32 {
     0
 }
 
-/// `exec_mbem`'s entry table (`menu_proc.c:94-162`), matched statically where C asks `dlsym`: the
+/// `exec_mbem`'s entry table (`menu_proc.c:108-176`), matched statically where C asks `dlsym`: the
 /// parameter is the menu item's name, `N@mod:lib/libbbs.so#bbs_net` for the shuttle (`conf/menu.conf:129`) and
 /// `C@mod:game/so/libgame.so#chicken_main` for the chicken (`conf/menu.conf:238`), and only the part after the
 /// first `#` is looked at.

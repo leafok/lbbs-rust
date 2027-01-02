@@ -9,7 +9,7 @@
 use crate::session::Session;
 use crate::term::Terminal;
 
-/// `user_friend_display` (`user_friend_display.c:76-87`).
+/// `user_friend_display` (`user_friend_display.c:83-94`).
 pub async fn user_friend_display(term: &mut Terminal, session: &mut Session) {
     crate::userlist::friend_list_display(term, session).await;
 }

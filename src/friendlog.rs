@@ -10,7 +10,7 @@
 use crate::backend::LogBackend;
 use crate::db::Db;
 use crate::idlist::{IdList, MAX_INC_CNT, Marked};
-use crate::roster::{Roster, UserInfo};
+use crate::roster::{Roster, UserInfo, username_starts_with};
 
 /// `MAX_FRIEND_UID_BASE_CNT` / `MAX_FRIEND_UID_INC_CNT` (`include/user_friend.h:18-19`).
 pub const MAX_FRIEND_UID_BASE_CNT: usize = 1000;
@@ -62,12 +62,12 @@ impl FriendLog {
         self.list.flushable()
     }
 
-    /// `user_friend_check` (`user_friend.c:92-104`).
+    /// `user_friend_check` (`user_friend.c:94-106`).
     pub fn is_friend(&self, fuid: i32) -> bool {
         self.list.is_set(fuid)
     }
 
-    /// `user_friend_slots_used` (`user_friend.c:106-132`): the effective (XOR-merged)
+    /// `user_friend_slots_used` (`user_friend.c:108-134`): the effective (XOR-merged)
     /// friend count; below the raw-array cap the sum is already exact.
     pub fn slots_used(&self) -> usize {
         let raw = self.list.base_len() + self.list.pending();
@@ -77,7 +77,7 @@ impl FriendLog {
         self.list.merged_ids_capped(MAX_FRIEND_UID_BASE_CNT).len()
     }
 
-    /// `user_friend_set` (`user_friend.c:134-190`) without the flush. Adding oneself is
+    /// `user_friend_set` (`user_friend.c:135-176`) without the flush. Adding oneself is
     /// refused, and a list already at [`MAX_FRIEND_UID_BASE_CNT`] refuses another friend.
     pub fn set(&mut self, fuid: i32, state: bool) -> Marked {
         if state && fuid == self.uid() {
@@ -101,7 +101,7 @@ impl FriendLog {
 
     /// The uids [`save_inc`](Self::save_inc) would insert and delete, exposed for the
     /// phpBB session save, which diffs the increment itself
-    /// (`backend_phpbb_login.c:349-394`).
+    /// (`backend_phpbb_login.c:355-400`).
     pub fn pending_changes(&self) -> (Vec<i32>, Vec<i32>) {
         self.list.pending_changes()
     }
@@ -113,8 +113,8 @@ impl FriendLog {
 
     /// [`save_inc`](Self::save_inc) under whichever backend the daemon runs: the leafok
     /// table, or the phpBB worker's `friend_save` — C routes the friend flush through
-    /// `backend_phpbb_friend_save_inc` at session save (`backend_phpbb_login.c:493`), the
-    /// friend analogue of the `save_inc` pointers view/favor get at load (`:414`, `:420`).
+    /// `backend_phpbb_friend_save_inc` at session save (`backend_phpbb_login.c:499`), the
+    /// friend analogue of the `save_inc` pointers view/favor get at load (`420`, `426`).
     pub async fn save_via(&self, via: LogBackend<'_>) -> Result<(), String> {
         match via {
             LogBackend::Db(db) => self
@@ -176,7 +176,7 @@ impl FriendLog {
         })
     }
 
-    /// `query_friend_users` (`user_friend.c:125-220`): one window-sized page of friends.
+    /// `query_friend_users` (`user_friend.c:127-222`): one window-sized page of friends.
     /// A uid that is no longer in the roster is removed from the increment, and the scan
     /// reaches one row further so the page stays full; the page count is then recomputed from
     /// the shrunken list.
@@ -230,6 +230,58 @@ impl FriendLog {
             return (users, page_count);
         }
 
+        (users, page_count)
+    }
+
+    /// `query_friend_users_by_prefix` (`user_friend.c:275-369`, v1.16): the live prefix filter
+    /// of the friend page. It walks the merged uid list in order, queues removal for friends
+    /// no longer in the roster, and pages the ones whose username starts with `prefix`.
+    /// Returns the page and its page count; a page outside the range is empty, as in
+    /// [`FriendLog::users_page`].
+    pub fn users_page_by_prefix(
+        &mut self,
+        prefix: &str,
+        page_id: i32,
+        page_size: i32,
+        roster: &Roster,
+    ) -> (Vec<UserInfo>, i32) {
+        if prefix.is_empty() || page_size <= 0 {
+            return (Vec::new(), 0);
+        }
+        let fuids = self.list.merged_ids_capped(MAX_FRIEND_UID_BASE_CNT);
+        let start = i64::from(page_id) * i64::from(page_size);
+        let mut users = Vec::new();
+        let mut match_count: i32 = 0;
+        let mut skipped = 0usize;
+
+        for fuid in fuids {
+            let Some(user) = roster.by_uid(fuid) else {
+                tracing::error!("friend_list uid={fuid} not found");
+                if self.set(fuid, false) == Marked::Limited {
+                    tracing::error!("user_friend_set(uid={fuid}, 0) error");
+                }
+                skipped += 1;
+                continue;
+            };
+            if !username_starts_with(&user.username, prefix) {
+                continue;
+            }
+            if i64::from(match_count) >= start && (users.len() as i32) < page_size {
+                users.push(user.clone());
+            }
+            match_count += 1;
+        }
+
+        let page_count = (match_count + page_size - 1) / page_size;
+        if skipped > 0 {
+            tracing::info!(
+                "Skipped {skipped} unavailable friend users for uid={}",
+                self.uid()
+            );
+        }
+        if match_count > 0 && (page_id < 0 || page_id >= page_count) {
+            return (Vec::new(), page_count);
+        }
         (users, page_count)
     }
 }
